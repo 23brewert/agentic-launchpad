@@ -18,6 +18,7 @@ import {
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { type AuthOptions, registerAuth } from "./auth/plugin.js";
 import { canonicalResource, registerOAuthServer } from "./oauth/server.js";
+import { registerPortalRoutes } from "./portal-routes.js";
 import type { z } from "zod";
 
 export interface AppOptions {
@@ -175,6 +176,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     await rbac.deleteBinding(actorOf(request), binding.id);
     return reply.code(204).send();
   });
+
+  registerPortalRoutes(app, { repo, rbac, authorize, actorOf });
 
   return app;
 }

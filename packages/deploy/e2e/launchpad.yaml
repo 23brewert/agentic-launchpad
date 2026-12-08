@@ -1,0 +1,19 @@
+# End-to-end fixture: one web service and a PostgreSQL database, deployed
+# for real into a kind cluster by e2e/run.sh.
+apiVersion: launchpad/v1alpha1
+kind: App
+metadata:
+  name: e2e
+services:
+  - name: web
+    image: docker.io/nginxinc/nginx-unprivileged
+    port: 8080
+    healthCheck:
+      path: /
+    ingress:
+      path: /
+    uses: [db]
+dependencies:
+  - name: db
+    kind: postgres
+    storage: 1Gi

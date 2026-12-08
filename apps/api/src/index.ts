@@ -5,6 +5,7 @@ import {
   createOAuthRepository,
   createRbacRepository,
   createRepository,
+  seedDemoData,
 } from "@launchpad/db";
 import { buildApp } from "./app.js";
 import { Sealer } from "./auth/crypto.js";
@@ -53,9 +54,16 @@ if (env.LAUNCHPAD_ADMIN_GROUP) {
   await rbac.ensureBinding({ subjectType: "group", subject: env.LAUNCHPAD_ADMIN_GROUP, role: "platform_admin" });
 }
 
+const repo = createRepository(db);
+
+// Example org, projects and group bindings for an empty install. Skipped once a company exists.
+if (env.LAUNCHPAD_DEMO_DATA === "true" && (await seedDemoData(repo, rbac))) {
+  console.info("LAUNCHPAD_DEMO_DATA is set: added the example organization and projects.");
+}
+
 const app = await buildApp({
   logger: true,
-  repo: createRepository(db),
+  repo,
   rbac,
   oauthRepo: createOAuthRepository(db),
   oauthMetadataDocuments: env.LAUNCHPAD_OAUTH_METADATA_DOCUMENTS !== "false",

@@ -1,0 +1,192 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- tests read deep into untyped Kubernetes objects */
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
+import type { K8sObject, RenderContext } from "./context.js";
+import { renderFleet } from "./fleet.js";
+import { GENERATED_SECRETS_CONFIGMAP, renderEnvironment, toYaml } from "./render.js";
+import { parseSpec, type LaunchpadSpec } from "./spec.js";
+
+const DIGEST = "sha256:" + "a".repeat(64);
+const parsed = parseSpec(readFileSync(new URL("../examples/shop.launchpad.yaml", import.meta.url), "utf8"));
+if (!parsed.ok) throw new Error(JSON.stringify(parsed.issues));
+const spec: LaunchpadSpec = parsed.spec;
+
+function ctx(overrides: Partial<RenderContext> = {}): RenderContext {
+  return {
+    project: "shop",
+    tier: "dev",
+    team: "Payments Team",
+    costCenter: "CC-1042",
+    images: { web: `ghcr.io/example/shop-web@${DIGEST}`, api: `ghcr.io/example/shop-api@${DIGEST}` },
+    baseDomain: "apps.example.internal",
+    catalogImages: {
+      redis: { default: "registry.example.com/redis:8" },
+      "redis-sentinel": { default: "registry.example.com/redis-sentinel:8" },
+    },
+    ...overrides,
+  };
+}
+
+function find(objects: K8sObject[], kind: string, name?: string): any[] {
+  return objects.filter((o) => o.kind === kind && (name === undefined || o.metadata.name === name));
+}
+
+describe("renderEnvironment", () => {
+  it("puts everything in one namespace per project environment with restricted pod security", () => {
+    const { namespace, objects } = renderEnvironment(spec, ctx());
+    expect(namespace).toBe("shop-dev");
+    const ns = find(objects, "Namespace")[0]!;
+    expect(ns.metadata.labels?.["pod-security.kubernetes.io/enforce"]).toBe("restricted");
+    expect(ns.metadata.labels?.["launchpad/team"]).toBe("Payments-Team");
+    for (const o of objects.filter((o) => o.kind !== "Namespace")) {
+      expect(o.metadata.namespace, `${o.kind}/${o.metadata.name}`).toBe("shop-dev");
+      expect(o.metadata.labels?.["launchpad/cost-center"]).toBe("CC-1042");
+    }
+  });
+
+  it("denies all traffic by default and opens only what is needed", () => {
+    const { objects } = renderEnvironment(spec, ctx());
+    const names = find(objects, "NetworkPolicy").map((o) => o.metadata.name);
+    expect(names).toEqual([
+      "default-deny",
+      "allow-same-namespace",
+      "allow-dns",
+      "allow-ingress-controller",
+      "allow-catalog-operators",
+      "allow-kube-api-postgres",
+      "allow-kube-api-bucket",
+      "allow-declared-egress",
+    ]);
+    const deny = find(objects, "NetworkPolicy", "default-deny")[0]!;
+    expect(deny.spec).toEqual({ podSelector: {}, policyTypes: ["Ingress", "Egress"] });
+    const operators = find(objects, "NetworkPolicy", "allow-catalog-operators")[0]! as any;
+    expect(operators.spec.ingress[0].from.map((f: any) => f.namespaceSelector.matchLabels["kubernetes.io/metadata.name"]))
+      .toEqual(["cnpg-system", "redis-operator", "minio-operator"]);
+  });
+
+  it("sets a quota and container defaults", () => {
+    const { objects } = renderEnvironment(spec, ctx({ tier: "prod" }));
+    const quota = find(objects, "ResourceQuota")[0]! as any;
+    expect(quota.spec.hard["limits.cpu"]).toBe("16");
+    expect(quota.spec.hard["services.loadbalancers"]).toBe("0");
+    expect(find(objects, "LimitRange")).toHaveLength(1);
+  });
+
+  it("runs services hardened and pinned by digest", () => {
+    const { objects } = renderEnvironment(spec, ctx());
+    const dep = find(objects, "Deployment", "api")[0]! as any;
+    const pod = dep.spec.template.spec;
+    const c = pod.containers[0];
+    expect(c.image).toBe(`ghcr.io/example/shop-api@${DIGEST}`);
+    expect(pod.automountServiceAccountToken).toBe(false);
+    expect(c.securityContext).toMatchObject({ readOnlyRootFilesystem: true, allowPrivilegeEscalation: false });
+    expect(c.readinessProbe.httpGet).toEqual({ path: "/ready", port: 9000 });
+    expect(c.env.map((e: any) => e.name)).toEqual([
+      "ORDERS_DB_URL",
+      "API_CACHE_HOST",
+      "API_CACHE_PORT",
+      "API_CACHE_PASSWORD",
+      "UPLOADS_ENDPOINT",
+      "UPLOADS_BUCKET",
+      "UPLOADS_ACCESS_KEY_ID",
+      "UPLOADS_SECRET_ACCESS_KEY",
+    ]);
+    expect(c.env[0].valueFrom.secretKeyRef).toEqual({ name: "orders-db-app", key: "uri" });
+  });
+
+  it("refuses an image that is not pinned by digest", () => {
+    expect(() => renderEnvironment(spec, ctx({ images: { web: "ghcr.io/example/shop-web:latest" } }))).toThrow(
+      /pinned by digest/,
+    );
+  });
+
+  it("refuses a spec deployed under another project's name", () => {
+    expect(() => renderEnvironment(spec, ctx({ project: "other" }))).toThrow(/names the app "shop"/);
+  });
+
+  it("runs single catalog pods in dev and replicated sets in prod", () => {
+    const dev = renderEnvironment(spec, ctx()).objects as any[];
+    const prod = renderEnvironment(spec, ctx({ tier: "prod" })).objects as any[];
+
+    expect(find(dev, "Cluster", "orders-db")[0].spec.instances).toBe(1);
+    expect(find(dev, "Cluster", "orders-db")[0].spec.storage.size).toBe("2Gi");
+    expect(find(prod, "Cluster", "orders-db")[0].spec.instances).toBe(3);
+    expect(find(prod, "Cluster", "orders-db")[0].spec.storage.size).toBe("50Gi");
+
+    expect(find(dev, "Redis", "api-cache")).toHaveLength(1);
+    expect(find(prod, "Redis")).toHaveLength(0);
+    const repl = find(prod, "RedisReplication", "api-cache")[0];
+    expect(repl.spec.clusterSize).toBe(3);
+    expect(repl.spec.sentinel.size).toBe(3);
+
+    expect(find(dev, "Tenant", "objects")[0].spec.pools[0]).toMatchObject({ servers: 1, volumesPerServer: 1 });
+    expect(find(prod, "Tenant", "objects")[0].spec.pools[0]).toMatchObject({ servers: 3, volumesPerServer: 2 });
+
+    const api = find(prod, "Deployment", "api")[0];
+    const host = api.spec.template.spec.containers[0].env.find((e: any) => e.name === "API_CACHE_HOST");
+    expect(host.value).toBe("api-cache-master");
+    expect(api.spec.replicas).toBe(3);
+    expect(find(prod, "PodDisruptionBudget", "api")).toHaveLength(1);
+  });
+
+  it("lets admins change catalog replica defaults", () => {
+    const { objects } = renderEnvironment(spec, ctx({ tier: "stage", catalogReplicas: { stage: 2 } }));
+    expect((find(objects, "Cluster")[0] as any).spec.instances).toBe(2);
+  });
+
+  it("needs an allowed image for Redis", () => {
+    expect(() => renderEnvironment(spec, ctx({ catalogImages: {} }))).toThrow(/no Redis image is allowed/);
+  });
+
+  it("lists secrets for the cluster agent to generate and never writes Secret objects", () => {
+    const { objects, generatedSecrets } = renderEnvironment(spec, ctx());
+    expect(find(objects, "Secret")).toHaveLength(0);
+    expect(generatedSecrets.map((s) => s.name)).toEqual(["api-cache-redis-auth", "objects-config", "objects-user"]);
+    const cm = find(objects, "ConfigMap", GENERATED_SECRETS_CONFIGMAP)[0]! as any;
+    expect(JSON.parse(cm.data["secrets.json"])).toEqual(generatedSecrets);
+  });
+
+  it("builds ingress hosts from project and tier, without the tier in prod", () => {
+    const dev = renderEnvironment(spec, ctx({ tlsClusterIssuer: "letsencrypt" }));
+    expect(dev.urls).toEqual({ web: "https://web-shop-dev.apps.example.internal/" });
+    const prod = renderEnvironment(spec, ctx({ tier: "prod" }));
+    expect(prod.urls).toEqual({ web: "http://web-shop.apps.example.internal/" });
+  });
+
+  it("is deterministic and serializes to valid YAML", () => {
+    const a = toYaml(renderEnvironment(spec, ctx()).objects);
+    const b = toYaml(renderEnvironment(spec, ctx()).objects);
+    expect(a).toBe(b);
+    const docs = a.split(/^---$/m).map((d) => parse(d));
+    expect(docs.every((d) => d.apiVersion && d.kind && d.metadata.name)).toBe(true);
+  });
+
+  it("quotes YAML 1.1 booleans so Kubernetes keeps them as strings", () => {
+    const out = toYaml(renderEnvironment(spec, ctx({ tier: "prod" })).objects);
+    expect(out).toContain('resolveHostnames: "yes"');
+  });
+});
+
+describe("renderFleet", () => {
+  it("writes a bundle and a GitRepo pinned to one cluster", () => {
+    const c = ctx({ tier: "test" });
+    const fleet = renderFleet(renderEnvironment(spec, c), c, {
+      clusterName: "rke2-dev",
+      repo: "https://git.example.com/platform/deployments.git",
+    });
+    expect(Object.keys(fleet.files).sort()).toEqual([
+      "fleet/gitrepos/shop-test.yaml",
+      "projects/shop/test/fleet.yaml",
+      "projects/shop/test/manifests.yaml",
+    ]);
+    const fleetYaml = parse(fleet.files["projects/shop/test/fleet.yaml"]!);
+    expect(fleetYaml.defaultNamespace).toBe("shop-test");
+    const gitRepo = parse(fleet.files["fleet/gitrepos/shop-test.yaml"]!);
+    expect(gitRepo).toMatchObject({
+      kind: "GitRepo",
+      metadata: { name: "shop-test", namespace: "fleet-default" },
+      spec: { paths: ["projects/shop/test"], targets: [{ clusterName: "rke2-dev" }], correctDrift: { enabled: true } },
+    });
+  });
+});

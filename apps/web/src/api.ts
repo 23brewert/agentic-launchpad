@@ -1,4 +1,4 @@
-import type { Project } from "@launchpad/core";
+import type { EnvironmentTier, OrgUnitKind, Role } from "@launchpad/core";
 import type { ConnectInfo } from "./connect/clients.js";
 
 export interface Me {
@@ -34,13 +34,86 @@ export interface AgentRequest {
 
 export type LocalLoginResult = { mfa: "verify" } | { mfa: "enroll"; secret: string; otpauthUrl: string };
 
-/** An HTTP error from the API, with the API's error code when it sent one. */
+export interface OrgUnit {
+  id: string;
+  parentId: string | null;
+  kind: OrgUnitKind;
+  slug: string;
+  name: string;
+  createdAt: string;
+}
+
+export interface CostCenter {
+  id: string;
+  code: string;
+  name: string;
+  ownerUnitId: string;
+  createdAt: string;
+}
+
+export interface Environment {
+  id: string;
+  projectId: string;
+  tier: EnvironmentTier;
+  namespace: string;
+  clusterId: string | null;
+  createdAt: string;
+}
+
+export interface Project {
+  id: string;
+  slug: string;
+  name: string;
+  teamId: string;
+  costCenterId: string;
+  repoUrl: string;
+  createdAt: string;
+}
+
+export type ProjectDetail = Project & { environments: Environment[] };
+
+export type ScopeType = "global" | "org_unit" | "project";
+
+export interface RoleBinding {
+  id: string;
+  subjectType: "user" | "group";
+  subject: string;
+  role: Role;
+  scopeType: ScopeType;
+  orgUnitId: string | null;
+  projectId: string | null;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface NewRoleBinding {
+  subjectType: "user" | "group";
+  subject: string;
+  role: Role;
+  scopeType: ScopeType;
+  scopeId?: string;
+}
+
+export interface AuditEvent {
+  id: number;
+  at: string;
+  actorType: string;
+  actor: string;
+  action: string;
+  resourceType: string;
+  resourceId: string | null;
+  decision: "allow" | "deny";
+  detail: Record<string, unknown>;
+}
+
+/** An HTTP error from the API, with the API's error code and message when it sent them. */
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
+    readonly detail?: string,
   ) {
-    super(code);
+    super(detail ?? code);
   }
 }
 
@@ -58,11 +131,11 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   } catch {
     throw new ApiUnreachableError("network");
   }
-  const body = (await response.json().catch(() => undefined)) as { error?: string } | undefined;
+  const body = (await response.json().catch(() => undefined)) as { error?: string; message?: string } | undefined;
   if (!response.ok) {
     // The Vite dev proxy answers 5xx without a JSON body when the API is down.
     if (response.status >= 500 && !body?.error) throw new ApiUnreachableError(`http_${response.status}`);
-    throw new ApiError(response.status, body?.error ?? `http_${response.status}`);
+    throw new ApiError(response.status, body?.error ?? `http_${response.status}`, body?.message);
   }
   return body as T;
 }
@@ -70,7 +143,31 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 export const api = {
   me: () => request<Me>("/api/v1/me"),
   providers: () => request<Providers>("/auth/providers"),
+  myBindings: () => request<{ items: RoleBinding[] }>("/api/v1/me/bindings"),
+  orgUnits: () => request<{ items: OrgUnit[] }>("/api/v1/org-units"),
+  createOrgUnit: (input: { kind: OrgUnitKind; slug: string; name: string; parentId?: string }) =>
+    request<OrgUnit>("/api/v1/org-units", { method: "POST", body: JSON.stringify(input) }),
+  renameOrgUnit: (id: string, name: string) =>
+    request<OrgUnit>(`/api/v1/org-units/${id}`, { method: "PATCH", body: JSON.stringify({ name }) }),
+  costCenters: () => request<{ items: CostCenter[] }>("/api/v1/cost-centers"),
+  createCostCenter: (input: { code: string; name: string; ownerUnitId: string }) =>
+    request<CostCenter>("/api/v1/cost-centers", { method: "POST", body: JSON.stringify(input) }),
   projects: () => request<{ items: Project[] }>("/api/v1/projects"),
+  project: (id: string) => request<ProjectDetail>(`/api/v1/projects/${id}`),
+  projectAccess: (id: string) => request<{ items: RoleBinding[] }>(`/api/v1/projects/${id}/role-bindings`),
+  createProject: (input: { slug: string; name: string; teamId: string; costCenter: string; repoUrl: string }) =>
+    request<ProjectDetail>("/api/v1/projects", { method: "POST", body: JSON.stringify(input) }),
+  roleBindings: () => request<{ items: RoleBinding[] }>("/api/v1/role-bindings"),
+  createRoleBinding: (input: NewRoleBinding) =>
+    request<RoleBinding>("/api/v1/role-bindings", { method: "POST", body: JSON.stringify(input) }),
+  deleteRoleBinding: (id: string) => request<void>(`/api/v1/role-bindings/${id}`, { method: "DELETE" }),
+  audit: (resourceType?: string, resourceId?: string) => {
+    const query = new URLSearchParams();
+    if (resourceType) query.set("resourceType", resourceType);
+    if (resourceId) query.set("resourceId", resourceId);
+    const suffix = query.size ? `?${query}` : "";
+    return request<{ items: AuditEvent[] }>(`/api/v1/audit${suffix}`);
+  },
   connect: () => request<ConnectInfo>("/api/v1/connect"),
   agents: () => request<{ items: ConnectedAgent[] }>("/api/v1/oauth/agents"),
   revokeAgent: (id: string) => request<null>(`/api/v1/oauth/agents/${id}`, { method: "DELETE" }),
