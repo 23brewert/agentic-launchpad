@@ -383,3 +383,25 @@ export const promotions = pgTable(
   },
   (t) => [index("promotions_image_idx").on(t.imageId, t.toTier)],
 );
+
+/** Org-wide settings edited in the portal, one JSON document per key (branding, upgrade_policy). */
+export const settings = pgTable("settings", {
+  key: text("key").primaryKey(),
+  value: jsonb("value").$type<Record<string, unknown>>().notNull(),
+  updatedBy: text("updated_by").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const mirrorKind = pgEnum("mirror_kind", ["artifactory", "harbor", "pull_through", "other"]);
+
+/** Registry mirrors that builds and cluster nodes pull through. */
+export const registryMirrors = pgTable("registry_mirrors", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull().unique(),
+  kind: mirrorKind("kind").notNull(),
+  endpoint: text("endpoint").notNull().unique(),
+  upstream: text("upstream").notNull(),
+  note: text("note"),
+  createdBy: text("created_by").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
