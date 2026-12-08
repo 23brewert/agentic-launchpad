@@ -1543,3 +1543,82 @@ select.input {
 .preset-list .check {
   align-items: flex-start;
 }
+
+.panel > .padded {
+  padding: var(--lp-space-4) var(--lp-space-5);
+  border-top: 1px solid var(--lp-bd);
+}
+
+p.padded {
+  margin: 0;
+  padding: 0 var(--lp-space-5) var(--lp-space-4);
+}
+
+.table tr[aria-selected="true"] td {
+  background: var(--lp-ac-soft);
+}
+
+.gate-checks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lp-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gate-checks li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--lp-space-3);
+}
+
+.gate-checks .badge {
+  flex: none;
+  min-width: 64px;
+  justify-content: center;
+}
+
+.tier-track {
+  display: flex;
+  gap: var(--lp-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tier-track li {
+  padding: var(--lp-space-1) var(--lp-space-3);
+  border: 1px solid var(--lp-bd);
+  border-radius: var(--lp-radius-button);
+  color: var(--lp-tx2);
+  font-family: var(--lp-font-mono);
+  font-size: var(--lp-text-small);
+}
+
+.tier-track li[data-reached] {
+  border-color: var(--lp-ac);
+  background: var(--lp-ac-soft);
+  color: var(--lp-tx);
+}
+
+.tier-track li[aria-current="step"] {
+  border-style: dashed;
+  border-color: var(--lp-ac);
+  color: var(--lp-tx);
+}
+
+.spec-input {
+  width: 100%;
+  min-height: 280px;
+  font-size: var(--lp-text-small);
+}
+
+.issue-list {
+  margin: 0;
+  padding-left: var(--lp-space-5);
+}
+
+.break {
+  overflow-wrap: anywhere;
+}

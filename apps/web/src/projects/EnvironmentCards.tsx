@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ApiError, api, type Cluster, type EnvironmentView, type ProjectDetail } from "../api.js";
 import { formatDateTime } from "../lib/model.js";
 import { Badge, describeError, type Tone, useLoad } from "../lib/ui.js";
+import { DeployDialog } from "./DeployDialog.js";
 
 /** Badge for an environment: phase from the cluster agent, or why there is none. */
 export function environmentBadge(env: EnvironmentView): { label: string; tone: Tone } {
@@ -66,6 +67,7 @@ function Placement(props: { project: ProjectDetail; env: EnvironmentView; cluste
 
 function Card(props: { project: ProjectDetail; env: EnvironmentView; clusters: Cluster[] | undefined; onPlaced: () => void }) {
   const { env } = props;
+  const [deploying, setDeploying] = useState(false);
   const badge = environmentBadge(env);
   const urls = Object.entries(env.status?.urls ?? {});
   return (
@@ -120,6 +122,25 @@ function Card(props: { project: ProjectDetail; env: EnvironmentView; clusters: C
           ))}
           <span className="hint">Reported {formatDateTime(env.status.receivedAt)}</span>
         </>
+      )}
+      {env.cluster && (
+        <div>
+          <button type="button" className="button button-small" onClick={() => setDeploying(true)}>
+            Deploy {env.tier}
+          </button>
+        </div>
+      )}
+      {deploying && env.cluster && (
+        <DeployDialog
+          projectId={props.project.id}
+          tier={env.tier}
+          cluster={env.cluster.name}
+          onClose={() => setDeploying(false)}
+          onDone={() => {
+            setDeploying(false);
+            props.onPlaced();
+          }}
+        />
       )}
     </div>
   );

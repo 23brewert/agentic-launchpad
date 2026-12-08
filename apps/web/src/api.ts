@@ -205,11 +205,112 @@ export interface EnvironmentView {
 }
 
 /** An HTTP error from the API, with the API's error code and message when it sent them. */
+export type GateCategory = "quality" | "security" | "reliability";
+
+export interface GateCheck {
+  id: string;
+  category: GateCategory;
+  status: "pass" | "fail" | "waived";
+  message: string;
+  actual?: number;
+  waiverId?: string;
+}
+
+export interface GateStatus {
+  tier: EnvironmentTier;
+  digest: string;
+  verdict: "pass" | "fail";
+  checks: GateCheck[];
+  blocking: string[];
+  evidenceAt: string | null;
+  fresh: boolean;
+}
+
+export interface ImageSummary {
+  id: string;
+  projectId: string;
+  ref: string;
+  digest: string;
+  registeredBy: string;
+  evidenceAt: string | null;
+  createdAt: string;
+  hasEvidence: boolean;
+  currentTier: EnvironmentTier | null;
+}
+
+export interface Evaluation {
+  id: string;
+  tier: EnvironmentTier;
+  status: "pending" | "running" | "completed" | "error";
+  verdict: "pass" | "fail" | null;
+  blocking: string[];
+  error: string | null;
+  requestedBy: string;
+  requestedAt: string;
+  completedAt: string | null;
+}
+
+export interface Promotion {
+  id: string;
+  fromTier: EnvironmentTier | null;
+  toTier: EnvironmentTier;
+  outcome: "admitted" | "blocked";
+  blocking: string[];
+  actor: string;
+  createdAt: string;
+}
+
+export interface ImageDetail {
+  image: Omit<ImageSummary, "hasEvidence" | "currentTier">;
+  currentTier: EnvironmentTier | null;
+  evaluations: Evaluation[];
+  promotions: Promotion[];
+}
+
+export type PromoteResult =
+  | { kind: "admitted"; promotion: Promotion }
+  | { kind: "evaluating"; message: string };
+
+export interface WaiverRow {
+  id: string;
+  projectId: string;
+  checkId: string;
+  imageDigest: string | null;
+  tiers: EnvironmentTier[];
+  reason: string;
+  expiresAt: string;
+  status: "requested" | "approved" | "rejected" | "revoked";
+  requestedBy: string;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  decisionNote: string | null;
+  createdAt: string;
+}
+
+export interface WaiverRequest {
+  checkId: string;
+  imageDigest?: string;
+  tiers: EnvironmentTier[];
+  reason: string;
+  expiresAt: string;
+}
+
+export interface DeployResult {
+  commit: { sha: string; changed: boolean };
+  cluster: string;
+  namespace: string;
+  images: Record<string, string>;
+  urls: Record<string, string>;
+  generatedSecrets: string[];
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
     readonly detail?: string,
+    /** The whole error body, for responses that explain themselves (blocking checks, spec issues). */
+    readonly body?: Record<string, unknown>,
   ) {
     super(detail ?? code);
   }
@@ -229,11 +330,11 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   } catch {
     throw new ApiUnreachableError("network");
   }
-  const body = (await response.json().catch(() => undefined)) as { error?: string; message?: string } | undefined;
+  const body = (await response.json().catch(() => undefined)) as ({ error?: string; message?: string } & Record<string, unknown>) | undefined;
   if (!response.ok) {
     // The Vite dev proxy answers 5xx without a JSON body when the API is down.
     if (response.status >= 500 && !body?.error) throw new ApiUnreachableError(`http_${response.status}`);
-    throw new ApiError(response.status, body?.error ?? `http_${response.status}`, body?.message);
+    throw new ApiError(response.status, body?.error ?? `http_${response.status}`, body?.message, body);
   }
   return body as T;
 }
@@ -265,6 +366,31 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ cluster }),
     }),
+  images: (projectId: string) => request<{ items: ImageSummary[] }>(`/api/v1/projects/${projectId}/images`),
+  image: (projectId: string, imageId: string) => request<ImageDetail>(`/api/v1/projects/${projectId}/images/${imageId}`),
+  registerImage: (projectId: string, ref: string) =>
+    request<{ image: ImageSummary }>(`/api/v1/projects/${projectId}/images`, { method: "POST", body: JSON.stringify({ ref }) }),
+  gateStatus: (projectId: string, imageId: string, tier: EnvironmentTier) =>
+    request<GateStatus>(`/api/v1/projects/${projectId}/images/${imageId}/gates/${tier}`),
+  reverify: (projectId: string, imageId: string, tier: EnvironmentTier) =>
+    request<Evaluation>(`/api/v1/projects/${projectId}/images/${imageId}/evaluations`, { method: "POST", body: JSON.stringify({ tier }) }),
+  promote: async (projectId: string, imageId: string, to: EnvironmentTier): Promise<PromoteResult> => {
+    const body = await request<{ promotion?: Promotion; status?: string; message?: string }>(`/api/v1/projects/${projectId}/promotions`, {
+      method: "POST",
+      body: JSON.stringify({ imageId, to }),
+    });
+    return body.promotion ? { kind: "admitted", promotion: body.promotion } : { kind: "evaluating", message: body.message ?? "" };
+  },
+  waivers: (projectId: string) => request<{ items: WaiverRow[] }>(`/api/v1/projects/${projectId}/waivers`),
+  requestWaiver: (projectId: string, input: WaiverRequest) =>
+    request<WaiverRow>(`/api/v1/projects/${projectId}/waivers`, { method: "POST", body: JSON.stringify(input) }),
+  decideWaiver: (projectId: string, waiverId: string, verb: "approve" | "reject" | "revoke", note?: string) =>
+    request<WaiverRow>(`/api/v1/projects/${projectId}/waivers/${waiverId}/${verb}`, {
+      method: "POST",
+      body: JSON.stringify(note ? { note } : {}),
+    }),
+  deploy: (projectId: string, tier: EnvironmentTier, spec: string) =>
+    request<DeployResult>(`/api/v1/projects/${projectId}/environments/${tier}/deploy`, { method: "POST", body: JSON.stringify({ spec }) }),
   clusters: () => request<{ items: Cluster[] }>("/api/v1/clusters"),
   createCluster: (input: { name: string; baseDomain: string; ingressClassName?: string }) =>
     request<{ cluster: Cluster; token: string }>("/api/v1/clusters", { method: "POST", body: JSON.stringify(input) }),
