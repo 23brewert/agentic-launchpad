@@ -83,8 +83,28 @@ export const typeScale = {
   label: [12, 16],
 } as const;
 
-export const space = [4, 8, 12, 16, 20, 24, 32, 40, 48, 64] as const;
+/** Spacing named by multiple of 4 px, so new steps never rename existing ones. */
+export const space = {
+  1: 4,
+  2: 8,
+  3: 12,
+  4: 16,
+  5: 20,
+  6: 24,
+  8: 32,
+  10: 40,
+  12: 48,
+  16: 64,
+} as const;
 
 export const radius = { input: 4, badge: 4, button: 6, panel: 8 } as const;
 
 export const size = { control: 36, tableRow: 44 } as const;
+
+/** Overlays only: menus, dialogs, toasts. */
+export const shadow = {
+  overlay: "0 1px 2px rgba(17, 24, 39, 0.06), 0 8px 24px rgba(17, 24, 39, 0.12)",
+} as const;
+
+/** Focus ring: 2px solid accent, offset 2px. */
+export const focusRing = { width: 2, offset: 2, color: "ac" } as const;

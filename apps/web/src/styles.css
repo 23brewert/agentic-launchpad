@@ -45,7 +45,7 @@ code,
 .shell-main {
   max-width: 1200px;
   margin: 0 auto;
-  padding: var(--lp-space-7) var(--lp-space-6);
+  padding: var(--lp-space-8) var(--lp-space-6);
 }
 
 .shell-main h1 {

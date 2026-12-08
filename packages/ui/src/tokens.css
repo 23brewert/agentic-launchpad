@@ -48,16 +48,18 @@
   --lp-space-4: 16px;
   --lp-space-5: 20px;
   --lp-space-6: 24px;
-  --lp-space-7: 32px;
-  --lp-space-8: 40px;
-  --lp-space-9: 48px;
-  --lp-space-10: 64px;
+  --lp-space-8: 32px;
+  --lp-space-10: 40px;
+  --lp-space-12: 48px;
+  --lp-space-16: 64px;
   --lp-radius-input: 4px;
   --lp-radius-badge: 4px;
   --lp-radius-button: 6px;
   --lp-radius-panel: 8px;
   --lp-control-height: 36px;
   --lp-table-row-height: 44px;
+  /* Overlays only: menus, dialogs, toasts. */
+  --lp-shadow-1: 0 1px 2px rgba(17, 24, 39, 0.06), 0 8px 24px rgba(17, 24, 39, 0.12);
   color-scheme: light;
 }
 

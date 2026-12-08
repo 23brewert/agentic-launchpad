@@ -23,3 +23,13 @@ describe("tokens.css", () => {
     expect(Object.keys(color.dark).sort()).toEqual(Object.keys(color.light).sort());
   });
 });
+
+describe("spacing", () => {
+  it("names each step by its multiple of 4 px", async () => {
+    const { space } = await import("./tokens.js");
+    for (const [name, px] of Object.entries(space)) {
+      expect(px).toBe(Number(name) * 4);
+      expect(css).toContain(`--lp-space-${name}: ${px}px;`);
+    }
+  });
+});
