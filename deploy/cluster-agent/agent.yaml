@@ -39,6 +39,11 @@ spec:
             #   value: hubble
             # - name: LAUNCHPAD_RUNTIME_SOURCES
             #   value: tetragon,hubble-drops
+            # Connection map from Hubble Relay, see docs/runtime.md.
+            # - name: LAUNCHPAD_FLOW_SOURCE
+            #   value: hubble-relay
+            # - name: LAUNCHPAD_HUBBLE_RELAY_ADDR
+            #   value: hubble-relay.kube-system.svc:80
           resources:
             requests: { cpu: 50m, memory: 64Mi }
             limits: { cpu: 200m, memory: 128Mi }

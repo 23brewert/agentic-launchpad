@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ApiError, api, type Cluster, type EnvironmentRuntime, type EnvironmentView, type ProjectDetail } from "../api.js";
 import { formatDateTime } from "../lib/model.js";
+import { Link } from "../lib/router.js";
 import { Badge, describeError, type Tone, useLoad } from "../lib/ui.js";
 import { DeployDialog } from "./DeployDialog.js";
 import { coverageText, ruleLabel, runtimeBadge, trafficSummary } from "./runtime.js";
@@ -163,6 +164,12 @@ function Card(props: { project: ProjectDetail; env: EnvironmentView; clusters: C
               {url.replace(/^https:\/\//, "").replace(/\/$/, "")}
             </a>
           ))}
+          {env.status.connections && (
+            <Link to={`/projects/${props.project.id}/connections/${env.tier}`} className="env-url">
+              Connection map: {env.status.connections.count} connections
+              {env.status.connections.dropped > 0 ? `, ${env.status.connections.dropped} with drops` : ""}
+            </Link>
+          )}
           <span className="hint">Reported {formatDateTime(env.status.receivedAt)}</span>
         </>
       )}

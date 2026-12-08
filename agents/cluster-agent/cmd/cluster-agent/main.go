@@ -22,6 +22,13 @@
 //	LAUNCHPAD_HUBBLE_METRICS_URL          default dns+http://hubble-metrics.kube-system.svc:9965/metrics
 //	LAUNCHPAD_TETRAGON_METRICS_URL        default dns+http://tetragon-metrics.kube-system.svc:2112/metrics
 //	LAUNCHPAD_INGRESS_METRICS_URL         ingress controller metrics, for traefik or ingress-nginx
+//
+// Connection map (optional, see docs/runtime.md):
+//
+//	LAUNCHPAD_FLOW_SOURCE                 hubble-relay turns it on
+//	LAUNCHPAD_HUBBLE_RELAY_ADDR           default hubble-relay.kube-system.svc:80
+//	LAUNCHPAD_HUBBLE_RELAY_CA_FILE        CA bundle; set it when Hubble Relay serves TLS
+//	LAUNCHPAD_HUBBLE_RELAY_SERVER_NAME    TLS server name, default the address host
 package main
 
 import (
@@ -31,6 +38,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
 	"strings"
@@ -42,6 +50,7 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
+	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/flows"
 	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/report"
 	lpruntime "github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/runtime"
 	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/secrets"
@@ -121,7 +130,16 @@ func run(log *slog.Logger, once, printJSON bool) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	log.Info("cluster agent started", "version", version.Version, "cluster", cluster, "interval", interval.String(), "reporting", sender != nil, "runtimeMonitoring", monitor != nil)
+	flowCfg, err := flowConfig()
+	if err != nil {
+		return err
+	}
+	if flowCfg != nil {
+		agg := flows.NewAggregator()
+		go flows.Stream(ctx, *flowCfg, agg, log)
+		collector.Connections = agg.Snapshot
+	}
+	log.Info("cluster agent started", "version", version.Version, "cluster", cluster, "interval", interval.String(), "reporting", sender != nil, "runtimeMonitoring", monitor != nil, "connectionMap", flowCfg != nil)
 
 	for {
 		syncErr := sync(ctx, log, client, collector, sender, cluster, printJSON)
@@ -134,6 +152,28 @@ func run(log *slog.Logger, once, printJSON bool) error {
 		case <-time.After(interval):
 		}
 	}
+}
+
+// flowConfig reads the optional connection map settings; nil when it is off.
+func flowConfig() (*flows.RelayConfig, error) {
+	switch src := strings.TrimSpace(os.Getenv("LAUNCHPAD_FLOW_SOURCE")); src {
+	case "":
+		return nil, nil
+	case "hubble-relay":
+	default:
+		return nil, fmt.Errorf("LAUNCHPAD_FLOW_SOURCE: unknown source %q (use hubble-relay)", src)
+	}
+	cfg := &flows.RelayConfig{
+		Addr:       envOr("LAUNCHPAD_HUBBLE_RELAY_ADDR", flows.DefaultRelayAddr),
+		CAFile:     strings.TrimSpace(os.Getenv("LAUNCHPAD_HUBBLE_RELAY_CA_FILE")),
+		ServerName: strings.TrimSpace(os.Getenv("LAUNCHPAD_HUBBLE_RELAY_SERVER_NAME")),
+	}
+	if cfg.ServerName == "" {
+		if host, _, err := net.SplitHostPort(cfg.Addr); err == nil {
+			cfg.ServerName = host
+		}
+	}
+	return cfg, nil
 }
 
 // Defaults point at the headless Services in deploy/runtime and the Cilium chart.

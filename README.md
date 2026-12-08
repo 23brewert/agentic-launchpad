@@ -29,6 +29,12 @@ See [docs/architecture.md](docs/architecture.md) for the design and roadmap, [do
 | `deploy/helm/launchpad` | Helm chart that installs Launchpad itself on RKE2 or any Kubernetes. See [docs/install.md](docs/install.md). |
 | `docs/` | Architecture and design notes. |
 
+## Installing
+
+Start with [docs/prerequisites.md](docs/prerequisites.md): what infrastructure
+Launchpad needs, what is optional, sizing, network access and setup order.
+Then follow [docs/install.md](docs/install.md) to install the Helm chart.
+
 ## Quick start
 
 ```sh
@@ -103,6 +109,7 @@ MCP tools today:
 | `get_gate_status` | The gate verdict for an image and environment, with each check and the blocking ones |
 | `promote` | Move an image to the next environment if its gate passes |
 | `deploy`, `get_environments` | Deploy launchpad.yaml to an environment through GitOps, then see health and URLs |
+| `get_connections` | An environment's connection map: what each workload talks to, on which port and protocol, and what network policy dropped |
 | `list_skills`, `get_skill` | Org skills, also served as `skill://` resources |
 
 Built-in skills: `launchpad-workflow` (the whole process), `ship-a-release` (build, sign, register, promote and deploy), `onboard-existing-app` (bring existing code in any language into compliance, changing only what policy needs) and `containerize-app` (Dockerfile rules with notes for Node.js, Python, Go, Java, .NET, Rust, Ruby, PHP and static front ends). Compliance checks read the build files, never the source, so they work for any language. The same checks are on the REST API at `POST /api/v1/compliance/check` for CI.

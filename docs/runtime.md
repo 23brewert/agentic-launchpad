@@ -10,6 +10,7 @@ environment with its status:
 | Inbound traffic | Hubble flow metrics, or Traefik or ingress-nginx request metrics | Idle detection for auto-teardown; shown on environment cards |
 | Runtime findings | Tetragon TracingPolicies in [`deploy/runtime`](../deploy/runtime) | Gate checks before prod; shown on environment cards |
 | Network policy drops | Hubble drop metrics | Gate check for undeclared egress; shown on environment cards |
+| Connection map | Hubble Relay flow stream | Who each workload talks to, on which port, and what policy dropped; portal page per environment |
 
 Everything is optional and off by default. Missing data is reported as
 missing, never as zero: an environment without traffic data is never idle, and
@@ -177,11 +178,74 @@ version was created. `GET /api/v1/projects/:id/environments` and the MCP tool
 `get_environments` return all of it; the portal shows traffic, the worst
 finding and the top rules on each environment card.
 
+## Connection map
+
+The connection map shows, per environment, every workload's connections over
+the last 24 hours: callers, destinations (workloads, cluster services and
+addresses outside the cluster with the DNS names Cilium saw), port, protocol,
+traffic type, flow counts, HTTP request and error counts, and flows network
+policy dropped. Open it from an environment card in the portal
+(`/projects/<id>/connections/<tier>`), call `GET
+/api/v1/projects/:id/environments/:tier/connections`, or use the MCP tool
+`get_connections`.
+
+Connections are flagged when policy dropped them, when they use a remote
+administration protocol (SSH, Telnet, RDP, VNC), when unencrypted traffic
+leaves the cluster, or when a workload reaches a database outside the cluster.
+The traffic type comes from Cilium's L7 parser where it ran, and otherwise from
+the port number; the page says which.
+
+### Turn it on
+
+1. **Hubble Relay.** [`deploy/runtime/rke2-cilium-config.yaml`](../deploy/runtime/rke2-cilium-config.yaml)
+   already enables it. On other Cilium installs set `hubble.relay.enabled=true`.
+2. **The agent.** Set `LAUNCHPAD_FLOW_SOURCE=hubble-relay` on the cluster
+   agent (commented out in [`deploy/cluster-agent/agent.yaml`](../deploy/cluster-agent/agent.yaml)).
+   The agent opens one long-lived gRPC stream to Hubble Relay and needs no
+   extra Kubernetes RBAC.
+3. **DNS names (optional, recommended).** Apply
+   [`deploy/runtime/dns-visibility.yaml`](../deploy/runtime/dns-visibility.yaml).
+   It sends DNS lookups of Launchpad workloads through Cilium's DNS proxy so
+   external addresses carry names. It never blocks traffic.
+4. **HTTP detail (optional).** HTTP methods and status codes appear for
+   traffic that a Cilium L7 policy already sends through the Envoy proxy. The
+   map does not add L7 policies of its own, because they add latency.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `LAUNCHPAD_FLOW_SOURCE` | unset (off) | `hubble-relay` turns the connection map on |
+| `LAUNCHPAD_HUBBLE_RELAY_ADDR` | `hubble-relay.kube-system.svc:80` | Relay address, `host:port` |
+| `LAUNCHPAD_HUBBLE_RELAY_CA_FILE` | unset | CA bundle when Relay serves TLS (`hubble.relay.tls.server.enabled`); plaintext otherwise |
+| `LAUNCHPAD_HUBBLE_RELAY_SERVER_NAME` | the address host | TLS server name to verify |
+
+If a NetworkPolicy restricts the agent's namespace, allow egress to Hubble
+Relay on port 80 (or 443 with TLS).
+
+### How flows become connections
+
+- Each forwarded flow is counted once: at egress when the source is a pod,
+  otherwise at ingress. Replies are not counted. Dropped flows are always
+  counted.
+- Peers are named by the `launchpad/service` or `launchpad/dependency` label,
+  then the owning workload, then the pod. Addresses outside the cluster keep
+  their IP and up to five DNS names.
+- Counts are kept in hourly buckets for 24 hours in memory. After an agent
+  restart the window starts again and the report says how many hours it
+  covers. If the stream to Relay drops, the agent reconnects with backoff and
+  the page shows the map as stale until it is back.
+- At most 300 connections per environment are reported: every connection with
+  drops, then the busiest.
+
 ## Privacy
 
 - The agent reads counters labelled by namespace, policy and, from Tetragon,
   workload. It never reads request bodies, headers, URLs, command lines,
-  arguments, file contents or IP addresses, and sends none of them to Launchpad.
+  arguments or file contents, and sends none of them to Launchpad.
+- With the connection map on, the agent also reads flow metadata from Hubble
+  Relay and sends Launchpad the IP addresses and DNS names of peers outside the
+  cluster, plus HTTP methods and status codes. It never sends URLs, paths,
+  headers or bodies. Leave `LAUNCHPAD_FLOW_SOURCE` unset where that is not
+  acceptable.
 - Tetragon keeps full events (process, arguments, file paths, addresses) on
   each node in its JSON export (`exportFilename`) for investigation by cluster
   admins. Set retention for that file and its log shipping to your policy, or

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/flows"
 	lpruntime "github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/runtime"
 )
 
@@ -45,6 +46,24 @@ func TestReportJSONFixture(t *testing.T) {
 					},
 				},
 				PolicyDrops: &lpruntime.PolicyDrops{Source: "hubble", CoverageHours: 24, Ingress: 0, Egress: 3},
+			},
+			Connections: &flows.Connections{
+				Source: "hubble-relay", CoverageHours: 24, Live: true,
+				Items: []flows.Connection{
+					{
+						From:     flows.Peer{Kind: "workload", Namespace: "kube-system", Name: "traefik"},
+						To:       flows.Peer{Kind: "workload", Namespace: "shop-stage", Name: "web"},
+						Protocol: "TCP", Port: 8080, L7: "http", Flows: 900,
+						HTTP:        &flows.HTTPStats{Requests: 900, Errors4xx: 12, Errors5xx: 1, Methods: []string{"GET", "POST"}, Protocol: "HTTP/1.1"},
+						FirstSeenAt: *at("2026-12-07T04:00:00Z"), LastSeenAt: *at("2026-12-08T03:58:00Z"),
+					},
+					{
+						From:     flows.Peer{Kind: "workload", Namespace: "shop-stage", Name: "web"},
+						To:       flows.Peer{Kind: "external", Name: "api.payments.example", IP: "203.0.113.10", Names: []string{"api.payments.example"}},
+						Protocol: "TCP", Port: 443, Flows: 40, Dropped: 2,
+						FirstSeenAt: *at("2026-12-07T05:00:00Z"), LastSeenAt: *at("2026-12-08T03:50:00Z"),
+					},
+				},
 			},
 		}},
 	}

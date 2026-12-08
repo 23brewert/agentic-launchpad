@@ -38,6 +38,7 @@ describe("ClusterStatusReport", () => {
     expect(env.runtime?.findings?.high).toBe(2);
     expect(env.runtime?.policyDrops?.egress).toBe(3);
     expect(env.services[0]?.runningSince).toBe("2026-12-06T10:00:00Z");
+    expect(env.connections?.items.map((c) => `${c.from.name}->${c.to.name}:${c.port}`)).toEqual(["traefik->web:8080", "web->api.payments.example:443"]);
   });
 
   it("rejects an unknown finding severity", () => {

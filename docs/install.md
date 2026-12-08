@@ -20,6 +20,9 @@ you install; see [supply-chain.md](supply-chain.md#verifying-launchpad-images).
 
 ## What you need
 
+See [prerequisites.md](prerequisites.md) for the full list of required and
+optional infrastructure, sizing, network access and setup order. In short:
+
 - An RKE2 cluster (or any Kubernetes 1.33+) and `kubectl` access to it.
 - [Helm](https://helm.sh/docs/intro/install/) 4.
 - An ingress controller. New RKE2 clusters run Traefik, which is the chart's

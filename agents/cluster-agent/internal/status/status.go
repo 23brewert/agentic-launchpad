@@ -20,6 +20,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
+	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/flows"
 	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/runtime"
 )
 
@@ -60,6 +61,8 @@ type Environment struct {
 	// Traffic and Runtime come from the runtime monitor when it is enabled.
 	Traffic *runtime.Traffic `json:"traffic,omitempty"`
 	Runtime *runtime.Runtime `json:"runtime,omitempty"`
+	// Connections is the connection map from Hubble Relay, when enabled.
+	Connections *flows.Connections `json:"connections,omitempty"`
 }
 
 // Service is one Deployment rendered from launchpad.yaml.
@@ -104,6 +107,8 @@ type Collector struct {
 	Now     func() time.Time
 	// Signals adds traffic and runtime findings per namespace; optional.
 	Signals func(ctx context.Context, now time.Time, namespaces []string) map[string]runtime.EnvSignals
+	// Connections adds each namespace's connection map; optional.
+	Connections func(now time.Time, namespaces []string) map[string]*flows.Connections
 }
 
 // Collect builds a report for every namespace that carries a project label.
@@ -126,6 +131,14 @@ func (c *Collector) Collect(ctx context.Context, cluster, version string) (*Repo
 		}
 		signals = c.Signals(ctx, report.ObservedAt, names)
 	}
+	var conns map[string]*flows.Connections
+	if c.Connections != nil {
+		names := make([]string, 0, len(nss.Items))
+		for _, ns := range nss.Items {
+			names = append(names, ns.Name)
+		}
+		conns = c.Connections(report.ObservedAt, names)
+	}
 	for _, ns := range nss.Items {
 		env, err := c.environment(ctx, ns)
 		if err != nil {
@@ -135,6 +148,7 @@ func (c *Collector) Collect(ctx context.Context, cluster, version string) (*Repo
 			env.Traffic = sig.Traffic
 			env.Runtime = sig.Runtime
 		}
+		env.Connections = conns[ns.Name]
 		report.Environments = append(report.Environments, env)
 	}
 	return report, nil

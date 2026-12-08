@@ -484,6 +484,21 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
   );
 
   server.registerTool(
+    "get_connections",
+    {
+      title: "Get an environment's connection map",
+      description:
+        "Who the environment's workloads talk to over the last 24 hours, from Hubble flows: each peer (workload, cluster " +
+        "component or external host with IP and DNS names), port, protocol, traffic type, flow and drop counts, and flags " +
+        "such as dropped by policy or unencrypted to the internet. Use it to write egress rules in launchpad.yaml from real " +
+        "traffic, or to explain a dropped connection. available is false when the cluster does not report flows.",
+      inputSchema: { projectId: PROJECT, tier: z.enum(["dev", "test", "stage", "prod"]) },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ projectId, tier }) => fromApi(await api.get(`/api/v1/projects/${projectId}/environments/${tier}/connections`)),
+  );
+
+  server.registerTool(
     "list_secret_stores",
     {
       title: "List secret stores",

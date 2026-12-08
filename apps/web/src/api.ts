@@ -1,5 +1,6 @@
 import type {
   Branding,
+  ConnectionMap,
   SecretProviderSpec,
   SecretStoreInput,
   SecretStoreInputRaw,
@@ -216,6 +217,8 @@ export interface EnvironmentView {
     dependencies: DependencyStatus[];
     traffic?: EnvironmentTraffic;
     runtime?: EnvironmentRuntime;
+    /** Present when the cluster agent reports a connection map. */
+    connections?: { live: boolean; count: number; dropped: number };
   };
 }
 
@@ -669,4 +672,24 @@ export const secretsApi = {
     request<SecretStoreView>(`/api/v1/secret-stores/${id}`, { method: "PUT", body: JSON.stringify(input) }),
   remove: (id: string) => request<void>(`/api/v1/secret-stores/${id}`, { method: "DELETE" }),
   forProject: (projectId: string) => request<ProjectSecretStores>(`/api/v1/projects/${projectId}/secret-stores`),
+};
+
+// ---------------------------------------------------------------- connection map
+
+export type EnvironmentConnectionsView =
+  | { tier: EnvironmentTier; namespace: string; available: false; reason: "not_reporting" | "not_enabled"; observedAt?: string; stale?: boolean }
+  | (ConnectionMap & {
+      tier: EnvironmentTier;
+      available: true;
+      observedAt: string;
+      stale: boolean;
+      source: string;
+      live: boolean;
+      coverageHours: number;
+      truncated: boolean;
+    });
+
+export const connectionsApi = {
+  get: (projectId: string, tier: EnvironmentTier) =>
+    request<EnvironmentConnectionsView>(`/api/v1/projects/${projectId}/environments/${tier}/connections`),
 };

@@ -69,7 +69,7 @@ dependencies:
   ```
 
   Then tell the user exactly where to put each value: the store, and the key prefix for the tier plus the key (for example `shop/dev/stripe` with field `api_key`). You never see, ask for or handle the value itself. If no store fits, tell the user an admin needs to connect one under Admin, Secret stores.
-- Outbound traffic is denied by default. Add `egress` rules only for external networks the app really calls.
+- Outbound traffic is denied by default. Add `egress` rules only for external networks the app really calls. Once the app runs in dev, `get_connections` shows what it actually connects to and which flows policy dropped, so you can write the rules from real traffic and ask the user about anything unexpected.
 - Call `validate_config` with the text until it is valid.
 
 ## 7. Write renovate.json

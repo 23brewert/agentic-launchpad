@@ -1808,3 +1808,152 @@ p.padded {
   margin: 0;
   padding-left: var(--lp-space-5);
 }
+
+/* Connection map */
+.segmented-links {
+  display: flex;
+  gap: var(--lp-space-2);
+  margin-bottom: var(--lp-space-4);
+}
+
+.segmented-links [aria-current="page"] {
+  background: var(--lp-ac-soft);
+  border-color: var(--lp-ac);
+  color: var(--lp-tx);
+}
+
+.break {
+  overflow-wrap: anywhere;
+}
+
+.flag-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--lp-space-1);
+}
+
+.conn-map {
+  display: block;
+  font-family: var(--lp-font-sans);
+}
+
+.conn-col {
+  fill: var(--lp-tx3);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.conn-node {
+  cursor: pointer;
+}
+
+.conn-node rect {
+  fill: var(--lp-sf);
+  stroke: var(--lp-bd2);
+  stroke-width: 1;
+}
+
+.conn-node.conn-inside rect {
+  fill: var(--lp-sf2);
+}
+
+.conn-node.conn-external rect {
+  stroke-dasharray: 4 3;
+}
+
+.conn-node:hover rect,
+.conn-node:focus-visible rect,
+.conn-node.conn-active rect {
+  stroke: var(--lp-ac);
+  stroke-width: 2;
+}
+
+.conn-node:focus-visible {
+  outline: none;
+}
+
+.conn-name {
+  fill: var(--lp-tx);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.conn-detail {
+  fill: var(--lp-tx2);
+  font-size: 11px;
+}
+
+.conn-flag-dot {
+  fill: var(--lp-warn-fg);
+}
+
+.conn-edge path {
+  fill: none;
+}
+
+.conn-edge.conn-ok path {
+  stroke: var(--lp-bd2);
+}
+
+.conn-edge.conn-warn path {
+  stroke: var(--lp-warn-fg);
+}
+
+.conn-edge.conn-error path {
+  stroke: var(--lp-error-fg);
+}
+
+.conn-arrow.conn-ok {
+  fill: var(--lp-bd2);
+}
+
+.conn-arrow.conn-warn {
+  fill: var(--lp-warn-fg);
+}
+
+.conn-arrow.conn-error {
+  fill: var(--lp-error-fg);
+}
+
+.conn-label {
+  fill: var(--lp-tx2);
+  font-size: 11px;
+  paint-order: stroke;
+  stroke: var(--lp-bg);
+  stroke-width: 3px;
+}
+
+.conn-dim {
+  opacity: 0.2;
+}
+
+.legend::before {
+  content: "";
+  display: inline-block;
+  width: 16px;
+  height: 0;
+  margin-right: var(--lp-space-1);
+  vertical-align: middle;
+  border-top: 2px solid var(--lp-bd2);
+}
+
+.legend-warn::before {
+  border-top-color: var(--lp-warn-fg);
+}
+
+.legend-error::before {
+  border-top-color: var(--lp-error-fg);
+  border-top-style: dashed;
+}
+
+.conn-flags {
+  min-width: 18rem;
+}
+
+.conn-to {
+  min-width: 14rem;
+}

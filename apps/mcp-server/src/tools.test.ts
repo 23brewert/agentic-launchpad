@@ -36,7 +36,7 @@ describe("project tools", () => {
     const client = await connect(fakeApi({}).api);
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name)).toEqual(
-      expect.arrayContaining(["whoami", "list_org_units", "list_cost_centers", "list_projects", "get_project", "create_project", "create_org_unit", "create_cost_center", "get_policy", "get_service_catalog", "validate_config", "check_compliance", "register_image", "list_images", "get_image", "get_gate_status", "promote", "get_environments", "deploy", "get_costs", "get_budget_status", "get_renovate_config", "get_lifecycle", "renew_project", "wake_environment", "list_secret_stores"]),
+      expect.arrayContaining(["whoami", "list_org_units", "list_cost_centers", "list_projects", "get_project", "create_project", "create_org_unit", "create_cost_center", "get_policy", "get_service_catalog", "validate_config", "check_compliance", "register_image", "list_images", "get_image", "get_gate_status", "promote", "get_environments", "deploy", "get_costs", "get_budget_status", "get_renovate_config", "get_lifecycle", "renew_project", "wake_environment", "list_secret_stores", "get_connections"]),
     );
     expect(client.getInstructions()).toContain("any language or runtime");
   });
@@ -266,5 +266,15 @@ describe("upgrade policy tools", () => {
     const result = await client.callTool({ name: "list_secret_stores", arguments: { projectId: PROJECT } });
     expect(JSON.parse(text(result)).stores).toEqual([{ name: "corp-vault" }]);
     expect(calls.map((c) => [c.method, c.path])).toEqual([["GET", `/api/v1/projects/${PROJECT}/secret-stores`]]);
+  });
+
+  it("reads an environment's connection map", async () => {
+    const { api, calls } = fakeApi({
+      [`GET /api/v1/projects/${PROJECT}/environments/stage/connections`]: { status: 200, body: { available: true, edges: [] } },
+    });
+    const client = await connect(api);
+    const result = await client.callTool({ name: "get_connections", arguments: { projectId: PROJECT, tier: "stage" } });
+    expect(JSON.parse(text(result)).available).toBe(true);
+    expect(calls.map((c) => c.path)).toEqual([`/api/v1/projects/${PROJECT}/environments/stage/connections`]);
   });
 });

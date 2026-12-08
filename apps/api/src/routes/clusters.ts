@@ -1,4 +1,4 @@
-import { type Action, EnvironmentTier } from "@launchpad/core";
+import { type Action, buildConnectionMap, EnvironmentTier } from "@launchpad/core";
 import type { Actor, ClusterRepository, Repository, Resource } from "@launchpad/db";
 import { ClusterStatusReport, type EnvironmentStatus } from "@launchpad/deploy";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -129,11 +129,38 @@ export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDe
                     dependencies: report.dependencies ?? [],
                     ...(report.traffic && { traffic: report.traffic }),
                     ...(report.runtime && { runtime: report.runtime }),
+                    ...(report.connections && {
+                      connections: {
+                        live: report.connections.live,
+                        count: report.connections.items.length,
+                        dropped: report.connections.items.filter((c) => c.dropped > 0).length,
+                      },
+                    }),
                   }
                 : null,
           };
         }),
     );
     return { items };
+  });
+
+  // The connection map of one environment: who its workloads talk to, on which port and protocol.
+  app.get<{ Params: { id: string; tier: string } }>("/api/v1/projects/:id/environments/:tier/connections", async (request, reply) => {
+    const project = UUID.test(request.params.id) ? await repo.getProject(request.params.id) : undefined;
+    const tier = EnvironmentTier.safeParse(request.params.tier);
+    const env = tier.success ? project?.environments.find((e) => e.tier === tier.data) : undefined;
+    if (!project || !env) return reply.code(404).send({ error: "not_found" });
+    await authorize(request, "project.read", { type: "project", id: project.id });
+    const row = (await clusters.statusForProject(project.id)).find((s) => s.environmentId === env.id);
+    const report = row?.report as EnvironmentStatus | undefined;
+    const base = { tier: env.tier, namespace: env.namespace };
+    if (!row || !report) return { ...base, available: false, reason: "not_reporting" };
+    const meta = {
+      observedAt: row.observedAt.toISOString(),
+      stale: Date.now() - row.receivedAt.getTime() > STALE_AFTER_MS,
+    };
+    if (!report.connections) return { ...base, ...meta, available: false, reason: "not_enabled" };
+    const { source, live, coverageHours, truncated, items } = report.connections;
+    return { ...base, ...meta, available: true, source, live, coverageHours, truncated, ...buildConnectionMap(items, env.namespace) };
   });
 }

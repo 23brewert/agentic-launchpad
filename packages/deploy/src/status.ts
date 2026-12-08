@@ -60,6 +60,55 @@ export const RuntimeFindings = z.object({
 });
 export type RuntimeFindings = z.infer<typeof RuntimeFindings>;
 
+/** One end of a connection, as Cilium identifies it. */
+export const ConnectionPeer = z.object({
+  /** workload: a pod's controller in any namespace; external: outside the cluster; cluster: node, API server and other reserved identities. */
+  kind: z.enum(["workload", "external", "cluster"]),
+  namespace: z.string().max(63).optional(),
+  name: z.string().min(1).max(253),
+  ip: z.string().max(45).optional(),
+  /** DNS names Cilium saw for an external address. */
+  names: z.array(z.string().max(253)).max(5).optional(),
+});
+export type ConnectionPeer = z.infer<typeof ConnectionPeer>;
+
+/** Traffic from one peer to another on one port over the last 24 hours. */
+export const Connection = z.object({
+  from: ConnectionPeer,
+  to: ConnectionPeer,
+  protocol: z.enum(["TCP", "UDP", "SCTP", "ICMP"]),
+  port: z.number().int().min(0).max(65535),
+  /** Set when Cilium's proxy parsed the traffic. */
+  l7: z.enum(["http", "dns"]).optional(),
+  flows: z.number().int().min(0),
+  /** Flows network policy denied. */
+  dropped: z.number().int().min(0),
+  http: z
+    .object({
+      requests: z.number().int().min(0),
+      errors4xx: z.number().int().min(0),
+      errors5xx: z.number().int().min(0),
+      methods: z.array(z.string().max(16)).max(8).optional(),
+      protocol: z.string().max(16).optional(),
+    })
+    .optional(),
+  dnsQueries: z.array(z.string().max(253)).max(10).optional(),
+  firstSeenAt: z.iso.datetime({ offset: true }),
+  lastSeenAt: z.iso.datetime({ offset: true }),
+});
+export type Connection = z.infer<typeof Connection>;
+
+export const EnvironmentConnections = z.object({
+  source: z.string().min(1),
+  coverageHours: z.number().min(0),
+  /** False when the agent lost its stream to Hubble Relay: the map may be stale. */
+  live: z.boolean(),
+  /** More connections than the report carries; the busiest and the dropped are kept. */
+  truncated: z.boolean(),
+  items: z.array(Connection).max(300),
+});
+export type EnvironmentConnections = z.infer<typeof EnvironmentConnections>;
+
 export const EnvironmentStatus = z.object({
   namespace: z.string(),
   project: z.string(),
@@ -101,6 +150,11 @@ export const EnvironmentStatus = z.object({
         .optional(),
     })
     .optional(),
+  /**
+   * Connection map from Hubble Relay: who talks to whom, on which port and
+   * protocol, and what policy dropped. Absent when the agent does not read flows.
+   */
+  connections: EnvironmentConnections.optional(),
 });
 export type EnvironmentStatus = z.infer<typeof EnvironmentStatus>;
 
