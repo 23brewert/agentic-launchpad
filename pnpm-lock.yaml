@@ -218,6 +218,9 @@ importers:
       '@launchpad/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@launchpad/deploy':
+        specifier: workspace:*
+        version: link:../../packages/deploy
       '@launchpad/verifier':
         specifier: workspace:*
         version: link:../../packages/verifier

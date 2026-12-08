@@ -19,6 +19,7 @@ export const ACTIONS = [
   "base_image.manage",
   "role_binding.manage",
   "audit.read",
+  "cluster.manage",
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 
