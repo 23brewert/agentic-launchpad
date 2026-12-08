@@ -50,10 +50,20 @@ kubectl -n e2e-dev exec deploy/web -- sh -c 'test -n "$DB_URL"'
 
 probe() {
   # A pod that passes the restricted Pod Security Standard and fetches a URL.
+  # It runs to completion and we read its log afterwards: attaching with
+  # `kubectl run -i` can miss the output of a container that exits quickly.
   local ns="$1" name="$2" url="$3"
-  kubectl -n "$ns" run "$name" --rm -i --restart=Never --quiet --image=docker.io/curlimages/curl:latest \
+  kubectl -n "$ns" run "$name" --restart=Never --image=docker.io/curlimages/curl:latest \
     --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":100,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"'"$name"'","image":"docker.io/curlimages/curl:latest","args":["-sS","-o","/dev/null","-m","5","-w","%{http_code}","'"$url"'"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' \
-    2>/dev/null
+    >/dev/null
+  local phase=""
+  for _ in $(seq 1 60); do
+    phase="$(kubectl -n "$ns" get "pod/$name" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
+    [[ "$phase" == Succeeded || "$phase" == Failed ]] && break
+    sleep 1
+  done
+  kubectl -n "$ns" logs "pod/$name" 2>/dev/null || true
+  kubectl -n "$ns" delete pod "$name" --wait=false >/dev/null 2>&1 || true
 }
 
 step "Checking network policy: same namespace allowed"
