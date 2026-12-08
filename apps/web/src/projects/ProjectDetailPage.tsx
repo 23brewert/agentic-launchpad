@@ -9,6 +9,7 @@ import { LoadError, Loading, PageHeader, useLoad } from "../lib/ui.js";
 import { EnvironmentCards } from "./EnvironmentCards.js";
 import { ReleasesPanel } from "./ReleasesPanel.js";
 import { ProjectSpendPanel } from "../spend/ProjectSpendPanel.js";
+import { UpgradePolicyPanel } from "./UpgradePolicyPanel.js";
 import { repoLabel } from "./ProjectsPage.js";
 
 interface DetailData {
@@ -120,6 +121,8 @@ export function ProjectDetailPage({ id }: { id: string }) {
       <ReleasesPanel projectId={project.id} />
 
       <ProjectSpendPanel projectId={project.id} />
+
+      <UpgradePolicyPanel projectId={project.id} />
 
       <div className="split split-wide">
         <section className="panel flush" aria-labelledby="access-title">

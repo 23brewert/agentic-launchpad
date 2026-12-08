@@ -6,7 +6,10 @@ import type {
   MirrorKind,
   OrgUnitKind,
   Role,
+  EffectiveUpgradePolicy,
   UpgradePolicy,
+  UpgradePolicyField,
+  UpgradePolicyLayer,
 } from "@launchpad/core";
 import type { ConnectInfo } from "./connect/clients.js";
 
@@ -125,6 +128,8 @@ export interface BrandingSettings {
 
 export interface UpgradePolicySettings {
   policy: UpgradePolicy;
+  /** Fields teams and projects may loosen or change. */
+  overridable?: UpgradePolicyField[];
   isDefault: boolean;
   updatedBy?: string | null;
   updatedAt?: string | null;
@@ -239,7 +244,7 @@ export type GateCategory = "quality" | "security" | "reliability";
 export interface GateCheck {
   id: string;
   category: GateCategory;
-  status: "pass" | "fail" | "waived";
+  status: "pass" | "fail" | "waived" | "warn";
   message: string;
   actual?: number;
   waiverId?: string;
@@ -430,8 +435,8 @@ export const api = {
     request<Branding>("/api/v1/admin/branding", { method: "PUT", body: JSON.stringify(overrides) }),
   resetBranding: () => request<void>("/api/v1/admin/branding", { method: "DELETE" }),
   upgradePolicy: () => request<UpgradePolicySettings>("/api/v1/admin/upgrade-policy"),
-  saveUpgradePolicy: (policy: UpgradePolicy) =>
-    request<UpgradePolicySettings>("/api/v1/admin/upgrade-policy", { method: "PUT", body: JSON.stringify(policy) }),
+  saveUpgradePolicy: (policy: UpgradePolicy, overridable?: UpgradePolicyField[]) =>
+    request<UpgradePolicySettings>("/api/v1/admin/upgrade-policy", { method: "PUT", body: JSON.stringify({ ...policy, overridable }) }),
   mirrors: () => request<{ items: RegistryMirror[] }>("/api/v1/admin/registry-mirrors"),
   createMirror: (input: CreateRegistryMirrorInput) =>
     request<RegistryMirror>("/api/v1/admin/registry-mirrors", { method: "POST", body: JSON.stringify(input) }),
@@ -541,4 +546,42 @@ export const costApi = {
       method: "POST",
       body: "{}",
     }),
+};
+
+// ------------------------------------------------------------ upgrade policy
+
+export interface TeamUpgradePolicy {
+  orgUnitId: string;
+  kind: OrgUnitKind;
+  company: { policy: UpgradePolicy; overridable: UpgradePolicyField[]; isDefault: boolean };
+  layer: UpgradePolicyLayer | null;
+  effective: EffectiveUpgradePolicy;
+  updatedBy: string | null;
+  updatedAt: string | null;
+}
+
+export interface ProjectUpgradePolicy extends EffectiveUpgradePolicy {
+  layers: { company: { policy: UpgradePolicy; overridable: UpgradePolicyField[] }; team?: UpgradePolicyLayer; project?: UpgradePolicyLayer };
+  updatedBy: string | null;
+  updatedAt: string | null;
+}
+
+export interface RenovateConfig {
+  path: string;
+  content: string;
+  requiredStatusChecks: { key: string; description: string }[];
+  policy: UpgradePolicy;
+  violations: EffectiveUpgradePolicy["violations"];
+}
+
+export const upgradeApi = {
+  team: (teamId: string) => request<TeamUpgradePolicy>(`/api/v1/org-units/${teamId}/upgrade-policy`),
+  saveTeam: (teamId: string, layer: UpgradePolicyLayer) =>
+    request<unknown>(`/api/v1/org-units/${teamId}/upgrade-policy`, { method: "PUT", body: JSON.stringify(layer) }),
+  resetTeam: (teamId: string) => request<void>(`/api/v1/org-units/${teamId}/upgrade-policy`, { method: "DELETE" }),
+  project: (projectId: string) => request<ProjectUpgradePolicy>(`/api/v1/projects/${projectId}/upgrade-policy`),
+  saveProject: (projectId: string, layer: UpgradePolicyLayer) =>
+    request<ProjectUpgradePolicy>(`/api/v1/projects/${projectId}/upgrade-policy`, { method: "PUT", body: JSON.stringify(layer) }),
+  resetProject: (projectId: string) => request<void>(`/api/v1/projects/${projectId}/upgrade-policy`, { method: "DELETE" }),
+  renovateConfig: (projectId: string) => request<RenovateConfig>(`/api/v1/projects/${projectId}/renovate-config`),
 };

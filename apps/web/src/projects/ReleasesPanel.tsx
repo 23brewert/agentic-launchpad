@@ -15,7 +15,7 @@ export function shortRef(ref: string): string {
   return ref.replace(/@sha256:([0-9a-f]{12})[0-9a-f]+$/, "@$1");
 }
 
-const CHECK_TONE: Record<GateCheck["status"], Tone> = { pass: "ok", fail: "error", waived: "waived" };
+const CHECK_TONE: Record<GateCheck["status"], Tone> = { pass: "ok", fail: "error", waived: "waived", warn: "warn" };
 const WAIVER_TONE: Record<WaiverRow["status"], Tone> = { requested: "accent", approved: "ok", rejected: "neutral", revoked: "neutral" };
 
 /** Waiver status, with approved waivers past their end date shown as expired. */
@@ -117,7 +117,7 @@ function GateView({ gate }: { gate: GateStatus }) {
     <ul className="gate-checks" aria-label={`Checks for ${gate.tier}`}>
       {gate.checks.map((c) => (
         <li key={c.id}>
-          <Badge tone={CHECK_TONE[c.status]}>{c.status === "pass" ? "Pass" : c.status === "fail" ? "Fail" : "Waived"}</Badge>
+          <Badge tone={CHECK_TONE[c.status]}>{c.status === "pass" ? "Pass" : c.status === "fail" ? "Fail" : c.status === "warn" ? "Warning" : "Waived"}</Badge>
           <span>
             <span className="mono">{c.id}</span>
             <span className="hint"> {c.message}</span>

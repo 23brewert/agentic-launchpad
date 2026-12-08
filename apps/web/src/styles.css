@@ -1713,3 +1713,58 @@ p.padded {
   width: 2px;
   background: var(--lp-tx3);
 }
+
+/* Upgrade policy: scope picker, override rows and the project summary. */
+.scope-picker {
+  max-width: 420px;
+  margin-bottom: var(--lp-space-4);
+}
+
+.override-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.override-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lp-space-2);
+  padding: var(--lp-space-3) 0;
+  border-top: 1px solid var(--lp-bd);
+}
+
+.override-row:first-child {
+  border-top: 0;
+}
+
+.override-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--lp-space-3);
+}
+
+.field-error {
+  margin: 0;
+  color: var(--lp-error-fg);
+  font-size: var(--lp-text-small);
+}
+
+.policy-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--lp-space-3) var(--lp-space-6);
+  margin: 0;
+}
+
+.policy-facts dt {
+  color: var(--lp-tx3);
+  font-size: var(--lp-text-label);
+}
+
+.policy-facts dd {
+  margin: 0;
+}
