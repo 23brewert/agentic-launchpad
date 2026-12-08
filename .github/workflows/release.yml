@@ -4,13 +4,13 @@ name: Release
 #   preview -> vX.Y.Z-preview.N   (prerelease)
 #   rc      -> vX.Y.Z-rc.N        (prerelease)
 #   stable  -> vX.Y.Z             (release)
-# X.Y.Z comes from the root package.json version.
+# X.Y.Z comes from the root package.json version. The images job then builds,
+# signs and attests the container images for that tag (images.yml).
 on:
   push:
     branches: [preview, rc, stable]
 
-permissions:
-  contents: write
+permissions: {}
 
 concurrency:
   group: release-${{ github.ref_name }}
@@ -19,6 +19,10 @@ concurrency:
 jobs:
   tag:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the tag and the GitHub release
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,3 +61,14 @@ jobs:
             -F prerelease="$PRERELEASE" \
             -F generate_release_notes=true \
             --jq .html_url
+
+  images:
+    needs: tag
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/images.yml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
