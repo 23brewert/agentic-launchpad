@@ -6,6 +6,7 @@ import {
   createOAuthRepository,
   createRbacRepository,
   createRepository,
+  createSettingsRepository,
 } from "@launchpad/db";
 import { createTestDatabase } from "@launchpad/db/testing";
 import type { FastifyInstance } from "fastify";
@@ -37,6 +38,7 @@ export async function createTestApp(
   const app = await buildApp({
     repo: createRepository(conn.db),
     rbac,
+    settings: createSettingsRepository(conn.db),
     gates: createGatesRepository(conn.db),
     oauthRepo: createOAuthRepository(conn.db),
     ...extra,

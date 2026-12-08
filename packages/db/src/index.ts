@@ -6,3 +6,4 @@ export * from "./rbac-repository.js";
 export * from "./gates-repository.js";
 export * from "./oauth-repository.js";
 export * from "./seed.js";
+export * from "./settings-repository.js";

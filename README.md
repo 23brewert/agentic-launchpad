@@ -23,7 +23,7 @@ See [docs/architecture.md](docs/architecture.md) for the design and roadmap, and
 | `packages/ui` | Design tokens from the Launchpad UI kit: CSS variables (light and dark) and typed TS. |
 | `packages/core` | Shared types and Zod schemas: projects, environments, roles, thresholds. |
 | `packages/deploy` | `launchpad.yaml` schema, Kubernetes and service catalog rendering per environment, Fleet GitOps output. See [docs/deploy.md](docs/deploy.md). |
-| `agents/cluster-agent` | Go agent that will run in each managed cluster. |
+| `agents/cluster-agent` | Go agent in each managed cluster: creates generated secrets and reports environment status. |
 | `skills/` | Org skills in `SKILL.md` format, served to agents. |
 | `docs/` | Architecture and design notes. |
 
@@ -64,7 +64,7 @@ Every API call is checked against role bindings. A role is granted to a user or 
 
 The local admin is a global platform admin. Set `LAUNCHPAD_ADMIN_GROUP` to make members of an IdP group platform admins too. Manage bindings on the portal's Access page, or at `/api/v1/role-bindings`.
 
-The portal has screens for the organization tree (departments, teams, cost centers), projects with their four environments, and access. On an empty install, `LAUNCHPAD_DEMO_DATA=true` (the default in `.env.example`) adds an example company, teams, projects and group bindings so every screen has content. It does nothing once a company exists; set it to `false` for real installs.
+The portal has screens for the organization tree (departments, teams, cost centers), projects with their four environments, and access. On an empty install, `LAUNCHPAD_DEMO_DATA=true` (the default in `.env.example`) adds an example company, teams, projects and group bindings so every screen has content. Admin pages cover branding (saved overrides sit on top of `LAUNCHPAD_BRAND_*`), approved images and registry mirrors, and the company upgrade policy. It does nothing once a company exists; set it to `false` for real installs.
 
 ## Connecting agents
 
