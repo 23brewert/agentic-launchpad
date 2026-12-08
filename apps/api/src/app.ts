@@ -15,6 +15,7 @@ import {
   type RbacRepository,
   type Repository,
   type Resource,
+  type SettingsRepository,
 } from "@launchpad/db";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { type AuthOptions, registerAuth } from "./auth/plugin.js";
@@ -23,11 +24,13 @@ import { createGateService } from "./gates/service.js";
 import { canonicalResource, registerOAuthServer } from "./oauth/server.js";
 import { registerPortalRoutes } from "./portal-routes.js";
 import { registerComplianceRoutes } from "./compliance-routes.js";
+import { effectiveBranding, registerSettingsRoutes } from "./settings-routes.js";
 import type { z } from "zod";
 
 export interface AppOptions {
   repo: Repository;
   rbac: RbacRepository;
+  settings: SettingsRepository;
   auth: Omit<AuthOptions, "publicPaths" | "oauthRepo" | "mcpResource">;
   oauthRepo: OAuthRepository;
   /** Accept https client_id URLs (Client ID Metadata Documents). Default true. */
@@ -111,7 +114,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
 
   // Public: the sign-in page needs the product name and logo before login.
   const branding = options.branding ?? DEFAULT_BRANDING;
-  app.get("/api/v1/branding", async () => branding);
+  app.get("/api/v1/branding", async () => effectiveBranding(options.settings, branding));
 
   // Signed-in users only: what the "Connect an agent" page needs to fill in client configs.
   app.get("/api/v1/connect", async () => ({ mcpUrl: mcpResource, serverName: "launchpad", oauth: true }));
@@ -193,6 +196,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   }
   registerPortalRoutes(app, { repo, rbac, authorize, actorOf });
   registerComplianceRoutes(app, { ...(options.gates ? { gates: options.gates } : {}) });
+  registerSettingsRoutes(app, { repo, settings: options.settings, envBranding: branding, authorize, actorOf });
 
   return app;
 }
