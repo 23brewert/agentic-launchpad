@@ -13,3 +13,4 @@ export * from "./lifecycle.js";
 export * from "./secrets.js";
 export * from "./connections.js";
 export * from "./version.js";
+export * from "./capacity.js";

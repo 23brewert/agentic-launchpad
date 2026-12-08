@@ -1,10 +1,12 @@
 import { type Action, EnvironmentTier, formatImageRef, parseImageRef } from "@launchpad/core";
-import type { Actor, ClusterRepository, DeployRepository, LifecycleRepository, Repository, Resource, SecretStoreRepository } from "@launchpad/db";
+import type { Actor, CapacityRepository, ClusterRepository, DeployRepository, LifecycleRepository, Repository, Resource, SecretStoreRepository, SettingsRepository } from "@launchpad/db";
 import { credentialEnvIssues, RenderError, type RenderContext, parseSpec, renderEnvironment, renderFleet } from "@launchpad/deploy";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { GitOpsError, type GitOpsWriter } from "./gitops.js";
 import { resolvedStoresFor } from "../secrets/routes.js";
+import { CapacityOverride, capacityGate } from "../capacity/gate.js";
+import { reservationFromObjects } from "../capacity/placement.js";
 
 export interface DeployRouteDeps {
   repo: Repository;
@@ -18,11 +20,15 @@ export interface DeployRouteDeps {
   secretStores?: SecretStoreRepository;
   secretsNamespace?: string;
   authorize(request: FastifyRequest, action: Action, resource: Resource): Promise<void>;
+  can?(request: FastifyRequest, action: Action, resource: Resource): Promise<boolean>;
   actorOf(request: FastifyRequest): Actor;
+  /** Checks the rendered requests fit on the cluster before committing. */
+  capacity?: CapacityRepository;
+  settings?: SettingsRepository;
 }
 
 const UUID = /^[0-9a-f-]{36}$/i;
-const DeployInput = z.object({ spec: z.string().min(1).max(256 * 1024) }).strict();
+const DeployInput = z.object({ spec: z.string().min(1).max(256 * 1024), capacityOverride: CapacityOverride.optional() }).strict();
 
 function repositoryKey(ref: string): string | undefined {
   try {
@@ -117,6 +123,26 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
       }
 
       const actor = actorOf(request);
+      let capacityFit;
+      if (deps.capacity && deps.settings && deps.can) {
+        const running = (await clusters.statusForProject(project.id)).some((s) => s.environmentId === env.id && s.clusterName === cluster.name);
+        const outcome = await capacityGate(
+          { capacity: deps.capacity, clusters, settings: deps.settings, can: deps.can },
+          request,
+          actor,
+          {
+            cluster,
+            need: reservationFromObjects(rendered.objects),
+            environmentId: env.id,
+            projectId: project.id,
+            tier: tier.data,
+            alreadyRunning: running,
+            ...(input.data.capacityOverride ? { override: input.data.capacityOverride } : {}),
+          },
+        );
+        if (!outcome.ok) return reply.code(outcome.status).send(outcome.body);
+        if (outcome.fit.result !== "fits") capacityFit = outcome.fit;
+      }
       const message = [
         `Deploy ${project.slug} to ${tier.data} on ${cluster.name}`,
         "",
@@ -152,6 +178,7 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
         files: Object.keys(fleet.files),
         generatedSecrets: rendered.generatedSecrets.map((s) => s.name),
         externalSecrets: spec.secrets.map((s) => s.name),
+        ...(capacityFit ? { capacity: capacityFit } : {}),
       });
     },
   );

@@ -9,6 +9,7 @@ import {
 } from "@launchpad/core";
 import {
   type Actor,
+  type CapacityRepository,
   type ClusterRepository,
   type DeployRepository,
   DomainError,
@@ -31,6 +32,8 @@ import { canonicalResource, registerOAuthServer } from "./oauth/server.js";
 import { registerPortalRoutes } from "./portal-routes.js";
 import { registerComplianceRoutes } from "./compliance-routes.js";
 import { AGENT_STATUS_PATH, registerClusterRoutes } from "./routes/clusters.js";
+import { registerCapacityRoutes } from "./capacity/routes.js";
+import type { Sender } from "./capacity/channels.js";
 import type { GitOpsWriter } from "./deploy/gitops.js";
 import { registerDeployRoutes } from "./deploy/routes.js";
 import { registerLifecycleRoutes } from "./lifecycle/routes.js";
@@ -79,6 +82,10 @@ export interface AppOptions {
   secretStores?: SecretStoreRepository;
   /** Namespace the External Secrets Operator runs in on every cluster. Default external-secrets. */
   secretsNamespace?: string;
+  /** Cluster capacity, component health, alerts and placement checks. The routes are left out when unset. */
+  capacity?: CapacityRepository;
+  /** Delivers alerts to notification channels; needed for channel test sends. */
+  alertSender?: Sender;
 }
 
 /** The effective upgrade policy per project, for the gate service. */
@@ -257,7 +264,26 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       },
     }),
   });
-  registerClusterRoutes(app, { repo, clusters: options.clusters, authorize, actorOf });
+  const capacityDeps = options.capacity ? { capacity: options.capacity, settings: options.settings } : {};
+  registerClusterRoutes(app, { repo, clusters: options.clusters, authorize, can, actorOf, ...capacityDeps });
+  if (options.capacity) {
+    registerCapacityRoutes(app, {
+      repo,
+      rbac,
+      clusters: options.clusters,
+      capacity: options.capacity,
+      settings: options.settings,
+      send:
+        options.alertSender ??
+        (async () => {
+          throw new Error("no alert sender configured");
+        }),
+      authorize,
+      can,
+      actorOf,
+      ...(options.catalogImages ? { catalogImages: options.catalogImages } : {}),
+    });
+  }
   registerDeployRoutes(app, {
     repo,
     clusters: options.clusters,
@@ -267,7 +293,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     ...(options.lifecycle ? { lifecycle: options.lifecycle } : {}),
     ...(options.secretStores ? { secretStores: options.secretStores } : {}),
     ...(options.secretsNamespace ? { secretsNamespace: options.secretsNamespace } : {}),
+    ...capacityDeps,
     authorize,
+    can,
     actorOf,
   });
   registerSettingsRoutes(app, { repo, settings: options.settings, envBranding: branding, authorize, actorOf });

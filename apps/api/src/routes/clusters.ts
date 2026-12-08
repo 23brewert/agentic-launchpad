@@ -1,15 +1,22 @@
 import { type Action, agentCompatibility, buildConnectionMap, EnvironmentTier, LAUNCHPAD_VERSION } from "@launchpad/core";
-import type { Actor, ClusterRepository, Repository, Resource } from "@launchpad/db";
+import type { Actor, CapacityRepository, ClusterRepository, Repository, Resource, SettingsRepository } from "@launchpad/db";
 import { ClusterStatusReport, type EnvironmentStatus } from "@launchpad/deploy";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { randomToken, sha256 } from "../auth/crypto.js";
+import { CapacityOverride, capacityGate } from "../capacity/gate.js";
+import { agentSilent, reservationFromQuota } from "../capacity/placement.js";
+import { samplesFromCapacity } from "../capacity/samples.js";
 
 export interface ClusterRouteDeps {
   repo: Repository;
   clusters: ClusterRepository;
   authorize(request: FastifyRequest, action: Action, resource: Resource): Promise<void>;
+  can(request: FastifyRequest, action: Action, resource: Resource): Promise<boolean>;
   actorOf(request: FastifyRequest): Actor;
+  /** Capacity, components and placement checks. Left out, reports keep only environments. */
+  capacity?: CapacityRepository;
+  settings?: SettingsRepository;
 }
 
 /** The agent's status route checks its own bearer token instead of a user session. */
@@ -31,7 +38,7 @@ const CreateClusterInput = z
   })
   .strict();
 
-const PlacementInput = z.object({ cluster: z.string().min(1).nullable() }).strict();
+const PlacementInput = z.object({ cluster: z.string().min(1).nullable(), capacityOverride: CapacityOverride.optional() }).strict();
 
 function newAgentToken(): string {
   return AGENT_TOKEN_PREFIX + randomToken(32);
@@ -39,13 +46,44 @@ function newAgentToken(): string {
 
 export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDeps): void {
   const { repo, clusters, authorize, actorOf } = deps;
+  const capacity = deps.capacity;
 
+  // cluster_viewer and security_admin can read clusters; changing them still needs cluster.manage.
   app.get("/api/v1/clusters", async (request) => {
-    await authorize(request, "cluster.manage", { type: "global" });
+    await authorize(request, "cluster.read", { type: "global" });
     const items = await clusters.listClusters();
+    const rows = capacity ? new Map((await capacity.listCapacity()).map((r) => [r.clusterName, r])) : new Map();
+    const open = capacity ? await capacity.listAlerts({ states: ["firing", "acknowledged"] }) : [];
     return {
       controlPlaneVersion: LAUNCHPAD_VERSION,
-      items: items.map((c) => ({ ...c, agentCompatibility: agentCompatibility(c.agentVersion) })),
+      items: items.map((c) => {
+        const row = rows.get(c.name);
+        const cap = row?.capacity as { totals?: Record<string, unknown>; storageClasses?: unknown[]; pending?: unknown } | undefined;
+        const comps = (row?.components as { kubernetesVersion?: string; distribution?: string; components?: { installed: boolean; ready: boolean }[] } | undefined) ?? undefined;
+        const mine = open.filter((a) => a.clusterName === c.name);
+        return {
+          ...c,
+          agentCompatibility: agentCompatibility(c.agentVersion),
+          agentSilent: agentSilent(c),
+          ...(capacity
+            ? {
+                capacity: cap ? { totals: cap.totals ?? {}, storageClasses: cap.storageClasses ?? [], pending: cap.pending ?? null, observedAt: row?.capacityObservedAt ?? null } : null,
+                components: comps
+                  ? {
+                      kubernetesVersion: comps.kubernetesVersion ?? null,
+                      distribution: comps.distribution ?? null,
+                      installed: comps.components?.filter((x) => x.installed).length ?? 0,
+                      notReady: comps.components?.filter((x) => x.installed && !x.ready).length ?? 0,
+                    }
+                  : null,
+                alerts: {
+                  critical: mine.filter((a) => a.severity === "critical").length,
+                  warning: mine.filter((a) => a.severity === "warning").length,
+                },
+              }
+            : {}),
+        };
+      }),
     };
   });
 
@@ -83,6 +121,12 @@ export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDe
       observedAt: new Date(parsed.data.observedAt),
       environments: parsed.data.environments,
     });
+    if (capacity && (parsed.data.capacity || parsed.data.components)) {
+      await capacity.recordCapacity(cluster.name, {
+        ...(parsed.data.capacity ? { capacity: parsed.data.capacity, samples: samplesFromCapacity(parsed.data.capacity) } : {}),
+        ...(parsed.data.components ? { components: parsed.data.components } : {}),
+      });
+    }
     // Reports are always stored, so an agent that needs an upgrade keeps
     // reporting; the answer tells it, and the Clusters page shows it.
     return reply.code(202).send({
@@ -102,6 +146,24 @@ export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDe
       const parsed = PlacementInput.safeParse(request.body);
       if (!parsed.success) return reply.code(400).send({ error: "invalid_request", issues: parsed.error.issues });
       await authorize(request, "project.update", { type: "project", id: project.id });
+      const target = parsed.data.cluster ? await clusters.getCluster(parsed.data.cluster) : undefined;
+      if (capacity && deps.settings && target && target.name !== env.clusterId) {
+        const outcome = await capacityGate(
+          { capacity, clusters, settings: deps.settings, can: deps.can },
+          request,
+          actorOf(request),
+          {
+            cluster: target,
+            need: reservationFromQuota(env.tier),
+            environmentId: env.id,
+            projectId: project.id,
+            tier: env.tier,
+            ...(parsed.data.capacityOverride ? { override: parsed.data.capacityOverride } : {}),
+          },
+        );
+        if (!outcome.ok) return reply.code(outcome.status).send(outcome.body);
+      }
+      // 204 as before; the portal shows warnings from POST /api/v1/placement/check first.
       await clusters.placeEnvironment(actorOf(request), env.id, parsed.data.cluster);
       return reply.code(204).send();
     },

@@ -2,6 +2,7 @@ import { brandingFromEnv } from "@launchpad/core";
 import {
   connect,
   createAuthRepository,
+  createCapacityRepository,
   createClusterRepository,
   createCostRepository,
   createLifecycleRepository,
@@ -22,6 +23,8 @@ import { OidcProvider } from "./auth/oidc.js";
 import { ensureLocalAdmin } from "./auth/plugin.js";
 import { startCostCollector } from "./costs/collector.js";
 import { startLifecycleSweeper, webhookNotifier } from "./lifecycle/service.js";
+import { createSender, fileSecretReader } from "./capacity/channels.js";
+import { startAlertEvaluator } from "./capacity/evaluator.js";
 
 function required(name: string): string {
   const value = process.env[name];
@@ -75,6 +78,10 @@ const log = (message: string, detail?: unknown) => console.info(JSON.stringify({
 const notify = env.LAUNCHPAD_NOTIFY_WEBHOOK_URL ? webhookNotifier(env.LAUNCHPAD_NOTIFY_WEBHOOK_URL, log) : undefined;
 const costCurrency = env.LAUNCHPAD_COST_CURRENCY ?? "USD";
 const costShareIdle = env.LAUNCHPAD_COST_SHARE_IDLE === "true";
+const clusters = createClusterRepository(db);
+const capacity = createCapacityRepository(db);
+// Channel URLs and passwords are files in a mounted Secret, never stored in the database.
+const alertSender = createSender(fileSecretReader(env.LAUNCHPAD_CHANNEL_SECRETS_DIR ?? "/etc/launchpad/channels"));
 
 // Example org, projects and group bindings for an empty install. Skipped once a company exists.
 if (env.LAUNCHPAD_DEMO_DATA === "true" && (await seedDemoData(repo, rbac, settings, gates))) {
@@ -85,7 +92,9 @@ const app = await buildApp({
   logger: true,
   repo,
   rbac,
-  clusters: createClusterRepository(db),
+  clusters,
+  capacity,
+  alertSender,
   deploys: createDeployRepository(db),
   ...gitopsConfig,
   lifecycle,
@@ -135,6 +144,24 @@ if (sweepMinutes > 0) {
     { intervalMs: sweepMinutes * 60_000, log: (message, detail) => app.log.info({ detail }, message) },
   );
   app.addHook("onClose", async () => stopSweeper());
+}
+
+// Alert evaluation: capacity, agents, components and environments. One replica at a time. 0 turns it off.
+const alertSeconds = Number(env.LAUNCHPAD_ALERT_EVALUATE_SECONDS ?? 60);
+if (alertSeconds > 0) {
+  const stopEvaluator = startAlertEvaluator(
+    {
+      repo,
+      clusters,
+      capacity,
+      send: alertSender,
+      appUrl,
+      ...(notify ? { legacyNotify: notify } : {}),
+      log: (message, detail) => app.log.info({ detail }, message),
+    },
+    { intervalMs: Math.max(alertSeconds, 15) * 1000 },
+  );
+  app.addHook("onClose", async () => stopEvaluator());
 }
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {

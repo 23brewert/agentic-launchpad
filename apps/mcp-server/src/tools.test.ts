@@ -36,7 +36,7 @@ describe("project tools", () => {
     const client = await connect(fakeApi({}).api);
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name)).toEqual(
-      expect.arrayContaining(["whoami", "list_org_units", "list_cost_centers", "list_projects", "get_project", "create_project", "create_org_unit", "create_cost_center", "get_policy", "get_service_catalog", "validate_config", "check_compliance", "register_image", "list_images", "get_image", "get_gate_status", "promote", "get_environments", "deploy", "get_costs", "get_budget_status", "get_renovate_config", "get_lifecycle", "renew_project", "wake_environment", "list_secret_stores", "get_connections"]),
+      expect.arrayContaining(["whoami", "list_org_units", "list_cost_centers", "list_projects", "get_project", "create_project", "create_org_unit", "create_cost_center", "get_policy", "get_service_catalog", "validate_config", "check_compliance", "register_image", "list_images", "get_image", "get_gate_status", "promote", "get_environments", "deploy", "get_costs", "get_budget_status", "get_renovate_config", "get_lifecycle", "renew_project", "wake_environment", "list_secret_stores", "get_connections", "get_cluster_headroom", "check_placement", "list_alerts", "get_cluster_health"]),
     );
     expect(client.getInstructions()).toContain("any language or runtime");
   });
@@ -276,5 +276,26 @@ describe("upgrade policy tools", () => {
     const result = await client.callTool({ name: "get_connections", arguments: { projectId: PROJECT, tier: "stage" } });
     expect(JSON.parse(text(result)).available).toBe(true);
     expect(calls.map((c) => c.path)).toEqual([`/api/v1/projects/${PROJECT}/environments/stage/connections`]);
+  });
+
+  it("checks placement and reads cluster health and alerts", async () => {
+    const { api, calls } = fakeApi({
+      "POST /api/v1/placement/check": { status: 200, body: { fits: [{ cluster: "rke2-dev", result: "fits" }] } },
+      "GET /api/v1/clusters/rke2-dev/capacity": { status: 200, body: { cluster: "rke2-dev" } },
+      "GET /api/v1/alerts?cluster=rke2-dev": { status: 200, body: { items: [] } },
+      "GET /api/v1/clusters/headroom": { status: 200, body: { items: [] } },
+    });
+    const client = await connect(api);
+    const fit = await client.callTool({ name: "check_placement", arguments: { projectId: PROJECT, tier: "dev" } });
+    expect(JSON.parse(text(fit)).fits[0].result).toBe("fits");
+    await client.callTool({ name: "get_cluster_health", arguments: { cluster: "rke2-dev" } });
+    await client.callTool({ name: "list_alerts", arguments: { cluster: "rke2-dev" } });
+    await client.callTool({ name: "get_cluster_headroom", arguments: {} });
+    expect(calls.map((c) => [c.method, c.path])).toEqual([
+      ["POST", "/api/v1/placement/check"],
+      ["GET", "/api/v1/clusters/rke2-dev/capacity"],
+      ["GET", "/api/v1/alerts?cluster=rke2-dev"],
+      ["GET", "/api/v1/clusters/headroom"],
+    ]);
   });
 });

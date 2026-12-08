@@ -234,3 +234,21 @@ need nothing beyond this guide.
 - The base image check also reads Dockerfile `LABEL`s named
   `org.opencontainers.image.base.name` and `.base.digest` when the manifest has
   no annotations. Images that passed before still pass.
+- **Reapply the cluster agent RBAC** (`deploy/cluster-agent/rbac.yaml`) when you
+  upgrade agents. The agent now lists nodes, pods, PVCs, storage classes,
+  resource quotas, node metrics and a few platform CRDs (read only) to report
+  capacity and component health. Without it the agent keeps working and logs
+  what it cannot read. The agent's resources went up to 96Mi/256Mi memory and
+  it serves `/healthz`, `/readyz` and `/metrics` on port 8080
+  (`LAUNCHPAD_HEALTH_ADDR`). See [capacity.md](capacity.md).
+- Capacity checks on placement and deploy. Installs that already have clusters
+  start in **warn** mode; new installs refuse placements that do not fit.
+  Switch under Admin, Capacity and alerts when you are ready.
+- `GET /api/v1/clusters` now needs `cluster.read` instead of `cluster.manage`.
+  Platform admins have both; the new `cluster_viewer` role and
+  `security_admin` gain read access.
+- New chart values `alerts.evaluateSeconds` and `secrets.channels.name`
+  (env `LAUNCHPAD_ALERT_EVALUATE_SECONDS`, `LAUNCHPAD_CHANNEL_SECRETS_DIR`).
+  `LAUNCHPAD_NOTIFY_WEBHOOK_URL` keeps working and now also receives warning
+  and critical alert notifications; unset it once you have set up channels if
+  that is too much.

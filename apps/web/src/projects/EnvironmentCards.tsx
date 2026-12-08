@@ -4,6 +4,8 @@ import { formatDateTime } from "../lib/model.js";
 import { Link } from "../lib/router.js";
 import { Badge, describeError, type Tone, useLoad } from "../lib/ui.js";
 import { DeployDialog } from "./DeployDialog.js";
+import { type FitView, capacityApi } from "../capacity/capacity.js";
+import { useSession } from "../lib/session.js";
 import { coverageText, ruleLabel, runtimeBadge, trafficSummary } from "./runtime.js";
 
 /** Badge for an environment: phase from the cluster agent, or why there is none. */
@@ -26,31 +28,42 @@ function fallbackViews(project: ProjectDetail): EnvironmentView[] {
 }
 
 function Placement(props: { project: ProjectDetail; env: EnvironmentView; clusters: Cluster[]; onPlaced: () => void }) {
+  const admin = useSession().isPlatformAdmin;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
+  const [refused, setRefused] = useState<{ cluster: string; fit: FitView; alternatives: string[] } | undefined>();
+  const [warning, setWarning] = useState<string | undefined>();
+  const [reason, setReason] = useState("");
   const id = `place-${props.env.tier}`;
+
+  async function place(cluster: string | null, overrideReason?: string) {
+    setBusy(true);
+    setError(undefined);
+    setWarning(undefined);
+    try {
+      if (cluster && !overrideReason) {
+        // Check first, so a refusal explains itself before anything changes.
+        const check = await capacityApi.checkPlacement({ projectId: props.project.id, tier: props.env.tier, cluster });
+        if (check.fit?.result === "refuse" && check.policy.placement === "refuse") {
+          setRefused({ cluster, fit: check.fit, alternatives: check.alternatives ?? [] });
+          return;
+        }
+        if (check.fit && check.fit.result !== "fits") setWarning([...check.fit.shortfalls.map((x) => x.message), ...check.fit.warnings].join(". "));
+      }
+      await api.placeEnvironment(props.project.id, props.env.tier, cluster, overrideReason);
+      setRefused(undefined);
+      props.onPlaced();
+    } catch (failure) {
+      setError(describeError(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="field">
       <label htmlFor={id}>Cluster</label>
-      <select
-        id={id}
-        value={props.env.cluster?.name ?? ""}
-        disabled={busy}
-        onChange={(e) => {
-          setBusy(true);
-          setError(undefined);
-          api.placeEnvironment(props.project.id, props.env.tier, e.target.value || null).then(
-            () => {
-              setBusy(false);
-              props.onPlaced();
-            },
-            (failure: unknown) => {
-              setBusy(false);
-              setError(describeError(failure));
-            },
-          );
-        }}
-      >
+      <select id={id} value={props.env.cluster?.name ?? ""} disabled={busy} onChange={(e) => void place(e.target.value || null)}>
         <option value="">Not placed</option>
         {props.clusters.map((c) => (
           <option key={c.name} value={c.name}>
@@ -58,6 +71,36 @@ function Placement(props: { project: ProjectDetail; env: EnvironmentView; cluste
           </option>
         ))}
       </select>
+      {warning && <span className="field-hint">Placed with a warning: {warning}</span>}
+      {refused && (
+        <div className="field-hint error-text" role="alert">
+          {props.env.tier} does not fit on {refused.cluster}: {refused.fit.shortfalls.map((x) => x.message).join("; ")}.
+          {refused.alternatives.length > 0 && ` It fits on ${refused.alternatives.join(", ")}.`}
+          {admin && (
+            <form
+              className="row"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void place(refused.cluster, reason.trim());
+              }}
+            >
+              <input
+                className="input"
+                aria-label="Reason for overriding the capacity check"
+                placeholder="Reason, for example: nodes arrive Monday"
+                required
+                minLength={10}
+                maxLength={500}
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+              />
+              <button type="submit" className="button button-small button-danger" disabled={busy}>
+                Place anyway
+              </button>
+            </form>
+          )}
+        </div>
+      )}
       {error && (
         <span className="field-hint error-text" role="alert">
           {error}

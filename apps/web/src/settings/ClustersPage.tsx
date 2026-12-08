@@ -1,7 +1,10 @@
 import { useState } from "react";
 import { ApiError, api, type Cluster, costApi } from "../api.js";
 import { formatDateTime } from "../lib/model.js";
-import { navigate } from "../lib/router.js";
+import { Link, navigate } from "../lib/router.js";
+import { useSession } from "../lib/session.js";
+import { storageUsage } from "../capacity/capacity.js";
+import { PercentBadge, UsageMeter } from "../capacity/UsageMeter.js";
 import { Badge, EmptyState, Field, FormDialog, LoadError, Loading, PageHeader, type Tone, useLoad } from "../lib/ui.js";
 
 import { CommandBlock } from "./ClusterWizard.js";
@@ -72,6 +75,7 @@ export function ClustersPage() {
     ),
   );
   const [dialog, setDialog] = useState<Dialog | undefined>();
+  const admin = useSession().isPlatformAdmin;
 
   return (
     <main className="shell-main">
@@ -80,6 +84,7 @@ export function ClustersPage() {
         title="Clusters"
         lead={`Kubernetes clusters that run project environments. Each one runs the Launchpad cluster agent, which reports what is deployed and whether it is healthy.${version ? ` This is Launchpad ${version}; agents should run the same minor version or one behind.` : ""}`}
         actions={
+          admin &&
           load.state === "ready" &&
           load.data !== "unavailable" && (
             <button type="button" className="button button-primary" onClick={() => navigate("/admin/clusters/new")}>
@@ -114,10 +119,13 @@ export function ClustersPage() {
                 <thead>
                   <tr>
                     <th>Cluster</th>
-                    <th>Base domain</th>
                     <th>Agent</th>
-                    <th>Last report</th>
                     <th>Status</th>
+                    <th>CPU</th>
+                    <th>Memory</th>
+                    <th>Storage</th>
+                    <th>Components</th>
+                    <th>Alerts</th>
                     <th>Costs</th>
                     <th>
                       <span className="visually-hidden">Actions</span>
@@ -130,10 +138,12 @@ export function ClustersPage() {
                     return (
                       <tr key={c.name}>
                         <td>
-                          <span className="mono strong">{c.name}</span>
+                          <Link to={`/admin/clusters/${encodeURIComponent(c.name)}`} className="mono strong-link">
+                            {c.name}
+                          </Link>
+                          <div className="hint mono">{c.baseDomain}</div>
                           {c.ingressClassName && <div className="hint">Ingress class {c.ingressClassName}</div>}
                         </td>
-                        <td className="mono muted">{c.baseDomain}</td>
                         <td>
                           <span className="mono muted">{c.agentVersion ?? "None yet"}</span>
                           {c.agentCompatibility === "outdated" && (
@@ -147,12 +157,53 @@ export function ClustersPage() {
                             </div>
                           )}
                         </td>
-                        <td className="muted nowrap">{c.lastReportAt ? formatDateTime(c.lastReportAt) : "Never"}</td>
                         <td>
                           <Badge tone={state.tone}>{state.label}</Badge>
+                          <div className="hint nowrap">{c.lastReportAt ? formatDateTime(c.lastReportAt) : "Never reported"}</div>
+                        </td>
+                        <td>{c.capacity ? <UsageMeter resource="cpu" figures={c.capacity.totals.cpu} compact /> : <span className="muted">No data</span>}</td>
+                        <td>{c.capacity ? <UsageMeter resource="memory" figures={c.capacity.totals.memory} compact /> : <span className="muted">No data</span>}</td>
+                        <td>
+                          {c.capacity?.storageClasses.length ? (
+                            <ul className="plain-list">
+                              {c.capacity.storageClasses.slice(0, 3).map((sc) => (
+                                <li key={sc.name} className="nowrap">
+                                  <span className="mono hint">{sc.name}</span> <PercentBadge pct={storageUsage(sc).pct} warning={75} />
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <span className="muted">No data</span>
+                          )}
+                        </td>
+                        <td>
+                          {c.components ? (
+                            <>
+                              {c.components.notReady > 0 ? (
+                                <Badge tone="error">{c.components.notReady} not ready</Badge>
+                              ) : (
+                                <Badge tone="ok">{c.components.installed} ready</Badge>
+                              )}
+                              {c.components.kubernetesVersion && <div className="hint mono">{c.components.kubernetesVersion}</div>}
+                            </>
+                          ) : (
+                            <span className="muted">No data</span>
+                          )}
+                        </td>
+                        <td>
+                          {c.alerts && (c.alerts.critical > 0 || c.alerts.warning > 0) ? (
+                            <Link to={`/admin/clusters/${encodeURIComponent(c.name)}?tab=alerts`}>
+                              {c.alerts.critical > 0 && <Badge tone="error">{c.alerts.critical} critical</Badge>}{" "}
+                              {c.alerts.warning > 0 && <Badge tone="warn">{c.alerts.warning} warning</Badge>}
+                            </Link>
+                          ) : (
+                            <span className="muted">None</span>
+                          )}
                         </td>
                         <td className="muted">{c.opencostUrl ? <span className="mono">{c.opencostUrl}</span> : "Not collected"}</td>
                         <td className="actions">
+                          {admin && (
+                          <>
                           <button
                             type="button"
                             className="button button-small"
@@ -163,6 +214,8 @@ export function ClustersPage() {
                           <button type="button" className="button button-small" onClick={() => setDialog({ kind: "rotate", cluster: c.name })}>
                             Rotate token
                           </button>
+                          </>
+                          )}
                         </td>
                       </tr>
                     );

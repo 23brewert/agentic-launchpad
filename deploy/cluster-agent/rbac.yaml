@@ -46,6 +46,32 @@ rules:
   - apiGroups: [minio.min.io]
     resources: [tenants]
     verbs: [list]
+  # Capacity (docs/capacity.md): read-only. Pods are listed for their
+  # requests and scheduling state only; the agent never reads pod logs,
+  # exec or secrets.
+  - apiGroups: [""]
+    resources: [nodes, pods, persistentvolumeclaims, resourcequotas]
+    verbs: [list]
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses, csistoragecapacities, csidrivers]
+    verbs: [list]
+  - apiGroups: [metrics.k8s.io]
+    resources: [nodes]
+    verbs: [list]
+  - apiGroups: [longhorn.io]
+    resources: [nodes]
+    verbs: [list]
+  # Component health: workloads of the platform components, and the
+  # certificates and external secrets in Launchpad namespaces.
+  - apiGroups: [apps]
+    resources: [daemonsets]
+    verbs: [get]
+  - apiGroups: [cert-manager.io]
+    resources: [certificates]
+    verbs: [list]
+  - apiGroups: [external-secrets.io]
+    resources: [externalsecrets]
+    verbs: [list]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

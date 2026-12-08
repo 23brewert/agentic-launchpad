@@ -52,6 +52,12 @@ secrets:
   notifyWebhook:
     name: ""
     key: url
+  # Notification channel secrets: Slack, Teams and webhook URLs, webhook signing
+  # secrets and SMTP passwords, one key each (for example slack-platform). Channels
+  # added under Admin > Notifications name a key; values never enter the database.
+  # Mounted read-only into the API at /etc/launchpad/channels.
+  channels:
+    name: ""
 
 # A private CA that Launchpad must trust: your IdP (for example authentik),
 # PostgreSQL with sslmode=verify-full, the GitOps host, registries and
@@ -111,6 +117,13 @@ gates:
 
 # Spend and budgets from OpenCost (see docs/costs.md). Each cluster's OpenCost URL is set
 # on the cluster in the portal. The API needs network access to those URLs.
+alerts:
+  # How often the API evaluates capacity, cluster agent, component and environment
+  # alerts, in seconds. One replica evaluates at a time. 0 turns it off.
+  # Slack, Teams, email and Alertmanager channels need API egress to those hosts
+  # (networkPolicy.egress).
+  evaluateSeconds: 60
+
 lifecycle:
   # How often auto-teardown looks for idle or unrenewed environments, in minutes. 0 turns it off.
   # The policy is set in the portal under Admin > Auto-teardown and is off for prod by default.

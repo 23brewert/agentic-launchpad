@@ -1957,3 +1957,110 @@ p.padded {
 .conn-to {
   min-width: 14rem;
 }
+
+/* Cluster capacity: usage bars, tabs, trend charts and the alert bell. */
+.usage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lp-space-1);
+  min-width: 140px;
+}
+
+.meter-warn .meter-fill {
+  background: var(--lp-warn-fg);
+}
+
+.meter-error .meter-fill {
+  background: var(--lp-error-fg);
+}
+
+.meter-neutral .meter-fill {
+  background: var(--lp-tx3);
+}
+
+.tabs {
+  display: flex;
+  gap: var(--lp-space-1);
+  margin-bottom: var(--lp-space-4);
+  border-bottom: 1px solid var(--lp-bd);
+  overflow-x: auto;
+}
+
+.tab {
+  padding: var(--lp-space-2) var(--lp-space-3);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--lp-tx2);
+  font: inherit;
+  font-size: var(--lp-text-small);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tab:hover {
+  color: var(--lp-tx);
+}
+
+.tab[aria-selected="true"] {
+  border-bottom-color: var(--lp-ac);
+  color: var(--lp-tx);
+  font-weight: 600;
+}
+
+.tab:focus-visible {
+  outline: 2px solid var(--lp-ac);
+  outline-offset: -2px;
+}
+
+.trend {
+  width: 100%;
+  height: auto;
+  max-height: 220px;
+  color: var(--lp-tx3);
+  font-family: var(--lp-font-sans);
+  font-size: 11px;
+}
+
+.trend-grid {
+  stroke: var(--lp-bd);
+  stroke-width: 1;
+}
+
+.trend-requested {
+  fill: none;
+  stroke: var(--lp-ac);
+  stroke-width: 2;
+}
+
+.trend-used {
+  fill: none;
+  stroke: var(--lp-tx3);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+
+.trend-limit {
+  stroke: var(--lp-error-fg);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+
+.bell {
+  position: relative;
+}
+
+.bell-count {
+  margin-left: var(--lp-space-1);
+  padding: 0 6px;
+  border-radius: var(--lp-radius-badge);
+  background: var(--lp-error-fg);
+  color: var(--lp-sf);
+  font-size: var(--lp-text-label);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.threshold-table input {
+  width: 6rem;
+}

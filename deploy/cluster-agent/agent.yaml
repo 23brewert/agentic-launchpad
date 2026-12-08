@@ -44,9 +44,26 @@ spec:
             #   value: hubble-relay
             # - name: LAUNCHPAD_HUBBLE_RELAY_ADDR
             #   value: hubble-relay.kube-system.svc:80
+            # Capacity and component health, see docs/capacity.md.
+            # - name: LAUNCHPAD_NODE_POOL_LABELS
+            #   value: node.kubernetes.io/pool,node-role.kubernetes.io/*
+            # - name: LAUNCHPAD_PROMETHEUS_URL
+            #   value: http://rancher-monitoring-prometheus.cattle-monitoring-system.svc:9090
+          ports:
+            - name: health
+              containerPort: 8080
+              protocol: TCP
+          livenessProbe:
+            httpGet: { path: /healthz, port: health }
+            periodSeconds: 30
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /readyz, port: health }
+            periodSeconds: 30
+            failureThreshold: 2
           resources:
-            requests: { cpu: 50m, memory: 64Mi }
-            limits: { cpu: 200m, memory: 128Mi }
+            requests: { cpu: 50m, memory: 96Mi }
+            limits: { cpu: 300m, memory: 256Mi }
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

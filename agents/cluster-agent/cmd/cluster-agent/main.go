@@ -23,6 +23,14 @@
 //	LAUNCHPAD_TETRAGON_METRICS_URL        default dns+http://tetragon-metrics.kube-system.svc:2112/metrics
 //	LAUNCHPAD_INGRESS_METRICS_URL         ingress controller metrics, for traefik or ingress-nginx
 //
+// Capacity and component health (see docs/capacity.md):
+//
+//	LAUNCHPAD_CAPACITY_INTERVAL           how often capacity and components are reported, default 5m
+//	LAUNCHPAD_NODE_POOL_LABELS            node labels naming a node's pool, tried in order,
+//	                                      default node.kubernetes.io/pool,node-role.kubernetes.io/*
+//	LAUNCHPAD_COMPONENTS                  probe locations, for example cert-manager=security/cert-manager
+//	LAUNCHPAD_HEALTH_ADDR                 address for /healthz, /readyz and /metrics, default :8080; "off" disables
+//
 // Connection map (optional, see docs/runtime.md):
 //
 //	LAUNCHPAD_FLOW_SOURCE                 hubble-relay turns it on
@@ -39,6 +47,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
@@ -50,7 +59,9 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
+	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/capacity"
 	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/flows"
+	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/health"
 	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/report"
 	lpruntime "github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/runtime"
 	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/secrets"
@@ -130,6 +141,20 @@ func run(log *slog.Logger, once, printJSON bool) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	capCfg, err := capacityConfig(client, dyn)
+	if err != nil {
+		return err
+	}
+	state := health.New(version.Version, interval, sender != nil, nil)
+	if addr := envOr("LAUNCHPAD_HEALTH_ADDR", ":8080"); addr != "off" && !once {
+		srv := &http.Server{Addr: addr, Handler: state.Handler(), ReadHeaderTimeout: 5 * time.Second}
+		go func() {
+			if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Error("health server stopped", "error", err)
+			}
+		}()
+		defer srv.Close()
+	}
 	flowCfg, err := flowConfig()
 	if err != nil {
 		return err
@@ -142,7 +167,7 @@ func run(log *slog.Logger, once, printJSON bool) error {
 	log.Info("cluster agent started", "version", version.Version, "cluster", cluster, "interval", interval.String(), "reporting", sender != nil, "runtimeMonitoring", monitor != nil, "connectionMap", flowCfg != nil)
 
 	for {
-		syncErr := sync(ctx, log, client, collector, sender, cluster, printJSON)
+		syncErr := sync(ctx, log, client, collector, capCfg, state, sender, cluster, printJSON)
 		if once {
 			return syncErr
 		}
@@ -258,7 +283,91 @@ func runtimeMonitor(log *slog.Logger, interval time.Duration) (*lpruntime.Monito
 	return lpruntime.NewMonitor(cfg, log)
 }
 
-func sync(ctx context.Context, log *slog.Logger, client kubernetes.Interface, collector *status.Collector, sender *report.Client, cluster string, printJSON bool) error {
+// capacityLoop holds the capacity collector and when it last reported.
+type capacityLoop struct {
+	collector *capacity.Collector
+	probes    []capacity.Probe
+	interval  time.Duration
+	last      time.Time
+}
+
+func capacityConfig(client kubernetes.Interface, dyn dynamic.Interface) (*capacityLoop, error) {
+	interval := 5 * time.Minute
+	if v := os.Getenv("LAUNCHPAD_CAPACITY_INTERVAL"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < 30*time.Second {
+			return nil, fmt.Errorf("LAUNCHPAD_CAPACITY_INTERVAL %q is not a duration of at least 30s", v)
+		}
+		interval = d
+	}
+	probes, err := capacity.ParseProbeOverrides(os.Getenv("LAUNCHPAD_COMPONENTS"), capacity.DefaultProbes)
+	if err != nil {
+		return nil, fmt.Errorf("LAUNCHPAD_COMPONENTS: %w", err)
+	}
+	c := &capacity.Collector{Client: client, Dynamic: dyn, PoolLabels: splitList(os.Getenv("LAUNCHPAD_NODE_POOL_LABELS"))}
+	if base := os.Getenv("LAUNCHPAD_PROMETHEUS_URL"); base != "" {
+		api := &lpruntime.PromAPI{BaseURL: base}
+		if file := os.Getenv("LAUNCHPAD_PROMETHEUS_TOKEN_FILE"); file != "" {
+			api.Token = func() (string, error) {
+				b, err := os.ReadFile(file)
+				return strings.TrimSpace(string(b)), err
+			}
+		}
+		c.Prometheus = promVector{api}
+	}
+	return &capacityLoop{collector: c, probes: probes, interval: interval}, nil
+}
+
+// promVector adapts the runtime monitor's Prometheus client.
+type promVector struct{ api *lpruntime.PromAPI }
+
+func (p promVector) Vector(ctx context.Context, query string) ([]capacity.Sample, error) {
+	samples, err := p.api.Query(ctx, query, time.Time{})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]capacity.Sample, len(samples))
+	for i, s := range samples {
+		out[i] = capacity.Sample{Labels: s.Labels, Value: s.Value}
+	}
+	return out, nil
+}
+
+// due reports whether this sync should carry capacity and components.
+func (c *capacityLoop) due(now time.Time) bool {
+	return c != nil && (c.last.IsZero() || now.Sub(c.last) >= c.interval)
+}
+
+func (c *capacityLoop) add(ctx context.Context, log *slog.Logger, rep *status.Report) {
+	capReport, err := c.collector.Collect(ctx)
+	if err != nil {
+		log.Warn("collecting capacity", "error", err)
+		return
+	}
+	for _, w := range capReport.Warnings {
+		log.Warn("capacity", "warning", w)
+	}
+	provisioners := make([]string, 0, len(capReport.StorageClasses))
+	for _, sc := range capReport.StorageClasses {
+		provisioners = append(provisioners, sc.Provisioner)
+	}
+	comps, err := c.collector.Components(ctx, c.probes, provisioners)
+	if err != nil {
+		log.Warn("probing components", "error", err)
+	}
+	rep.Capacity, rep.Components = capReport, comps
+}
+
+func sync(ctx context.Context, log *slog.Logger, client kubernetes.Interface, collector *status.Collector, capLoop *capacityLoop, state *health.State, sender *report.Client, cluster string, printJSON bool) (syncErr error) {
+	var reportErr error
+	var compatibility string
+	environments := 0
+	capacitySent := false
+	defer func() {
+		if state != nil {
+			state.Synced(syncErr, reportErr, environments, compatibility, capacitySent)
+		}
+	}()
 	res := secrets.Reconcile(ctx, client)
 	for _, id := range res.Created {
 		log.Info("created generated secret", "secret", id)
@@ -271,6 +380,11 @@ func sync(ctx context.Context, log *slog.Logger, client kubernetes.Interface, co
 		log.Error("collecting status", "error", err)
 		return err
 	}
+	environments = len(rep.Environments)
+	withCapacity := capLoop.due(time.Now())
+	if withCapacity {
+		capLoop.add(ctx, log, rep)
+	}
 	if printJSON {
 		if err := json.NewEncoder(os.Stdout).Encode(rep); err != nil {
 			return err
@@ -279,8 +393,14 @@ func sync(ctx context.Context, log *slog.Logger, client kubernetes.Interface, co
 	if sender != nil {
 		answer, err := sender.Send(ctx, rep)
 		if err != nil {
+			reportErr = err
 			log.Warn("sending status", "error", err)
 			return err
+		}
+		compatibility = answer.Agent.Compatibility
+		if withCapacity && rep.Capacity != nil {
+			capLoop.last = time.Now()
+			capacitySent = true
 		}
 		switch answer.Agent.Compatibility {
 		case "outdated":
@@ -289,6 +409,9 @@ func sync(ctx context.Context, log *slog.Logger, client kubernetes.Interface, co
 			log.Warn("this agent is newer than the control plane; upgrade the control plane first (docs/upgrading.md)", "agentVersion", version.Version, "controlPlaneVersion", answer.Agent.ControlPlaneVersion)
 		}
 	}
-	log.Info("sync complete", "environments", len(rep.Environments), "secretsCreated", len(res.Created))
+	if sender == nil && withCapacity && rep.Capacity != nil {
+		capLoop.last = time.Now()
+	}
+	log.Info("sync complete", "environments", len(rep.Environments), "secretsCreated", len(res.Created), "capacity", rep.Capacity != nil)
 	return errors.Join(res.Errors...)
 }

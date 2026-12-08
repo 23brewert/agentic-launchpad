@@ -24,7 +24,8 @@ Typical flow:
 6. Ship: the developer or CI builds, signs and pushes the image. Then register_image, check get_gate_status,
    promote one environment at a time, and deploy. Load the "ship-a-release" skill for details.
 7. Before deploying to a new environment or scaling up, call get_budget_status. If a budget is over or at risk,
-   tell the user and let them decide.
+   tell the user and let them decide. Also call check_placement with the spec: if the cluster is too full, tell
+   the user and offer the alternatives. Never work around a refusal; see the "check-capacity-before-deploy" skill.
 8. Environments can be hibernated by auto-teardown when idle or when a project's renewal lapses. get_lifecycle
    says why; ask the user before renew_project, and use wake_environment or deploy to bring one back.
 9. Never write credentials (passwords, tokens, API keys) into code, Dockerfiles, launchpad.yaml env or chat.
@@ -510,6 +511,73 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
       annotations: { readOnlyHint: true },
     },
     async ({ projectId }) => fromApi(await api.get(`/api/v1/projects/${projectId}/secret-stores`)),
+  );
+
+  server.registerTool(
+    "get_cluster_headroom",
+    {
+      title: "Get cluster headroom",
+      description:
+        "How much room each cluster has: a band per cluster (plenty, limited, full) and the free CPU (millicores), memory " +
+        "(bytes) and pods after the reserve. Callers with cluster read access also get pools and storage classes. Use it " +
+        "to pick a cluster before placing an environment, and tell the user when nothing has room.",
+      inputSchema: {},
+      annotations: { readOnlyHint: true },
+    },
+    async () => fromApi(await api.get("/api/v1/clusters/headroom")),
+  );
+
+  server.registerTool(
+    "check_placement",
+    {
+      title: "Check placement",
+      description:
+        "Would this environment fit? Without cluster, ranks every cluster (fits, warn, refuse). With cluster, checks that " +
+        "one and lists alternatives when it is refused. Pass launchpad.yaml as spec to size it from the rendered requests, " +
+        "otherwise the tier's quota is used. Run it before deploy. A refusal can only be overridden by a person in the " +
+        "portal; never try to work around it, tell the user and suggest the alternatives.",
+      inputSchema: {
+        projectId: PROJECT,
+        tier: TIER,
+        cluster: z.string().min(1).max(63).optional().describe("Cluster name; omit to rank all clusters"),
+        spec: z.string().max(262_144).optional().describe("The full contents of launchpad.yaml"),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async (input) => fromApi(await api.post("/api/v1/placement/check", input)),
+  );
+
+  server.registerTool(
+    "list_alerts",
+    {
+      title: "List alerts",
+      description:
+        "Open capacity, agent, component and environment alerts the user can see, with severity, value, threshold and a " +
+        "suggested action. Filter by cluster or state (firing, acknowledged, pending, resolved; comma separated).",
+      inputSchema: {
+        cluster: z.string().min(1).max(63).optional(),
+        state: z.string().max(60).optional().describe("Default firing,acknowledged"),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ cluster, state }) => {
+      const q = new URLSearchParams({ ...(cluster ? { cluster } : {}), ...(state ? { state } : {}) }).toString();
+      return fromApi(await api.get(`/api/v1/alerts${q ? `?${q}` : ""}`));
+    },
+  );
+
+  server.registerTool(
+    "get_cluster_health",
+    {
+      title: "Get cluster health",
+      description:
+        "One cluster's agent (version, last report, silent), Kubernetes version, platform components (Fleet agent, Cilium, " +
+        "cert-manager, External Secrets, OpenCost, metrics-server, CloudNativePG) with ready state and version, capacity " +
+        "by pool and storage class, and open alerts. Needs cluster read access.",
+      inputSchema: { cluster: z.string().min(1).max(63) },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ cluster }) => fromApi(await api.get(`/api/v1/clusters/${encodeURIComponent(cluster)}/capacity`)),
   );
 
   return server;

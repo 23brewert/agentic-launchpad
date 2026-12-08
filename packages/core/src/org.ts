@@ -13,6 +13,8 @@ export const Role = z.enum([
   "developer",
   "approver",
   "viewer",
+  /** Infrastructure teams: see cluster capacity and respond to alerts without managing clusters. */
+  "cluster_viewer",
 ]);
 export type Role = z.infer<typeof Role>;
 

@@ -20,6 +20,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
+	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/capacity"
 	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/flows"
 	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/runtime"
 )
@@ -46,6 +47,10 @@ type Report struct {
 	AgentVersion string        `json:"agentVersion"`
 	ObservedAt   time.Time     `json:"observedAt"`
 	Environments []Environment `json:"environments"`
+	// Capacity and Components are sent every capacity interval, not every
+	// sync; older control planes ignore them.
+	Capacity   *capacity.Capacity `json:"capacity,omitempty"`
+	Components *capacity.Health   `json:"components,omitempty"`
 }
 
 // Environment is one project environment (one namespace).

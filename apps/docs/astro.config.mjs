@@ -31,7 +31,7 @@ export default defineConfig({
         },
         {
           label: "Operate",
-          items: [page("runtime"), page("costs"), page("teardown"), page("rbac")],
+          items: [page("capacity"), page("runtime"), page("costs"), page("teardown"), page("rbac")],
         },
         {
           label: "Project",
