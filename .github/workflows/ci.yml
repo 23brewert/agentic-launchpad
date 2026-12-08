@@ -37,3 +37,26 @@ jobs:
           go-version-file: agents/cluster-agent/go.mod
       - run: go vet ./...
       - run: go test ./...
+
+  # Deploys rendered manifests into a real kind cluster with CloudNativePG,
+  # and checks every catalog and Fleet object against the real CRDs.
+  deploy-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm turbo run build --filter=@launchpad/deploy
+      - uses: helm/kind-action@v1.15.2
+        with:
+          version: v0.33.0
+          cluster_name: launchpad-e2e
+      - uses: azure/setup-helm@v5
+        with:
+          version: v4.3.3
+      - run: packages/deploy/e2e/run.sh
