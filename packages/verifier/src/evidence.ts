@@ -4,6 +4,9 @@ import { join } from "node:path";
 import { formatImageRef, ImageEvidence, parseImageRef } from "@launchpad/core";
 import { collectMetricsAndPolicy } from "./attestations.js";
 import { collectBaseImage } from "./base-image.js";
+import { collectImageConfig } from "./image-config.js";
+import { buildGateSubject, PLATFORM_POLICY_PREFIX, runPlatformPolicies, type SubjectContext } from "./policy.js";
+import { packagesFromSbom } from "./sbom-packages.js";
 import { VerifierConfig, type VerifierConfigInput } from "./config.js";
 import { collectProvenance } from "./provenance.js";
 import { type CommandRunner, errorSummary, execFileRunner } from "./runner.js";
@@ -57,6 +60,7 @@ export async function collectEvidence(
   configInput: VerifierConfigInput,
   runner: CommandRunner = execFileRunner,
   now: () => Date = () => new Date(),
+  context: SubjectContext = {},
 ): Promise<CollectResult> {
   const config = VerifierConfig.parse(configInput);
   const parsed = parseImageRef(imageRef);
@@ -66,12 +70,13 @@ export async function collectEvidence(
   const ref = formatImageRef({ registry: parsed.registry, repository: parsed.repository, digest });
   const warnings: string[] = [];
 
-  const [signature, provenance, sbom, baseImage, extras] = await Promise.all([
+  const [signature, provenance, sbom, baseImage, extras, imageConfig] = await Promise.all([
     collectSignature(runner, config, ref, digest),
     collectProvenance(runner, config, ref, digest),
     collectSbom(runner, config, ref, digest),
     collectBaseImage(runner, config, ref),
     collectMetricsAndPolicy(runner, config, ref, digest),
+    collectImageConfig(runner, config, ref),
   ]);
 
   if (signature.error) warnings.push(`signature: ${signature.error}`);
@@ -87,7 +92,7 @@ export async function collectEvidence(
     warnings.push("scan: skipped because no SBOM was available");
   }
 
-  const evidence = ImageEvidence.parse({
+  const facts = {
     digest,
     collectedAt: now().toISOString(),
     signature,
@@ -95,7 +100,23 @@ export async function collectEvidence(
     sbom: sbom.evidence,
     vulnerabilities,
     baseImage,
-    policy: extras.policy,
+    ...(imageConfig && { config: imageConfig }),
+  };
+  // CI may not speak for the platform: its results never use the platform prefix.
+  const ciPolicy = extras.policy.filter((p) => !p.id.startsWith(PLATFORM_POLICY_PREFIX));
+  if (ciPolicy.length < extras.policy.length) warnings.push("policy: ignored CI results that claim to be platform policies");
+  const subject = buildGateSubject(
+    ref,
+    ImageEvidence.parse({ ...facts, policy: [], metrics: {} }),
+    packagesFromSbom(sbom.document),
+    context,
+  );
+  const platformPolicy = await runPlatformPolicies(runner, config, subject);
+  for (const p of platformPolicy.filter((r) => r.id === `${PLATFORM_POLICY_PREFIX}engine`)) warnings.push(`kyverno: ${p.message}`);
+
+  const evidence = ImageEvidence.parse({
+    ...facts,
+    policy: [...platformPolicy, ...ciPolicy],
     metrics: extras.metrics,
   });
   return { evidence, warnings };
