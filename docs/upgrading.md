@@ -222,3 +222,15 @@ need nothing beyond this guide.
   this release do not gain it: add it to your layer if you want it.
 - Cluster agents report their compatibility with the control plane; see
   [Version compatibility](#version-compatibility).
+- New chart value `trustedCA` and `launchpad.yaml` field `services[].trustCA`
+  for private CAs. Both are off by default, so nothing changes unless you set
+  them. If you worked around a private CA with `extraEnv` and
+  `NODE_EXTRA_CA_CERTS`, you can move to `trustedCA`. See
+  [install.md](install.md#private-ca).
+- New chart values `gitops.fleetClientSecretName` and `gitops.fleetWorkspace`
+  (env `LAUNCHPAD_GITOPS_FLEET_CLIENT_SECRET`, `LAUNCHPAD_GITOPS_FLEET_WORKSPACE`)
+  for private GitOps repositories and for deploying to Rancher's own cluster.
+  Empty by default, which keeps today's behaviour.
+- The base image check also reads Dockerfile `LABEL`s named
+  `org.opencontainers.image.base.name` and `.base.digest` when the manifest has
+  no annotations. Images that passed before still pass.

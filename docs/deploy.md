@@ -20,6 +20,7 @@ every service is a container image and a port. See
 | `services[].ingress` | Expose the service at `<service>-<project>-<tier>.<cluster base domain>` (no tier in prod). |
 | `services[].uses` | Catalog dependencies to inject as env vars. |
 | `dependencies[]` | `postgres`, `redis` or `bucket`. |
+| `services[].trustCA` | Also trust the organization's private CA. Mounts the `launchpad-ca-bundle` ConfigMap at `/etc/launchpad/ca` and sets `NODE_EXTRA_CA_CERTS` and `SSL_CERT_DIR`. See [Private CA for hosted apps](#private-ca-for-hosted-apps). |
 | `egress[]` | External CIDRs and ports the app may reach. Everything else outbound is denied. |
 | `secrets[]`, `services[].secretEnv` | Secrets synced from an admin-connected secret store by the External Secrets Operator, read as env vars. Values never appear in this file or in Git. See [secrets.md](secrets.md). |
 
@@ -34,6 +35,27 @@ can fix its own config.
 - Network policies: deny all, then allow traffic inside the namespace, DNS, the ingress controller to exposed services, catalog operators to their instances, Kubernetes API access for PostgreSQL and MinIO pods, and the declared egress.
 - For declared secrets: a ClusterSecretStore per store, usable only from this namespace, and an ExternalSecret per secret whose keys sit under the store's prefix for the project and tier.
 - Per service: a ServiceAccount without a token, a Deployment (non-root, read-only root filesystem, all capabilities dropped, image pinned by digest), a Service, an Ingress when asked, and a PodDisruptionBudget when it runs more than one replica.
+
+## Private CA for hosted apps
+
+Apps that call services behind an internal CA (an IdP, an internal API, a
+registry) set `trustCA: true` on the service. The pod mounts the ConfigMap
+`launchpad-ca-bundle` (key `ca.crt`) from its namespace and gets:
+
+- `NODE_EXTRA_CA_CERTS=/etc/launchpad/ca/ca.crt` for Node.js, which adds the
+  bundle to the built-in roots.
+- `SSL_CERT_DIR=/etc/ssl/certs:/etc/launchpad/ca` for Go, OpenSSL based
+  runtimes (Python, Ruby, PHP) and curl, which read both directories.
+
+Java and .NET do not read these variables: import the bundle into the trust
+store at startup, or build it into the image.
+
+The ConfigMap is optional for the pod, so a service still starts where it is
+missing, but calls to private hosts then fail TLS verification. Fill it in
+every project namespace with [trust-manager](https://cert-manager.io/docs/trust/trust-manager/):
+[`deploy/trust/ca-bundle.yaml`](../deploy/trust/ca-bundle.yaml) targets every
+namespace with the `launchpad/project` label. Without trust-manager, create
+the ConfigMap yourself in each project namespace.
 
 ## Service catalog
 
@@ -150,6 +172,8 @@ secrets the cluster agent will generate. Every deploy is audited as
 | `LAUNCHPAD_GITOPS_TOKEN` / `_TOKEN_FILE` | Token with contents read and write on that repository only. |
 | `LAUNCHPAD_GITOPS_API_URL` | GitHub Enterprise Server API base. |
 | `LAUNCHPAD_GITOPS_FLEET_REPO_URL` | URL Fleet clones, when it differs from the GitHub URL. |
+| `LAUNCHPAD_GITOPS_FLEET_CLIENT_SECRET` | Secret in the Fleet workspace with Git credentials, for a private repository. Each GitRepo references it as `clientSecretName`. |
+| `LAUNCHPAD_GITOPS_FLEET_WORKSPACE` | Fleet workspace for the GitRepos, default `fleet-default`. Use `fleet-local` to deploy to the cluster Rancher runs on. |
 | `LAUNCHPAD_CATALOG_IMAGES` | Allowed catalog images as JSON, by kind and version. |
 
 ## Cluster prerequisites

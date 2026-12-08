@@ -1,0 +1,50 @@
+# Distributes your private CA to Launchpad and to hosted apps with trust-manager
+# (cert-manager project). Bundle trust.cert-manager.io/v1alpha1 is served by
+# current trust-manager releases; move to ClusterBundle when your version
+# documents it as stable.
+#
+# 1. Put the CA certificate (PEM) in a Secret in trust-manager's trust namespace
+#    (cert-manager by default):
+#      kubectl -n cert-manager create secret generic private-ca --from-file=ca.crt=./ca.crt
+# 2. Label the Launchpad namespace so it receives the bundle too:
+#      kubectl label namespace launchpad launchpad/trust-ca=true
+# 3. kubectl apply -f ca-bundle.yaml
+#
+# Project namespaces carry the launchpad/project label, so every hosted app
+# namespace gets the ConfigMap. Services opt in with trustCA: true in
+# launchpad.yaml. Without trust-manager, create the same ConfigMap by hand in
+# each namespace that needs it.
+apiVersion: trust.cert-manager.io/v1alpha1
+kind: Bundle
+metadata:
+  # The Bundle name is the name of the ConfigMap it writes in each namespace.
+  name: launchpad-ca-bundle
+spec:
+  sources:
+    - secret:
+        name: private-ca
+        key: ca.crt
+  target:
+    configMap:
+      key: ca.crt
+    namespaceSelector:
+      matchExpressions:
+        - { key: launchpad/project, operator: Exists }
+---
+# A second Bundle for the Launchpad namespace itself, selected by its own label.
+# Point the chart at it with trustedCA.configMap.name: launchpad-system-ca.
+apiVersion: trust.cert-manager.io/v1alpha1
+kind: Bundle
+metadata:
+  name: launchpad-system-ca
+spec:
+  sources:
+    - secret:
+        name: private-ca
+        key: ca.crt
+  target:
+    configMap:
+      key: ca.crt
+    namespaceSelector:
+      matchLabels:
+        launchpad/trust-ca: "true"

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import type { K8sObject, RenderContext } from "./context.js";
 import { renderFleet } from "./fleet.js";
-import { GENERATED_SECRETS_CONFIGMAP, renderEnvironment, toYaml } from "./render.js";
+import { CA_BUNDLE_CONFIGMAP, GENERATED_SECRETS_CONFIGMAP, renderEnvironment, toYaml } from "./render.js";
 import { parseSpec, type LaunchpadSpec } from "./spec.js";
 
 const DIGEST = "sha256:" + "a".repeat(64);
@@ -33,6 +33,23 @@ function find(objects: K8sObject[], kind: string, name?: string): any[] {
 }
 
 describe("renderEnvironment", () => {
+  it("mounts the private CA bundle only for services that opt in", () => {
+    const trusting: LaunchpadSpec = {
+      ...spec,
+      services: spec.services.map((svc, i) => ({ ...svc, trustCA: i === 0 })),
+    };
+    const { objects } = renderEnvironment(trusting, ctx());
+    const [first, second] = trusting.services.map((svc) => find(objects, "Deployment", svc.name)[0]!.spec.template.spec);
+    const volume = first.volumes.find((v: any) => v.name === "trusted-ca");
+    expect(volume.configMap).toEqual({ name: CA_BUNDLE_CONFIGMAP, items: [{ key: "ca.crt", path: "ca.crt" }], optional: true });
+    const container = first.containers[0];
+    expect(container.volumeMounts).toContainEqual({ name: "trusted-ca", mountPath: "/etc/launchpad/ca", readOnly: true });
+    expect(container.env).toContainEqual({ name: "NODE_EXTRA_CA_CERTS", value: "/etc/launchpad/ca/ca.crt" });
+    expect(container.env).toContainEqual({ name: "SSL_CERT_DIR", value: "/etc/ssl/certs:/etc/launchpad/ca" });
+    expect(second.volumes.some((v: any) => v.name === "trusted-ca")).toBe(false);
+    expect((second.containers[0].env ?? []).some((e: any) => e.name === "NODE_EXTRA_CA_CERTS")).toBe(false);
+  });
+
   it("puts everything in one namespace per project environment with restricted pod security", () => {
     const { namespace, objects } = renderEnvironment(spec, ctx());
     expect(namespace).toBe("shop-dev");

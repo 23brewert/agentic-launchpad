@@ -113,6 +113,19 @@ describe("collectEvidence", () => {
     expect(b.warnings[0]).toMatch(/^scan: scan output could not be read/);
   });
 
+  it("reads the base image from Dockerfile labels when the manifest has no annotations", async () => {
+    const plain = (args: readonly string[]) => {
+      if (args[0] === "manifest") return ok(JSON.stringify({ mediaType: "application/vnd.oci.image.manifest.v1+json" }));
+      if (args[0] === "config") {
+        return ok(JSON.stringify({ os: "linux", architecture: "amd64", config: { Labels: { "org.opencontainers.image.base.name": "cgr.dev/chainguard/node:latest" } } }));
+      }
+      return fail("Error: MANIFEST_UNKNOWN");
+    };
+    const runner = fakeRunner({ cosign: healthyCosign, crane: plain, trivy: () => ok(fixture("trivy.json")) });
+    const { evidence } = await collectEvidence(REF, CONFIG, runner, NOW);
+    expect(evidence.baseImage).toEqual({ ref: "cgr.dev/chainguard/node:latest" });
+  });
+
   it("refuses references that are not pinned by digest", async () => {
     await expect(collectEvidence("ghcr.io/acme/payments:latest", CONFIG, fakeRunner({}), NOW)).rejects.toThrow(/pinned by digest/);
   });

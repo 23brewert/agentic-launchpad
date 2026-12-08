@@ -48,7 +48,7 @@ async function admit(ref: string, digest: string, tier: "dev" | "test") {
 }
 
 beforeEach(async () => {
-  gitops = new MemoryGitOpsWriter();
+  gitops = new MemoryGitOpsWriter(undefined, undefined, "gitops-read", "fleet-local");
   t = await createTestApp({}, { gitops });
   cookie = await signInAsAdmin(t.app);
   const company = await call("POST", "/api/v1/org-units", { kind: "company", slug: "acme", name: "Acme" });
@@ -102,6 +102,8 @@ describe("deploy", () => {
     const gitRepo = gitops.files.get("fleet/gitrepos/shop-dev.yaml")!;
     expect(gitRepo).toContain(`repo: ${gitops.fleetRepoUrl}`);
     expect(gitRepo).toContain("- clusterName: rke2-dev");
+    expect(gitRepo).toContain("clientSecretName: gitops-read");
+    expect(gitRepo).toContain("namespace: fleet-local");
     expect(gitops.commits[0]!.message).toMatch(/^Deploy shop to dev on rke2-dev/);
 
     // Deploying the same thing again changes nothing.

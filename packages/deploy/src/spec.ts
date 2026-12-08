@@ -123,6 +123,13 @@ export const Service = z
     uses: z.array(Name).default([]),
     /** Writable scratch space mounted at /tmp, because the root filesystem is read only. */
     tmpSize: Quantity.default("64Mi"),
+    /**
+     * Trust the organization's private CA as well as the public roots. Mounts
+     * the ConfigMap launchpad-ca-bundle (key ca.crt) at /etc/launchpad/ca and
+     * sets NODE_EXTRA_CA_CERTS and SSL_CERT_DIR. The ConfigMap is optional, so
+     * the pod still starts in a namespace that does not have it yet.
+     */
+    trustCA: z.boolean().default(false),
   })
   .strict();
 export type Service = z.infer<typeof Service>;

@@ -11,6 +11,14 @@ import { LABELS, commonLabels, namespaceName } from "./labels.js";
 import { forTier, type LaunchpadSpec, type Service } from "./spec.js";
 import { secretEnvVars, secretObjects } from "./secrets.js";
 
+/**
+ * The private CA bundle hosted apps can opt into with trustCA. A trust-manager
+ * Bundle (deploy/trust/ca-bundle.yaml) or an admin fills this ConfigMap in
+ * each project namespace.
+ */
+export const CA_BUNDLE_CONFIGMAP = "launchpad-ca-bundle";
+export const CA_BUNDLE_MOUNT = "/etc/launchpad/ca";
+
 export interface RenderedEnvironment {
   namespace: string;
   objects: K8sObject[];
@@ -204,6 +212,12 @@ function serviceObjects(
     ...Object.entries(svc.env).map(([name, value]) => ({ name, value })),
     ...svc.uses.flatMap((dep) => connections[dep] ?? []),
     ...secretEnvVars(svc, spec),
+    ...(svc.trustCA
+      ? [
+          { name: "NODE_EXTRA_CA_CERTS", value: `${CA_BUNDLE_MOUNT}/ca.crt` },
+          { name: "SSL_CERT_DIR", value: `/etc/ssl/certs:${CA_BUNDLE_MOUNT}` },
+        ]
+      : []),
   ];
   const probe = svc.healthCheck
     ? { httpGet: { path: svc.healthCheck.path, port: svc.healthCheck.port ?? svc.port } }
@@ -266,10 +280,27 @@ function serviceObjects(
                   runAsNonRoot: true,
                   capabilities: { drop: ["ALL"] },
                 },
-                volumeMounts: [{ name: "tmp", mountPath: "/tmp" }],
+                volumeMounts: [
+                  { name: "tmp", mountPath: "/tmp" },
+                  ...(svc.trustCA ? [{ name: "trusted-ca", mountPath: CA_BUNDLE_MOUNT, readOnly: true }] : []),
+                ],
               },
             ],
-            volumes: [{ name: "tmp", emptyDir: { sizeLimit: svc.tmpSize } }],
+            volumes: [
+              { name: "tmp", emptyDir: { sizeLimit: svc.tmpSize } },
+              ...(svc.trustCA
+                ? [
+                    {
+                      name: "trusted-ca",
+                      configMap: {
+                        name: CA_BUNDLE_CONFIGMAP,
+                        items: [{ key: "ca.crt", path: "ca.crt" }],
+                        optional: true,
+                      },
+                    },
+                  ]
+                : []),
+            ],
           },
         },
       },

@@ -2,7 +2,8 @@
 
 On AWS, Azure or Google Cloud, [terraform.md](terraform.md) creates the
 cluster, database, TLS and the install below in one step. To deploy Launchpad
-with Harness CD, see [harness.md](harness.md).
+with Harness CD, see [harness.md](harness.md). For a lab with an external
+PostgreSQL VM, authentik and an internal CA, follow [homelab.md](homelab.md).
 
 The Helm chart in [`deploy/helm/launchpad`](../deploy/helm/launchpad) installs the
 Launchpad control plane. It is written for RKE2 and works on any Kubernetes
@@ -219,6 +220,37 @@ PostgreSQL and the GitOps host, and the gate worker pulls images from any
 registry your org uses. To restrict it, list egress rules under
 `networkPolicy.egress`; DNS and traffic between Launchpad's own pods stay
 allowed. Set `networkPolicy.enabled: false` to manage policies yourself.
+
+## Private CA
+
+If your IdP, PostgreSQL (with `sslmode=verify-full`), GitOps host, registries
+or OpenCost use certificates from a private CA, give Launchpad the CA bundle.
+It is added to the public roots, not used instead of them.
+
+From a Secret:
+
+```sh
+kubectl -n launchpad create secret generic launchpad-ca --from-file=ca.crt=./ca.crt
+```
+
+```yaml
+trustedCA:
+  secret: { name: launchpad-ca, key: ca.crt }
+```
+
+Or from a ConfigMap, such as the one a trust-manager Bundle writes (see
+[`deploy/trust/ca-bundle.yaml`](../deploy/trust/ca-bundle.yaml)):
+
+```yaml
+trustedCA:
+  configMap: { name: launchpad-system-ca, key: ca.crt }
+```
+
+The API, MCP server and gate worker mount the bundle at
+`/etc/launchpad/ca/ca.crt` and get `NODE_EXTRA_CA_CERTS` (Node.js) and
+`SSL_CERT_DIR` (cosign, syft, trivy and crane in the worker). The pods restart
+to pick up a changed bundle. Hosted apps opt in separately with `trustCA` in
+`launchpad.yaml`; see [deploy.md](deploy.md#private-ca-for-hosted-apps).
 
 ## Upgrading
 

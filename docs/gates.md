@@ -84,7 +84,7 @@ set per company, team or project and per tier.
 
 ## Base image allowlist
 
-`/api/v1/admin/base-images` (read: any signed-in user; write: `base_image.manage`). A rule names a canonical repository (globs allowed within a path segment), tag globs, optional pinned digests, mirror prefixes that serve the same repository, the tiers it admits and an optional expiry. Images declare their base with the OCI annotations `org.opencontainers.image.base.name` and `org.opencontainers.image.base.digest`; an image without them fails the check.
+`/api/v1/admin/base-images` (read: any signed-in user; write: `base_image.manage`). A rule names a canonical repository (globs allowed within a path segment), tag globs, optional pinned digests, mirror prefixes that serve the same repository, the tiers it admits and an optional expiry. Images declare their base with the OCI annotations `org.opencontainers.image.base.name` and `org.opencontainers.image.base.digest`, or with Dockerfile `LABEL`s of the same names when the manifest has no annotations; an image without either fails the check.
 
 ## Waivers
 

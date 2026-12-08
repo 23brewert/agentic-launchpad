@@ -20,6 +20,10 @@ export function gitopsFromEnv(env: Env): { gitops?: GitOpsWriter } {
       token,
       ...(env.LAUNCHPAD_GITOPS_API_URL ? { apiUrl: env.LAUNCHPAD_GITOPS_API_URL } : {}),
       ...(env.LAUNCHPAD_GITOPS_FLEET_REPO_URL ? { fleetRepoUrl: env.LAUNCHPAD_GITOPS_FLEET_REPO_URL } : {}),
+      ...(env.LAUNCHPAD_GITOPS_FLEET_CLIENT_SECRET
+        ? { fleetClientSecretName: env.LAUNCHPAD_GITOPS_FLEET_CLIENT_SECRET }
+        : {}),
+      ...(env.LAUNCHPAD_GITOPS_FLEET_WORKSPACE ? { fleetWorkspace: env.LAUNCHPAD_GITOPS_FLEET_WORKSPACE } : {}),
     }),
   };
 }
