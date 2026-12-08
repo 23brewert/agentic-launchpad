@@ -3,6 +3,7 @@ import type { Connection } from "./client.js";
 import { createRbacRepository, type RbacRepository } from "./rbac-repository.js";
 import { createRepository, type Repository } from "./repository.js";
 import { seedDemoData } from "./seed.js";
+import { createSettingsRepository } from "./settings-repository.js";
 import { createTestDatabase } from "./testing.js";
 
 let conn: Connection;
@@ -33,6 +34,12 @@ describe("seedDemoData", () => {
     const payments = units.find((u) => u.slug === "payments")!;
     expect(await rbac.can({ userId: "x", groups: ["launchpad-payments-devs"] }, "project.deploy", { type: "project", id: checkout!.id })).toBe(true);
     expect(await rbac.can({ userId: "x", groups: ["launchpad-payments-devs"] }, "project.create", { type: "org_unit", id: payments.id })).toBe(false);
+  });
+
+  it("adds example registry mirrors when given the settings repository", async () => {
+    const settings = createSettingsRepository(conn.db);
+    await seedDemoData(repo, rbac, settings);
+    expect((await settings.listMirrors()).map((m) => m.upstream).sort()).toEqual(["docker.io", "ghcr.io"]);
   });
 
   it("leaves an install that already has a company alone", async () => {

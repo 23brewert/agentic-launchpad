@@ -11,6 +11,9 @@ import { OrgPage } from "./org/OrgPage.js";
 import { NewProjectPage } from "./projects/NewProjectPage.js";
 import { ProjectDetailPage } from "./projects/ProjectDetailPage.js";
 import { ProjectsPage } from "./projects/ProjectsPage.js";
+import { BrandingPage } from "./settings/BrandingPage.js";
+import { ImagesPage } from "./settings/ImagesPage.js";
+import { UpgradePolicyPage } from "./settings/UpgradePolicyPage.js";
 import { SignIn } from "./SignIn.js";
 import { ErrorMessage } from "./StatusMessage.js";
 
@@ -53,6 +56,14 @@ const NAV: { head: string; items: NavItem[] }[] = [
       { path: "/access", label: "Access", adminOnly: true },
     ],
   },
+  {
+    head: "Admin",
+    items: [
+      { path: "/admin/images", label: "Images and mirrors" },
+      { path: "/admin/upgrade-policy", label: "Upgrade policy" },
+      { path: "/admin/branding", label: "Branding", adminOnly: true },
+    ],
+  },
 ];
 
 function isActive(item: NavItem, path: string): boolean {
@@ -67,7 +78,7 @@ function roleSummary(session: PortalSession): string {
   return roles.slice(0, 2).join(", ") + (roles.length > 2 ? ` and ${roles.length - 2} more` : "");
 }
 
-function Page({ path, session }: { path: string; session: PortalSession }) {
+function Page({ path, session, onBrandingChanged }: { path: string; session: PortalSession; onBrandingChanged: () => void }) {
   if (path === "/" || path === "/projects") return <ProjectsPage />;
   if (path === "/projects/new") return <NewProjectPage />;
   const project = /^\/projects\/([0-9a-f-]{36})$/i.exec(path);
@@ -75,6 +86,9 @@ function Page({ path, session }: { path: string; session: PortalSession }) {
   if (path === "/connect") return <ConnectPage />;
   if (path === "/organization") return <OrgPage />;
   if (path === "/access" && session.isPlatformAdmin) return <AccessPage />;
+  if (path === "/admin/images") return <ImagesPage />;
+  if (path === "/admin/upgrade-policy") return <UpgradePolicyPage />;
+  if (path === "/admin/branding" && session.isPlatformAdmin) return <BrandingPage onBrandingChanged={onBrandingChanged} />;
   return (
     <main className="shell-main">
       <ErrorMessage title="Page not found.">
@@ -131,9 +145,10 @@ export function App() {
   const [branding, setBranding] = useState<Branding>(DEFAULT_BRANDING);
   const path = usePath();
 
-  useEffect(() => {
+  const reloadBranding = useCallback(() => {
     void loadBranding().then(setBranding);
   }, []);
+  useEffect(reloadBranding, [reloadBranding]);
 
   useEffect(() => applyBranding(branding), [branding]);
 
@@ -189,7 +204,7 @@ export function App() {
                 </button>
               </div>
             </header>
-            <Page path={path} session={session.session} />
+            <Page path={path} session={session.session} onBrandingChanged={reloadBranding} />
             {footer}
           </div>
         </div>

@@ -1,6 +1,7 @@
 import type { Role } from "@launchpad/core";
 import type { RbacRepository } from "./rbac-repository.js";
 import type { Actor, Repository } from "./repository.js";
+import type { SettingsRepository } from "./settings-repository.js";
 
 const SYSTEM: Actor = { type: "system", id: "demo-seed" };
 
@@ -75,7 +76,7 @@ const GROUP_BINDINGS: { group: string; role: Role; scope: "company" | string }[]
  * something to show. Does nothing when a company already exists.
  * Returns true when it seeded.
  */
-export async function seedDemoData(repo: Repository, rbac: RbacRepository): Promise<boolean> {
+export async function seedDemoData(repo: Repository, rbac: RbacRepository, settings?: SettingsRepository): Promise<boolean> {
   if (await repo.getCompany()) return false;
   const company = await repo.createOrgUnit(SYSTEM, { kind: "company", slug: "example", name: "Example Corp" });
   const unitIds = new Map<string, string>([["company", company.id]]);
@@ -107,6 +108,21 @@ export async function seedDemoData(repo: Repository, rbac: RbacRepository): Prom
       ...(binding.scope === "global"
         ? { scopeType: "global" as const }
         : { scopeType: "org_unit" as const, scopeId: unitIds.get(binding.scope)! }),
+    });
+  }
+  if (settings) {
+    await settings.createMirror(SYSTEM, {
+      name: "Docker Hub through Artifactory",
+      kind: "artifactory",
+      endpoint: "registry.example.com/dockerhub",
+      upstream: "docker.io",
+      note: "Example remote repository. Replace with your own mirror.",
+    });
+    await settings.createMirror(SYSTEM, {
+      name: "GitHub Container Registry cache",
+      kind: "pull_through",
+      endpoint: "registry.example.com/ghcr",
+      upstream: "ghcr.io",
     });
   }
   return true;

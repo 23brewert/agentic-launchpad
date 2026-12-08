@@ -7,15 +7,24 @@ import {
   CreateProjectInput,
   DEFAULT_BRANDING,
 } from "@launchpad/core";
-import { type Actor, DomainError, type RbacRepository, type Repository, type Resource } from "@launchpad/db";
+import {
+  type Actor,
+  DomainError,
+  type RbacRepository,
+  type Repository,
+  type Resource,
+  type SettingsRepository,
+} from "@launchpad/db";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { type AuthOptions, registerAuth } from "./auth/plugin.js";
 import { registerPortalRoutes } from "./portal-routes.js";
+import { effectiveBranding, registerSettingsRoutes } from "./settings-routes.js";
 import type { z } from "zod";
 
 export interface AppOptions {
   repo: Repository;
   rbac: RbacRepository;
+  settings: SettingsRepository;
   auth: Omit<AuthOptions, "publicPaths">;
   logger?: boolean;
   branding?: Branding;
@@ -72,7 +81,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
 
   // Public: the sign-in page needs the product name and logo before login.
   const branding = options.branding ?? DEFAULT_BRANDING;
-  app.get("/api/v1/branding", async () => branding);
+  app.get("/api/v1/branding", async () => effectiveBranding(options.settings, branding));
 
   // Signed-in users only: what the "Connect an agent" page needs to fill in client configs.
   const mcpUrl = options.mcpUrl ?? new URL("/mcp", options.auth.appUrl).href;
@@ -148,6 +157,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   });
 
   registerPortalRoutes(app, { repo, rbac, authorize, actorOf });
+  registerSettingsRoutes(app, { repo, settings: options.settings, envBranding: branding, authorize, actorOf });
 
   return app;
 }

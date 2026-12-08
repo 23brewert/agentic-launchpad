@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { type Connection, createAuthRepository, createRbacRepository, createRepository } from "@launchpad/db";
+import { type Connection, createAuthRepository, createRbacRepository, createRepository, createSettingsRepository } from "@launchpad/db";
 import { createTestDatabase } from "@launchpad/db/testing";
 import type { FastifyInstance } from "fastify";
 import { type AppOptions, buildApp } from "./app.js";
@@ -27,6 +27,7 @@ export async function createTestApp(overrides: Partial<AppOptions["auth"]> = {})
   const app = await buildApp({
     repo: createRepository(conn.db),
     rbac,
+    settings: createSettingsRepository(conn.db),
     auth: {
       authRepo,
       sealer,
