@@ -13,6 +13,9 @@ data:
   LAUNCHPAD_LOCAL_LOGIN: {{ .Values.auth.localLogin | quote }}
   LAUNCHPAD_OAUTH_METADATA_DOCUMENTS: {{ .Values.auth.oauthMetadataDocuments | quote }}
   LAUNCHPAD_DEMO_DATA: {{ .Values.demoData | quote }}
+  {{- with .Values.api.trustProxy }}
+  LAUNCHPAD_TRUST_PROXY: {{ . | quote }}
+  {{- end }}
   {{- with .Values.auth.adminEmail }}
   LAUNCHPAD_ADMIN_EMAIL: {{ . | quote }}
   {{- end }}

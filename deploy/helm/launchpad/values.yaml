@@ -121,6 +121,9 @@ priorityClassName: ""
 
 api:
   replicas: 2
+  # Trust X-Forwarded-For from the ingress controller (one hop), so rate limits and the
+  # audit log see real client addresses. Empty disables it.
+  trustProxy: "1"
   # Defaults to <registry>/<repositoryPrefix>/api.
   image: {}
   resources:

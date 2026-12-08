@@ -82,6 +82,7 @@ const app = await buildApp({
   oauthRepo: createOAuthRepository(db),
   oauthMetadataDocuments: env.LAUNCHPAD_OAUTH_METADATA_DOCUMENTS !== "false",
   branding: brandingFromEnv(env),
+  ...(env.LAUNCHPAD_TRUST_PROXY ? { trustProxy: parseTrustProxy(env.LAUNCHPAD_TRUST_PROXY) } : {}),
   ...(env.LAUNCHPAD_MCP_URL ? { mcpUrl: env.LAUNCHPAD_MCP_URL } : {}),
   auth: {
     authRepo,
@@ -100,3 +101,9 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
 }
 
 await app.listen({ port: Number(env.PORT ?? 8080), host: env.HOST ?? "0.0.0.0" });
+
+/** "true", a hop count such as "1", or comma-separated addresses and CIDRs. */
+function parseTrustProxy(value: string): boolean | number | string {
+  if (value === "true" || value === "false") return value === "true";
+  return /^\d+$/.test(value) ? Number(value) : value;
+}

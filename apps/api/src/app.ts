@@ -50,6 +50,8 @@ export interface AppOptions {
   /** Used to fetch client metadata documents; tests pass a stub. */
   fetch?: typeof fetch;
   logger?: boolean;
+  /** Fastify trustProxy: true, a hop count, or trusted addresses/CIDRs. Set it behind an ingress so rate limits see real clients. */
+  trustProxy?: boolean | number | string;
   branding?: Branding;
   /** Public URL agents use to reach the MCP server. Defaults to /mcp on the app URL. */
   mcpUrl?: string;
@@ -89,7 +91,12 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     await rbac.auditDenied(actorOf(request), action, resource);
     throw new ForbiddenError(action);
   }
-  const app = Fastify({ logger: options.logger ?? false });
+  const hops = options.trustProxy;
+  const app = Fastify({
+    logger: options.logger ?? false,
+    // A hop count trusts that many proxies in front of the API.
+    trustProxy: typeof hops === "number" ? (_address: string, hop: number) => hop < hops : (hops ?? false),
+  });
 
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof ForbiddenError) {
