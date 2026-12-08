@@ -4,7 +4,7 @@
 # network policy blocks other namespaces, and every catalog and Fleet object
 # the renderer writes is accepted by the real CRDs.
 #
-# Needs: kubectl, helm, docker, jq, a current kube context, and a built
+# Needs: kubectl, docker, jq, curl, a current kube context, and a built
 # packages/deploy (pnpm turbo run build --filter=@launchpad/deploy).
 # Set CLUSTER_AGENT to a built cluster-agent binary to also check the agent.
 set -euo pipefail
@@ -15,6 +15,9 @@ work="$(mktemp -d)"
 
 CNPG_VERSION="${CNPG_VERSION:-1.30.2}"
 FLEET_VERSION="${FLEET_VERSION:-0.17.0}"
+REDIS_OPERATOR_VERSION="${REDIS_OPERATOR_VERSION:-v0.28.0}"
+MINIO_OPERATOR_VERSION="${MINIO_OPERATOR_VERSION:-v7.1.1}"
+CURL_IMAGE="${CURL_IMAGE:-docker.io/curlimages/curl:8.23.0}"
 
 step() { echo; echo "==> $*"; }
 
@@ -23,15 +26,19 @@ kubectl apply --server-side -f \
   "https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-${CNPG_VERSION%.*}/releases/cnpg-${CNPG_VERSION}.yaml"
 kubectl -n cnpg-system rollout status deployment/cnpg-controller-manager --timeout=180s
 
-step "Installing the Redis and MinIO operators and the Fleet CRDs"
-helm repo add ot-helm https://ot-container-kit.github.io/helm-charts/ >/dev/null
-helm repo add minio-operator https://operator.min.io >/dev/null
-helm repo update >/dev/null
-helm upgrade --install redis-operator ot-helm/redis-operator -n redis-operator --create-namespace --wait --timeout 5m
-helm upgrade --install minio-operator minio-operator/operator -n minio-operator --create-namespace --wait --timeout 5m
-helm upgrade --install fleet-crd \
-  "https://github.com/rancher/fleet/releases/download/v${FLEET_VERSION}/fleet-crd-${FLEET_VERSION}.tgz" \
-  -n cattle-fleet-system --create-namespace --wait
+step "Installing the Redis, MinIO and Fleet CRDs"
+# Only the resource definitions: the test validates our Redis, MinIO and Fleet
+# objects against them with a server-side dry run, so their operators and
+# images are not needed.
+kubectl apply --server-side \
+  -f "https://raw.githubusercontent.com/OT-CONTAINER-KIT/redis-operator/${REDIS_OPERATOR_VERSION}/config/crd/bases/redis.redis.opstreelabs.in_redis.yaml" \
+  -f "https://raw.githubusercontent.com/OT-CONTAINER-KIT/redis-operator/${REDIS_OPERATOR_VERSION}/config/crd/bases/redis.redis.opstreelabs.in_redisreplications.yaml" \
+  -f "https://raw.githubusercontent.com/minio/operator/${MINIO_OPERATOR_VERSION}/resources/base/crds/minio.min.io_tenants.yaml"
+curl -sSfL "https://github.com/rancher/fleet/releases/download/v${FLEET_VERSION}/fleet-crd-${FLEET_VERSION}.tgz" | tar xz -C "$work"
+kubectl apply --server-side -f "$work/fleet-crd/templates/crds.yaml"
+kubectl wait --for=condition=Established --timeout=60s \
+  crd/redis.redis.redis.opstreelabs.in crd/redisreplications.redis.redis.opstreelabs.in \
+  crd/tenants.minio.min.io crd/gitrepos.fleet.cattle.io
 
 step "Resolving the test image digest"
 docker pull -q docker.io/nginxinc/nginx-unprivileged:stable-alpine >/dev/null
@@ -53,8 +60,8 @@ probe() {
   # It runs to completion and we read its log afterwards: attaching with
   # `kubectl run -i` can miss the output of a container that exits quickly.
   local ns="$1" name="$2" url="$3"
-  kubectl -n "$ns" run "$name" --restart=Never --image=docker.io/curlimages/curl:latest \
-    --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":100,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"'"$name"'","image":"docker.io/curlimages/curl:latest","args":["-sS","-o","/dev/null","-m","5","-w","%{http_code}","'"$url"'"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' \
+  kubectl -n "$ns" run "$name" --restart=Never --image="$CURL_IMAGE" \
+    --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":100,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"'"$name"'","image":"'"$CURL_IMAGE"'","args":["-sS","-o","/dev/null","-m","5","-w","%{http_code}","'"$url"'"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' \
     >/dev/null
   local phase=""
   for _ in $(seq 1 60); do

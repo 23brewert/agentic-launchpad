@@ -159,4 +159,4 @@ readiness, network isolation and every custom resource against the real CRDs.
 With `CLUSTER_AGENT` set it also runs the agent under its own service account
 and checks the generated secret, the report, and that the agent cannot read
 secrets.
-CI runs it on every pull request.
+CI runs it (`.github/workflows/deploy-e2e.yml`) on pull requests that touch the deploy package, the cluster agent or its manifests, and on every push to main. It installs only CloudNativePG; the Redis, MinIO and Fleet checks need just their CRDs.

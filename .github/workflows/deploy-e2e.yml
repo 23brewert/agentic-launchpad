@@ -1,0 +1,50 @@
+name: Deploy e2e
+
+# Runs a real kind cluster, so it only runs when the deploy path changes, on
+# every push to main, and on demand. Other PRs skip it.
+on:
+  pull_request:
+    branches: [main, preview, rc, stable]
+    paths:
+      - packages/deploy/**
+      - packages/core/src/environments.ts
+      - agents/cluster-agent/**
+      - deploy/cluster-agent/**
+      - .github/workflows/deploy-e2e.yml
+  push:
+    branches: [main, preview, rc, stable]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Deploys rendered manifests into a real kind cluster with CloudNativePG,
+  # and checks every catalog and Fleet object against the real CRDs.
+  deploy-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm turbo run build --filter=@launchpad/deploy
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: agents/cluster-agent/go.mod
+      - name: Build the cluster agent
+        working-directory: agents/cluster-agent
+        run: go build -o "$RUNNER_TEMP/cluster-agent" ./cmd/cluster-agent
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          version: v0.33.0
+          cluster_name: launchpad-e2e
+      - run: packages/deploy/e2e/run.sh
+        env:
+          CLUSTER_AGENT: ${{ runner.temp }}/cluster-agent
