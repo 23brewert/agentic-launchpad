@@ -1,0 +1,30 @@
+# Release process
+
+Code moves in one direction: `main` to `preview` to `rc` to `stable`.
+
+| Branch | Purpose | What lands here | Tag |
+| --- | --- | --- | --- |
+| `main` | Integration. Default branch. | Every reviewed feature and fix | none |
+| `preview` | Early access for testers | Promotions from `main` | `vX.Y.Z-preview.N` (prerelease) |
+| `rc` | Release candidate, feature frozen | Promotions from `preview`, then fixes only | `vX.Y.Z-rc.N` (prerelease) |
+| `stable` | Supported release | Promotions from `rc` | `vX.Y.Z` |
+
+## Promoting
+
+1. Run the **Promote** workflow (Actions tab) and pick the target branch. It opens a pull request from the branch one step earlier.
+2. CI must pass. Merge with a **merge commit**, not squash, so the branches keep a shared history.
+3. The **Release** workflow tags the merge and creates a GitHub release with generated notes.
+
+## Fixes
+
+Fix bugs on `main` first. If a fix is needed on `rc` or `stable` before the next promotion, cherry-pick the commit from `main` in a pull request against that branch. Never fix only on a release branch, or `main` will regress.
+
+## Versions
+
+The version is the `version` field in the root `package.json`. Bump it on `main` when a new release line starts. Releasing to `stable` fails if the tag `vX.Y.Z` already exists, which catches a missed bump.
+
+## Branch protection (repository settings)
+
+Also enable **Settings > Actions > General > Allow GitHub Actions to create and approve pull requests** so the Promote workflow can open pull requests.
+
+Recommended for all four branches: require a pull request, require the `typescript` and `go` checks to pass, block force pushes and deletion. For `rc` and `stable`, also require one approving review.
