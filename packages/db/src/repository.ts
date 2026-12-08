@@ -81,6 +81,16 @@ export function createRepository(db: Database) {
       }
     },
 
+    /** Renames an org unit. The slug stays fixed because namespaces and bindings refer to it. */
+    async renameOrgUnit(actor: Actor, id: string, name: string): Promise<OrgUnit> {
+      return db.transaction(async (tx) => {
+        const [row] = await tx.update(orgUnits).set({ name }).where(eq(orgUnits.id, id)).returning();
+        if (!row) throw new DomainError("not_found", "org unit not found");
+        await audit(tx, actor, "org_unit.rename", "org_unit", id, { name });
+        return row;
+      });
+    },
+
     listOrgUnits(): Promise<OrgUnit[]> {
       return db.select().from(orgUnits).orderBy(asc(orgUnits.createdAt));
     },

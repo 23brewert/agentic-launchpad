@@ -1,5 +1,5 @@
 import { brandingFromEnv } from "@launchpad/core";
-import { connect, createAuthRepository, createRbacRepository, createRepository } from "@launchpad/db";
+import { connect, createAuthRepository, createRbacRepository, createRepository, seedDemoData } from "@launchpad/db";
 import { buildApp } from "./app.js";
 import { Sealer } from "./auth/crypto.js";
 import { OidcProvider } from "./auth/oidc.js";
@@ -47,9 +47,16 @@ if (env.LAUNCHPAD_ADMIN_GROUP) {
   await rbac.ensureBinding({ subjectType: "group", subject: env.LAUNCHPAD_ADMIN_GROUP, role: "platform_admin" });
 }
 
+const repo = createRepository(db);
+
+// Example org, projects and group bindings for an empty install. Skipped once a company exists.
+if (env.LAUNCHPAD_DEMO_DATA === "true" && (await seedDemoData(repo, rbac))) {
+  console.info("LAUNCHPAD_DEMO_DATA is set: added the example organization and projects.");
+}
+
 const app = await buildApp({
   logger: true,
-  repo: createRepository(db),
+  repo,
   rbac,
   branding: brandingFromEnv(env),
   ...(env.LAUNCHPAD_MCP_URL ? { mcpUrl: env.LAUNCHPAD_MCP_URL } : {}),
