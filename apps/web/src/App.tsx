@@ -19,6 +19,7 @@ import { ImagesPage } from "./settings/ImagesPage.js";
 import { UpgradePolicyPage } from "./settings/UpgradePolicyPage.js";
 import { SignIn } from "./SignIn.js";
 import { SpendPage } from "./spend/SpendPage.js";
+import { TeardownPolicyPage } from "./lifecycle/TeardownPolicyPage.js";
 import { ErrorMessage } from "./StatusMessage.js";
 
 type Session = { kind: "loading" } | { kind: "signed-out" } | { kind: "unreachable" } | { kind: "signed-in"; session: PortalSession };
@@ -67,6 +68,7 @@ const NAV: { head: string; items: NavItem[] }[] = [
       { path: "/admin/clusters", label: "Clusters", adminOnly: true, prefix: true },
       { path: "/admin/images", label: "Images and mirrors" },
       { path: "/admin/upgrade-policy", label: "Upgrade policy" },
+      { path: "/admin/teardown", label: "Auto-teardown", adminOnly: true },
       { path: "/admin/branding", label: "Branding", adminOnly: true },
     ],
   },
@@ -98,6 +100,7 @@ function Page({ path, session, onBrandingChanged }: { path: string; session: Por
   if (path === "/admin/clusters/new" && session.isPlatformAdmin) return <ClusterWizard />;
   if (path === "/admin/images") return <ImagesPage />;
   if (path === "/admin/upgrade-policy") return <UpgradePolicyPage />;
+  if (path === "/admin/teardown" && session.isPlatformAdmin) return <TeardownPolicyPage />;
   if (path === "/admin/branding" && session.isPlatformAdmin) return <BrandingPage onBrandingChanged={onBrandingChanged} />;
   return (
     <main className="shell-main">

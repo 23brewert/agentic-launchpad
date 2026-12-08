@@ -1,5 +1,5 @@
 import { type Action, EnvironmentTier, formatImageRef, parseImageRef } from "@launchpad/core";
-import type { Actor, ClusterRepository, DeployRepository, Repository, Resource } from "@launchpad/db";
+import type { Actor, ClusterRepository, DeployRepository, LifecycleRepository, Repository, Resource } from "@launchpad/db";
 import { RenderError, type RenderContext, parseSpec, renderEnvironment, renderFleet } from "@launchpad/deploy";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -11,6 +11,8 @@ export interface DeployRouteDeps {
   deploys: DeployRepository;
   gitops?: GitOpsWriter;
   catalogImages?: RenderContext["catalogImages"];
+  /** Records what was deployed, so auto-teardown can hibernate and wake it. */
+  lifecycle?: LifecycleRepository;
   authorize(request: FastifyRequest, action: Action, resource: Resource): Promise<void>;
   actorOf(request: FastifyRequest): Actor;
 }
@@ -117,6 +119,8 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
         }
         throw error;
       }
+      // A deploy is activity, and its files are what a wake restores.
+      await deps.lifecycle?.recordActive(env.id, fleet.files);
       await deploys.recordDeploy(actor, project.id, {
         tier: tier.data,
         cluster: cluster.name,

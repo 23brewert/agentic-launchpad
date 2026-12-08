@@ -4,6 +4,7 @@ import {
   createAuthRepository,
   createClusterRepository,
   createCostRepository,
+  createLifecycleRepository,
   createDeployRepository,
   createGatesRepository,
   createOAuthRepository,
@@ -19,6 +20,7 @@ import { Sealer } from "./auth/crypto.js";
 import { OidcProvider } from "./auth/oidc.js";
 import { ensureLocalAdmin } from "./auth/plugin.js";
 import { startCostCollector } from "./costs/collector.js";
+import { startLifecycleSweeper, webhookNotifier } from "./lifecycle/service.js";
 
 function required(name: string): string {
   const value = process.env[name];
@@ -66,6 +68,10 @@ const repo = createRepository(db);
 const settings = createSettingsRepository(db);
 const gates = createGatesRepository(db);
 const costs = createCostRepository(db);
+const lifecycle = createLifecycleRepository(db);
+const gitopsConfig = gitopsFromEnv(env);
+const log = (message: string, detail?: unknown) => console.info(JSON.stringify({ msg: message, detail }));
+const notify = env.LAUNCHPAD_NOTIFY_WEBHOOK_URL ? webhookNotifier(env.LAUNCHPAD_NOTIFY_WEBHOOK_URL, log) : undefined;
 const costCurrency = env.LAUNCHPAD_COST_CURRENCY ?? "USD";
 const costShareIdle = env.LAUNCHPAD_COST_SHARE_IDLE === "true";
 
@@ -80,7 +86,9 @@ const app = await buildApp({
   rbac,
   clusters: createClusterRepository(db),
   deploys: createDeployRepository(db),
-  ...gitopsFromEnv(env),
+  ...gitopsConfig,
+  lifecycle,
+  ...(notify ? { notify } : {}),
   ...catalogImagesFromEnv(env),
   settings,
   gates,
@@ -113,6 +121,17 @@ if (costMinutes > 0) {
     log: (message, detail) => app.log.info({ detail }, message),
   });
   app.addHook("onClose", async () => stopCollector());
+}
+
+// Auto-teardown: warns, then hibernates idle or unrenewed environments. 0 turns it off.
+const sweepMinutes = Number(env.LAUNCHPAD_LIFECYCLE_SWEEP_MINUTES ?? 60);
+const { gitops } = gitopsConfig;
+if (sweepMinutes > 0) {
+  const stopSweeper = startLifecycleSweeper(
+    { lifecycle, settings, ...(gitops ? { gitops } : {}), ...(notify ? { notify } : {}), appUrl },
+    { intervalMs: sweepMinutes * 60_000, log: (message, detail) => app.log.info({ detail }, message) },
+  );
+  app.addHook("onClose", async () => stopSweeper());
 }
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {

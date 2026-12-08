@@ -3,6 +3,7 @@ import type {
   BrandingOverrides,
   CreateRegistryMirrorInput,
   EnvironmentTier,
+  LifecyclePolicy,
   MirrorKind,
   OrgUnitKind,
   Role,
@@ -584,4 +585,55 @@ export const upgradeApi = {
     request<ProjectUpgradePolicy>(`/api/v1/projects/${projectId}/upgrade-policy`, { method: "PUT", body: JSON.stringify(layer) }),
   resetProject: (projectId: string) => request<void>(`/api/v1/projects/${projectId}/upgrade-policy`, { method: "DELETE" }),
   renovateConfig: (projectId: string) => request<RenovateConfig>(`/api/v1/projects/${projectId}/renovate-config`),
+};
+
+// ------------------------------------------------------------ auto-teardown
+
+export interface LifecycleReason {
+  kind: "idle" | "renewal";
+  dueAt: string;
+  idleSince?: string;
+  lastRenewedAt?: string;
+  source?: string;
+}
+
+export interface LifecycleEnvironment {
+  tier: EnvironmentTier;
+  deployed: boolean;
+  state: "active" | "warning" | "hibernated";
+  hibernatedAt: string | null;
+  hibernatesOn: string | null;
+  reason: string | null;
+  verdict: { state: "active" | "warning" | "due"; reasons: LifecycleReason[]; nextDueAt?: string; note?: string };
+}
+
+export interface ProjectLifecycle {
+  renewal: {
+    enabled: boolean;
+    everyDays: number;
+    tiers: EnvironmentTier[];
+    dueAt: string | null;
+    last: { renewedBy: string; renewedAt: string; note: string | null } | null;
+  };
+  warnDays: number;
+  idle: Record<EnvironmentTier, { idleEnabled: boolean; idleDays: number }>;
+  environments: LifecycleEnvironment[];
+}
+
+export type SweepAction = { project: string; tier: string; action: "warned" | "hibernated" | "cleared" | "failed"; dueAt?: string; reason?: string; error?: string };
+
+export const lifecycleApi = {
+  policy: () => request<{ policy: LifecyclePolicy; isDefault: boolean }>("/api/v1/admin/lifecycle-policy"),
+  savePolicy: (policy: LifecyclePolicy) =>
+    request<{ policy: LifecyclePolicy }>("/api/v1/admin/lifecycle-policy", { method: "PUT", body: JSON.stringify(policy) }),
+  resetPolicy: () => request<void>("/api/v1/admin/lifecycle-policy", { method: "DELETE" }),
+  sweep: () => request<{ actions: SweepAction[] }>("/api/v1/admin/lifecycle/sweep", { method: "POST", body: "{}" }),
+  project: (projectId: string) => request<ProjectLifecycle>(`/api/v1/projects/${projectId}/lifecycle`),
+  renew: (projectId: string, note?: string) =>
+    request<{ woken: EnvironmentTier[]; nextDueAt: string | null }>(`/api/v1/projects/${projectId}/renew`, {
+      method: "POST",
+      body: JSON.stringify(note ? { note } : {}),
+    }),
+  wake: (projectId: string, tier: EnvironmentTier) =>
+    request<{ commit: { sha: string } }>(`/api/v1/projects/${projectId}/environments/${tier}/wake`, { method: "POST", body: "{}" }),
 };

@@ -13,6 +13,7 @@ import {
   type DeployRepository,
   DomainError,
   type GatesRepository,
+  type LifecycleRepository,
   type OAuthRepository,
   type RbacRepository,
   type Repository,
@@ -31,6 +32,7 @@ import { registerComplianceRoutes } from "./compliance-routes.js";
 import { AGENT_STATUS_PATH, registerClusterRoutes } from "./routes/clusters.js";
 import type { GitOpsWriter } from "./deploy/gitops.js";
 import { registerDeployRoutes } from "./deploy/routes.js";
+import { registerLifecycleRoutes } from "./lifecycle/routes.js";
 import type { RenderContext } from "@launchpad/deploy";
 import { effectiveBranding, registerSettingsRoutes } from "./settings-routes.js";
 import type { z } from "zod";
@@ -63,6 +65,10 @@ export interface AppOptions {
   gates?: GatesRepository;
   /** Evidence older than this is collected again before a promotion. Default 24 hours. */
   evidenceMaxAgeHours?: number;
+  /** Auto-teardown state. The routes are left out when unset. */
+  lifecycle?: LifecycleRepository;
+  /** Posts auto-teardown warnings, for example to a chat incoming webhook. */
+  notify?: (text: string) => Promise<void>;
   /** Spend and budgets from OpenCost. The routes are left out when unset. */
   costs?: CostOptions;
   /** Team and project upgrade policy overrides; the routes, Renovate config and compromised-package gate need it. */
@@ -248,11 +254,24 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     deploys: options.deploys,
     ...(options.gitops ? { gitops: options.gitops } : {}),
     ...(options.catalogImages ? { catalogImages: options.catalogImages } : {}),
+    ...(options.lifecycle ? { lifecycle: options.lifecycle } : {}),
     authorize,
     actorOf,
   });
   registerSettingsRoutes(app, { repo, settings: options.settings, envBranding: branding, authorize, actorOf });
   if (options.costs) registerCostRoutes(app, { repo, rbac, costs: options.costs, authorize, actorOf });
+  if (options.lifecycle) {
+    registerLifecycleRoutes(app, {
+      repo,
+      lifecycle: options.lifecycle,
+      settings: options.settings,
+      ...(options.gitops ? { gitops: options.gitops } : {}),
+      ...(options.notify ? { notify: options.notify } : {}),
+      appUrl: options.auth.appUrl,
+      authorize,
+      actorOf,
+    });
+  }
   if (policies) registerUpgradePolicyRoutes(app, { repo, policies, authorize, actorOf });
 
   return app;

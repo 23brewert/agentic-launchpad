@@ -16,8 +16,8 @@ Scopes inherit downward: global covers everything, a company covers its departme
 | --- | --- | --- |
 | `platform_admin` | Runs Launchpad. Global scope only. | All actions |
 | `security_admin` | Security team | `project.read`, `waiver.manage`, `threshold.manage`, `base_image.manage`, `audit.read`, `cost.read` |
-| `org_unit_admin` | Head of a department or team | `org.manage`, `cost_center.manage`, `project.create`, `project.read`, `project.update`, `threshold.manage`, `role_binding.manage`, `cost.read`, `budget.manage` |
-| `project_maintainer` | Owns a project | `project.read`, `project.update`, `project.deploy`, `promotion.approve`, `threshold.manage`, `cost.read` |
+| `org_unit_admin` | Head of a department or team | `org.manage`, `cost_center.manage`, `project.create`, `project.read`, `project.update`, `threshold.manage`, `role_binding.manage`, `cost.read`, `budget.manage`, `project.renew` |
+| `project_maintainer` | Owns a project | `project.read`, `project.update`, `project.deploy`, `promotion.approve`, `threshold.manage`, `cost.read`, `project.renew` |
 | `developer` | Works on a project | `project.read`, `project.deploy`, `cost.read` |
 | `approver` | Signs off promotions | `project.read`, `promotion.approve`, `waiver.manage`, `cost.read` |
 | `viewer` | Read only | `project.read`, `audit.read`, `cost.read` |

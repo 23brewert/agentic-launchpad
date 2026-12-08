@@ -36,7 +36,7 @@ describe("project tools", () => {
     const client = await connect(fakeApi({}).api);
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name)).toEqual(
-      expect.arrayContaining(["whoami", "list_org_units", "list_cost_centers", "list_projects", "get_project", "create_project", "create_org_unit", "create_cost_center", "get_policy", "get_service_catalog", "validate_config", "check_compliance", "register_image", "list_images", "get_image", "get_gate_status", "promote", "get_environments", "deploy", "get_costs", "get_budget_status", "get_renovate_config"]),
+      expect.arrayContaining(["whoami", "list_org_units", "list_cost_centers", "list_projects", "get_project", "create_project", "create_org_unit", "create_cost_center", "get_policy", "get_service_catalog", "validate_config", "check_compliance", "register_image", "list_images", "get_image", "get_gate_status", "promote", "get_environments", "deploy", "get_costs", "get_budget_status", "get_renovate_config", "get_lifecycle", "renew_project", "wake_environment"]),
     );
     expect(client.getInstructions()).toContain("any language or runtime");
   });
@@ -238,5 +238,23 @@ describe("upgrade policy tools", () => {
     await client.callTool({ name: "check_compliance", arguments: { files, projectId: PROJECT } });
     await client.callTool({ name: "check_compliance", arguments: { files } });
     expect(calls.map((c) => c.body)).toEqual([{ files, projectId: PROJECT }, { files }]);
+  });
+
+  it("reads auto-teardown status, renews and wakes through the API", async () => {
+    const { api, calls } = fakeApi({
+      [`GET /api/v1/projects/${PROJECT}/lifecycle`]: { status: 200, body: { renewal: { enabled: true }, environments: [] } },
+      [`POST /api/v1/projects/${PROJECT}/renew`]: { status: 200, body: { woken: ["dev"] } },
+      [`POST /api/v1/projects/${PROJECT}/environments/dev/wake`]: { status: 409, body: { error: "not_hibernated", message: "dev is not hibernated" } },
+    });
+    const client = await connect(api);
+    expect((await client.callTool({ name: "get_lifecycle", arguments: { projectId: PROJECT } })).isError).toBeFalsy();
+    expect(JSON.parse(text(await client.callTool({ name: "renew_project", arguments: { projectId: PROJECT, note: "still used" } })))).toEqual({ woken: ["dev"] });
+    const woke = await client.callTool({ name: "wake_environment", arguments: { projectId: PROJECT, tier: "dev" } });
+    expect(woke.isError).toBe(true);
+    expect(calls.map((c) => [c.method, c.path, c.body])).toEqual([
+      ["GET", `/api/v1/projects/${PROJECT}/lifecycle`, undefined],
+      ["POST", `/api/v1/projects/${PROJECT}/renew`, { note: "still used" }],
+      ["POST", `/api/v1/projects/${PROJECT}/environments/dev/wake`, {}],
+    ]);
   });
 });

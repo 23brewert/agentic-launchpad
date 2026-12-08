@@ -95,6 +95,9 @@ MCP tools today:
 | `validate_config` | Validates launchpad.yaml and lists each problem by path |
 | `check_compliance` | Checks Dockerfiles, .dockerignore and launchpad.yaml against policy, and with a project id renovate.json against the upgrade policy, with a fix for each finding |
 | `get_renovate_config` | The renovate.json a project's repository must carry, rendered from its upgrade policy |
+| `get_lifecycle` | Whether auto-teardown warned or hibernated a project's environments, and when its renewal is due |
+| `renew_project` | Confirms a project is still in use (recorded in the user's name) and wakes environments a lapsed renewal hibernated |
+| `wake_environment` | Restores the last deployed version of a hibernated environment |
 | `register_image`, `list_images`, `get_image` | Register a built, digest-pinned image for verification and see its evidence and history |
 | `get_gate_status` | The gate verdict for an image and environment, with each check and the blocking ones |
 | `promote` | Move an image to the next environment if its gate passes |

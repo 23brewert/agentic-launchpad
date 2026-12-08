@@ -48,6 +48,10 @@ secrets:
   gitops:
     name: ""
     key: token
+  # Incoming webhook URL (Slack, Teams or similar) for auto-teardown warnings. Optional.
+  notifyWebhook:
+    name: ""
+    key: url
 
 auth:
   # Send cookies only over https. Keep true unless the portal is served over plain http.
@@ -88,6 +92,11 @@ gates:
 
 # Spend and budgets from OpenCost (see docs/costs.md). Each cluster's OpenCost URL is set
 # on the cluster in the portal. The API needs network access to those URLs.
+lifecycle:
+  # How often auto-teardown looks for idle or unrenewed environments, in minutes. 0 turns it off.
+  # The policy is set in the portal under Admin > Auto-teardown and is off for prod by default.
+  sweepMinutes: 60
+
 costs:
   # How often the API reads OpenCost, in minutes. 0 turns collection off.
   collectMinutes: 60

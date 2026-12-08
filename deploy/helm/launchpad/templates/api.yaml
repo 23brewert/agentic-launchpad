@@ -45,6 +45,13 @@ spec:
                   name: {{ . }}
                   key: {{ $.Values.secrets.adminPassword.key }}
             {{- end }}
+            {{- with .Values.secrets.notifyWebhook.name }}
+            - name: LAUNCHPAD_NOTIFY_WEBHOOK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . }}
+                  key: {{ $.Values.secrets.notifyWebhook.key }}
+            {{- end }}
             {{- with .Values.secrets.oidc.name }}
             - name: OIDC_CLIENT_SECRET
               valueFrom:

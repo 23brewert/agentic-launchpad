@@ -25,6 +25,8 @@ Typical flow:
    promote one environment at a time, and deploy. Load the "ship-a-release" skill for details.
 7. Before deploying to a new environment or scaling up, call get_budget_status. If a budget is over or at risk,
    tell the user and let them decide.
+8. Environments can be hibernated by auto-teardown when idle or when a project's renewal lapses. get_lifecycle
+   says why; ask the user before renew_project, and use wake_environment or deploy to bring one back.
 
 Never guess ids. Read them from the list tools. If a call is not allowed, tell the user which role they need instead of retrying.`;
 
@@ -440,6 +442,41 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
         const b = body as { month: string; currency: string; spent: number; forecast: number; budgets: unknown[]; overBudget: boolean; atRisk: boolean };
         return { month: b.month, currency: b.currency, spent: b.spent, forecast: b.forecast, overBudget: b.overBudget, atRisk: b.atRisk, budgets: b.budgets };
       }),
+  );
+
+  server.registerTool(
+    "get_lifecycle",
+    {
+      title: "Get auto-teardown status",
+      description:
+        "Whether a project's environments are active, warned or hibernated by auto-teardown, why, and when its renewal " +
+        "is due. Hibernated environments keep their data; deploy or wake_environment brings them back.",
+      inputSchema: { projectId: PROJECT },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ projectId }) => fromApi(await api.get(`/api/v1/projects/${projectId}/lifecycle`)),
+  );
+
+  server.registerTool(
+    "renew_project",
+    {
+      title: "Renew a project",
+      description:
+        "Confirms the project is still in use, which resets its renewal clock and wakes environments a lapsed renewal " +
+        "hibernated. Only call this when the user says the project is still needed: a renewal is recorded in their name.",
+      inputSchema: { projectId: PROJECT, note: z.string().max(500).optional().describe("Why it is still needed") },
+    },
+    async ({ projectId, note }) => fromApi(await api.post(`/api/v1/projects/${projectId}/renew`, note ? { note } : {})),
+  );
+
+  server.registerTool(
+    "wake_environment",
+    {
+      title: "Wake a hibernated environment",
+      description: "Restores the last deployed version of an environment that auto-teardown hibernated. Its data was kept.",
+      inputSchema: { projectId: PROJECT, tier: z.enum(["dev", "test", "stage", "prod"]) },
+    },
+    async ({ projectId, tier }) => fromApi(await api.post(`/api/v1/projects/${projectId}/environments/${tier}/wake`, {})),
   );
 
   return server;

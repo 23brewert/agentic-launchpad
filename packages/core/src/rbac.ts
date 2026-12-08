@@ -22,6 +22,7 @@ export const ACTIONS = [
   "cluster.manage",
   "cost.read",
   "budget.manage",
+  "project.renew",
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 
@@ -38,8 +39,9 @@ export const PERMISSIONS: Record<Role, readonly Action[]> = {
     "role_binding.manage",
     "cost.read",
     "budget.manage",
+    "project.renew",
   ],
-  project_maintainer: ["project.read", "project.update", "project.deploy", "promotion.approve", "threshold.manage", "cost.read"],
+  project_maintainer: ["project.read", "project.update", "project.deploy", "promotion.approve", "threshold.manage", "cost.read", "project.renew"],
   developer: ["project.read", "project.deploy", "cost.read"],
   approver: ["project.read", "promotion.approve", "waiver.manage", "cost.read"],
   viewer: ["project.read", "audit.read", "cost.read"],

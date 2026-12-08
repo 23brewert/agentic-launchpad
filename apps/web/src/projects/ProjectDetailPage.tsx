@@ -8,6 +8,7 @@ import { useSession } from "../lib/session.js";
 import { LoadError, Loading, PageHeader, useLoad } from "../lib/ui.js";
 import { EnvironmentCards } from "./EnvironmentCards.js";
 import { ReleasesPanel } from "./ReleasesPanel.js";
+import { LifecyclePanel } from "../lifecycle/LifecyclePanel.js";
 import { ProjectSpendPanel } from "../spend/ProjectSpendPanel.js";
 import { UpgradePolicyPanel } from "./UpgradePolicyPanel.js";
 import { repoLabel } from "./ProjectsPage.js";
@@ -25,6 +26,11 @@ const ACTION_TEXT: Record<string, string> = {
   "project.create": "created the project",
   "role_binding.create": "granted a role",
   "role_binding.delete": "revoked a role",
+  "project.renew": "confirmed the project is still in use",
+  "environment.deploy": "deployed",
+  "environment.teardown_warning": "warned that an environment will be hibernated",
+  "environment.hibernate": "hibernated an idle environment",
+  "environment.wake": "woke a hibernated environment",
 };
 
 function describeEvent(event: AuditEvent): string {
@@ -115,6 +121,8 @@ export function ProjectDetailPage({ id }: { id: string }) {
           </span>
         }
       />
+
+      <LifecyclePanel projectId={project.id} onChanged={reload} />
 
       <EnvironmentCards project={project} canPlace={session.isPlatformAdmin} />
 

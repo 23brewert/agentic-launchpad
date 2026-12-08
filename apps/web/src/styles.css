@@ -1768,3 +1768,11 @@ p.padded {
 .policy-facts dd {
   margin: 0;
 }
+
+.table .input.narrow {
+  width: 96px;
+}
+
+.panel-attention {
+  border-color: var(--lp-warn-fg);
+}

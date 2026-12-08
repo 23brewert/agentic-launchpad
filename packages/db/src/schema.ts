@@ -531,3 +531,41 @@ export const upgradePolicyLayers = pgTable(
     check("upgrade_policy_layers_target_check", sql`(${t.orgUnitId} is null) <> (${t.projectId} is null)`),
   ],
 );
+
+// ---------------------------------------------------------- auto-teardown
+
+/** A project maintainer confirming the project is still in use (see LifecyclePolicy.renewal). */
+export const projectRenewals = pgTable(
+  "project_renewals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    renewedBy: text("renewed_by").notNull(),
+    note: text("note"),
+    renewedAt: timestamp("renewed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("project_renewals_project_idx").on(t.projectId, t.renewedAt)],
+);
+
+export const lifecycleState = pgEnum("lifecycle_state", ["active", "warning", "hibernated"]);
+
+/**
+ * Auto-teardown state of one environment. lastFiles holds the GitOps files of
+ * the last deploy, so a hibernated environment can be woken with exactly what
+ * was running.
+ */
+export const environmentLifecycle = pgTable("environment_lifecycle", {
+  environmentId: uuid("environment_id")
+    .primaryKey()
+    .references(() => environments.id, { onDelete: "cascade" }),
+  state: lifecycleState("state").notNull().default("active"),
+  lastFiles: jsonb("last_files").$type<Record<string, string>>(),
+  lastActivityAt: timestamp("last_activity_at", { withTimezone: true }),
+  /** Due date the last warning was sent for, so each due date warns once. */
+  warnedFor: timestamp("warned_for", { withTimezone: true }),
+  hibernatedAt: timestamp("hibernated_at", { withTimezone: true }),
+  reason: text("reason"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
