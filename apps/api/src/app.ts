@@ -22,6 +22,7 @@ import { registerGateRoutes } from "./gates/routes.js";
 import { createGateService } from "./gates/service.js";
 import { canonicalResource, registerOAuthServer } from "./oauth/server.js";
 import { registerPortalRoutes } from "./portal-routes.js";
+import { registerComplianceRoutes } from "./compliance-routes.js";
 import type { z } from "zod";
 
 export interface AppOptions {
@@ -191,6 +192,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     registerGateRoutes(app, { repo, gates: options.gates, service, authorize, actorOf });
   }
   registerPortalRoutes(app, { repo, rbac, authorize, actorOf });
+  registerComplianceRoutes(app, { ...(options.gates ? { gates: options.gates } : {}) });
 
   return app;
 }

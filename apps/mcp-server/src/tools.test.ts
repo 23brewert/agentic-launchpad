@@ -36,7 +36,7 @@ describe("project tools", () => {
     const client = await connect(fakeApi({}).api);
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name)).toEqual(
-      expect.arrayContaining(["whoami", "list_org_units", "list_cost_centers", "list_projects", "get_project", "create_project", "create_org_unit", "create_cost_center"]),
+      expect.arrayContaining(["whoami", "list_org_units", "list_cost_centers", "list_projects", "get_project", "create_project", "create_org_unit", "create_cost_center", "get_policy", "get_service_catalog", "validate_config", "check_compliance"]),
     );
     expect(client.getInstructions()).toContain("any language or runtime");
   });
@@ -82,6 +82,20 @@ describe("project tools", () => {
       { method: "POST", path: "/api/v1/org-units", body: unit },
       { method: "POST", path: "/api/v1/cost-centers", body: cc },
     ]);
+  });
+
+  it("sends files to the compliance check and merges project thresholds into policy", async () => {
+    const files = { Dockerfile: "FROM python:3.14-slim\n", "launchpad.yaml": "kind: App\n" };
+    const { api, calls } = fakeApi({
+      "POST /api/v1/compliance/check": { status: 200, body: { compliant: false, findings: [] } },
+      "GET /api/v1/policy": { status: 200, body: { rules: [] } },
+      [`GET /api/v1/projects/${TEAM}/thresholds`]: { status: 200, body: { prod: {} } },
+    });
+    const client = await connect(api);
+    expect((await client.callTool({ name: "check_compliance", arguments: { files } })).isError).toBeFalsy();
+    const policy = await client.callTool({ name: "get_policy", arguments: { projectId: TEAM } });
+    expect(JSON.parse(text(policy))).toEqual({ rules: [], thresholds: { prod: {} } });
+    expect(calls[0]).toEqual({ method: "POST", path: "/api/v1/compliance/check", body: { files } });
   });
 
   it("explains a permission denial instead of failing silently", async () => {
