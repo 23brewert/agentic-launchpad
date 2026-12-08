@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { AGENT_IMAGE, agentManifest, CLUSTER_NAME, DEFAULT_AGENT_IMAGE, installCommands, manifestFileName, PROVIDERS, provider, rotateCommands } from "./clusterInstall.js";
+import agentYaml from "../../../../deploy/cluster-agent/agent.yaml?raw";
+import { AGENT_IMAGE, agentDeployment, agentManifest, CLUSTER_NAME, DEFAULT_AGENT_IMAGE, installCommands, manifestFileName, PROVIDERS, provider, rotateCommands } from "./clusterInstall.js";
 
 const manifest = agentManifest({ cluster: "gke-prod", apiUrl: "https://launchpad.example.com/", token: "lp_ca_secret123" });
 
@@ -31,6 +32,20 @@ describe("cluster agent install manifest", () => {
     expect(AGENT_IMAGE.test("ghcr.io/acme/agent@sha256:" + "a".repeat(64))).toBe(true);
     expect(AGENT_IMAGE.test("agent:latest")).toBe(false);
     expect(AGENT_IMAGE.test("ghcr.io/acme/agent:main\n  evil: x")).toBe(false);
+  });
+
+  it("fills a template checked out with Windows line endings", () => {
+    const crlf = agentYaml.replace(/\r?\n/g, "\r\n");
+    const out = agentDeployment(crlf, { cluster: "local", apiUrl: "https://launchpad.example.com" });
+    expect(out).toMatch(/name: LAUNCHPAD_CLUSTER_NAME\n\s+value: "local"/);
+    expect(out).toMatch(/name: LAUNCHPAD_API_URL\n\s+value: "https:\/\/launchpad.example.com"/);
+    expect(out).not.toContain("\r");
+    expect(out).not.toContain("create secret generic");
+    expect(out).not.toContain("rke2-dev");
+  });
+
+  it("refuses to hand out a manifest it could not fill", () => {
+    expect(() => agentDeployment("kind: Deployment\n", { cluster: "local", apiUrl: "https://x.example.com" })).toThrow(/cluster name, Launchpad URL, agent image/);
   });
 
   it("drops the manual-install comments from the agent manifest", () => {
