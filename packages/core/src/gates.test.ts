@@ -1,0 +1,217 @@
+import { describe, expect, it } from "vitest";
+import {
+  type BaseImageRule,
+  evaluateGate,
+  GATE_KEYS,
+  type ImageEvidence,
+  isWaivable,
+  matchBaseImage,
+  parseImageRef,
+  PinnedImageRef,
+  RECOMMENDED_COMPANY_THRESHOLDS,
+  thresholdsForTier,
+  type Waiver,
+} from "./gates.js";
+import { mergeThresholds } from "./thresholds.js";
+
+const DIGEST = `sha256:${"a".repeat(64)}`;
+const BASE_DIGEST = `sha256:${"b".repeat(64)}`;
+const NOW = new Date("2026-12-08T00:00:00Z");
+
+const RULES: BaseImageRule[] = [
+  {
+    id: "node-26",
+    repository: "docker.io/library/node",
+    tags: ["26", "26-*", "26.*"],
+    digests: [],
+    mirrors: ["registry.example.internal/dockerhub"],
+    tiers: [],
+  },
+  { id: "chainguard", repository: "cgr.dev/chainguard/*", tags: [], digests: [], mirrors: [], tiers: [] },
+];
+
+function evidence(overrides: Partial<ImageEvidence> = {}): ImageEvidence {
+  return {
+    digest: DIGEST,
+    collectedAt: NOW.toISOString(),
+    signature: { verified: true, identity: "https://github.com/acme/app/.github/workflows/build.yml@refs/heads/main" },
+    provenance: { verified: true, origin: "ci", builderId: "https://github.com/actions/runner" },
+    sbom: { present: true, format: "cyclonedx", components: 120, source: "attestation" },
+    vulnerabilities: {
+      scanner: "trivy",
+      counts: { critical: 0, high: 2, medium: 5, low: 9, unknown: 0 },
+      fixable: { critical: 0, high: 0, medium: 1, low: 0, unknown: 0 },
+      findings: [],
+    },
+    baseImage: { ref: "docker.io/library/node:26-slim", digest: BASE_DIGEST },
+    policy: [],
+    metrics: { "quality.tests_failed": 0, "quality.coverage_pct": 82 },
+    ...overrides,
+  };
+}
+
+const recommended = mergeThresholds({ company: RECOMMENDED_COMPANY_THRESHOLDS }).effective;
+
+describe("parseImageRef", () => {
+  it("expands Docker Hub short names", () => {
+    expect(parseImageRef("node:26")).toEqual({ registry: "docker.io", repository: "library/node", tag: "26" });
+  });
+  it("keeps registry ports and digests", () => {
+    expect(parseImageRef(`registry.example.internal:5000/team/app:1.2@${DIGEST}`)).toEqual({
+      registry: "registry.example.internal:5000",
+      repository: "team/app",
+      tag: "1.2",
+      digest: DIGEST,
+    });
+  });
+  it("rejects bad digests", () => {
+    expect(() => parseImageRef("ghcr.io/acme/app@sha256:nope")).toThrow();
+  });
+  it("only accepts digest-pinned refs for registration", () => {
+    expect(PinnedImageRef.safeParse(`ghcr.io/acme/app@${DIGEST}`).success).toBe(true);
+    expect(PinnedImageRef.safeParse("ghcr.io/acme/app:latest").success).toBe(false);
+  });
+});
+
+describe("thresholdsForTier", () => {
+  it("prefers tier-scoped keys and ignores other tiers", () => {
+    const prod = thresholdsForTier(recommended, "prod");
+    expect(prod[GATE_KEYS.vulnsCritical]?.value).toBe(0);
+    expect(prod[GATE_KEYS.ciBuildRequired]?.value).toBe(1);
+    const dev = thresholdsForTier(recommended, "dev");
+    expect(dev[GATE_KEYS.vulnsCritical]).toBeUndefined();
+    expect(dev[GATE_KEYS.ciBuildRequired]).toBeUndefined();
+  });
+});
+
+describe("matchBaseImage", () => {
+  it("approves an allowed repository and tag", () => {
+    expect(matchBaseImage({ ref: "node:26.3-alpine" }, RULES, "prod", NOW)).toMatchObject({
+      allowed: true,
+      ruleId: "node-26",
+    });
+  });
+  it("resolves mirrors to the canonical repository", () => {
+    const match = matchBaseImage({ ref: "registry.example.internal/dockerhub/library/node:26" }, RULES, "dev", NOW);
+    expect(match).toMatchObject({ allowed: true, ruleId: "node-26" });
+  });
+  it("rejects a version that is not approved and says why", () => {
+    const match = matchBaseImage({ ref: "node:24" }, RULES, "dev", NOW);
+    expect(match.allowed).toBe(false);
+    expect(match.reason).toContain("tag 24");
+  });
+  it("supports repository globs", () => {
+    expect(matchBaseImage({ ref: "cgr.dev/chainguard/python:latest" }, RULES, "prod", NOW).allowed).toBe(true);
+  });
+  it("honors tier limits, pinned digests and expiry", () => {
+    const rules: BaseImageRule[] = [
+      { ...RULES[0]!, id: "dev-only", tiers: ["dev"] },
+      { ...RULES[0]!, id: "pinned", digests: [BASE_DIGEST], tiers: ["stage"] },
+      { ...RULES[0]!, id: "old", tiers: ["test"], expiresAt: "2026-01-01T00:00:00Z" },
+    ];
+    expect(matchBaseImage({ ref: "node:26" }, rules, "prod", NOW).allowed).toBe(false);
+    expect(matchBaseImage({ ref: "node:26" }, rules, "stage", NOW).allowed).toBe(false);
+    expect(matchBaseImage({ ref: "node:26", digest: BASE_DIGEST }, rules, "stage", NOW).allowed).toBe(true);
+    expect(matchBaseImage({ ref: "node:26" }, [rules[2]!], "test", NOW).reason).toContain("expired");
+  });
+  it("fails when the base image is unknown", () => {
+    expect(matchBaseImage({}, RULES, "dev", NOW).allowed).toBe(false);
+  });
+});
+
+describe("evaluateGate", () => {
+  it("passes a signed CI build with a clean scan in prod", () => {
+    const result = evaluateGate({ evidence: evidence(), tier: "prod", thresholds: recommended, baseImageRules: RULES, now: NOW });
+    expect(result.blocking).toEqual([]);
+    expect(result.verdict).toBe("pass");
+    expect(result.checks.map((c) => c.id)).toContain(GATE_KEYS.signatureRequired);
+  });
+
+  it("lets a dev-machine build into dev but not stage", () => {
+    const local = evidence({ provenance: { verified: false, origin: "local" } });
+    expect(evaluateGate({ evidence: local, tier: "dev", thresholds: recommended, baseImageRules: RULES, now: NOW }).verdict).toBe("pass");
+    const stage = evaluateGate({ evidence: local, tier: "stage", thresholds: recommended, baseImageRules: RULES, now: NOW });
+    expect(stage.verdict).toBe("fail");
+    expect(stage.blocking).toEqual([GATE_KEYS.ciBuildRequired, GATE_KEYS.provenanceRequired]);
+  });
+
+  it("fails vulnerability checks when the scan did not run", () => {
+    const result = evaluateGate({
+      evidence: evidence({ vulnerabilities: undefined }),
+      tier: "dev",
+      thresholds: recommended,
+      baseImageRules: RULES,
+      now: NOW,
+    });
+    const check = result.checks.find((c) => c.id === GATE_KEYS.fixableCritical);
+    expect(check).toMatchObject({ status: "fail" });
+    expect(check?.message).toContain("did not run");
+  });
+
+  it("compares CI metrics and fails when a metric is missing", () => {
+    const { effective } = mergeThresholds({
+      company: { "quality.coverage_pct": { value: 70, direction: "min", overridable: false } },
+      project: { "reliability.startup_seconds": { value: 10, direction: "max", overridable: false } },
+    });
+    const result = evaluateGate({ evidence: evidence(), tier: "test", thresholds: effective, baseImageRules: RULES, now: NOW });
+    expect(result.checks.find((c) => c.id === "quality.coverage_pct")).toMatchObject({ status: "pass", actual: 82 });
+    expect(result.checks.find((c) => c.id === "reliability.startup_seconds")).toMatchObject({
+      status: "fail",
+      category: "reliability",
+    });
+  });
+
+  it("turns failing policy results into blocking checks", () => {
+    const result = evaluateGate({
+      evidence: evidence({ policy: [{ id: "no-root", category: "security", passed: false, message: "runs as root" }] }),
+      tier: "dev",
+      thresholds: {},
+      baseImageRules: RULES,
+      now: NOW,
+    });
+    expect(result.blocking).toEqual(["policy:no-root"]);
+  });
+
+  it("applies an approved, unexpired waiver for the matching image and tier", () => {
+    const failing = evidence({
+      vulnerabilities: {
+        scanner: "grype",
+        counts: { critical: 1, high: 0, medium: 0, low: 0, unknown: 0 },
+        fixable: { critical: 0, high: 0, medium: 0, low: 0, unknown: 0 },
+        findings: [],
+      },
+    });
+    const waiver: Waiver = {
+      id: "w1",
+      checkId: GATE_KEYS.vulnsCritical,
+      imageDigest: DIGEST,
+      tiers: ["prod"],
+      expiresAt: "2026-12-20T00:00:00Z",
+      status: "approved",
+    };
+    const base = { evidence: failing, tier: "prod" as const, thresholds: recommended, baseImageRules: RULES, now: NOW };
+    expect(evaluateGate(base).verdict).toBe("fail");
+    const waived = evaluateGate({ ...base, waivers: [waiver] });
+    expect(waived.verdict).toBe("pass");
+    expect(waived.checks.find((c) => c.id === GATE_KEYS.vulnsCritical)).toMatchObject({ status: "waived", waiverId: "w1" });
+    expect(evaluateGate({ ...base, waivers: [{ ...waiver, status: "requested" }] }).verdict).toBe("fail");
+    expect(evaluateGate({ ...base, waivers: [{ ...waiver, expiresAt: "2026-12-01T00:00:00Z" }] }).verdict).toBe("fail");
+    expect(evaluateGate({ ...base, waivers: [{ ...waiver, imageDigest: BASE_DIGEST }] }).verdict).toBe("fail");
+  });
+
+  it("never waives a missing signature in prod", () => {
+    expect(isWaivable(GATE_KEYS.signatureRequired, ["prod"])).toBe(false);
+    expect(isWaivable(GATE_KEYS.signatureRequired, ["dev"])).toBe(true);
+    const result = evaluateGate({
+      evidence: evidence({ signature: { verified: false, error: "no matching signatures" } }),
+      tier: "prod",
+      thresholds: recommended,
+      baseImageRules: RULES,
+      waivers: [
+        { id: "w", checkId: GATE_KEYS.signatureRequired, tiers: ["prod"], expiresAt: "2027-01-01T00:00:00Z", status: "approved" },
+      ],
+      now: NOW,
+    });
+    expect(result.blocking).toContain(GATE_KEYS.signatureRequired);
+  });
+});

@@ -37,6 +37,8 @@ Agentic Launchpad is a control plane with one REST API at its center. Agents rea
 
 Thresholds are set at three levels: company, team and project. A lower level may always tighten a threshold; it may loosen one only where the level above marks it overridable. `packages/core` implements this merge in `mergeThresholds`.
 
+Image verification, gate checks, promotion and waivers are described in [gates.md](gates.md).
+
 ## Builds, images and mirrors
 
 - Builds run on developer machines or in CI (GitHub Actions, GitLab CI, Bitbucket Pipelines, Harness CI), chosen in org settings. Dev-machine builds reach dev and test only by default.

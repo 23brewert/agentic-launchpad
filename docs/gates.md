@@ -1,0 +1,60 @@
+# Image gates and promotion
+
+The platform never builds application images. Developers build them on their machines or in the org's CI (GitHub Actions, GitLab CI, Bitbucket Pipelines, Harness CI) and push them to the source host's registry or to a registry such as JFrog Artifactory. The platform verifies each image by digest and decides whether it may enter an environment.
+
+## Flow
+
+1. **Register.** `POST /api/v1/projects/:id/images` with `{"ref": "ghcr.io/acme/orders:1.4.0@sha256:..."}`. Only digest-pinned references are accepted. A dev evaluation is queued.
+2. **Verify.** The gate worker (`node apps/api/dist/worker.js`) claims the evaluation and runs `@launchpad/verifier`: cosign signature, SLSA provenance, attested or generated SBOM, Trivy or Grype scan of that SBOM, base image annotations, and the CI metrics and policy attestations. Tool failures never crash the worker; they become failing checks.
+3. **Evaluate.** `evaluateGate` in `@launchpad/core` compares the evidence with the effective thresholds for the tier, the base image allowlist and approved waivers. A passing dev evaluation admits the image to dev.
+4. **Promote.** `POST /api/v1/projects/:id/promotions` with `{"imageId", "to"}`. Images move one tier at a time: dev, test, stage, prod. The gate for the target tier is evaluated from stored evidence with today's thresholds, allowlist and waivers. A failure returns `409 gate_failed` with the blocking checks and is recorded as a denied audit event. Evidence older than `LAUNCHPAD_GATE_EVIDENCE_MAX_AGE_HOURS` (default 24) is collected again first and the call returns `202 evaluating`.
+
+`GET /api/v1/projects/:id/images/:imageId/gates/:tier` previews a tier's gate without promoting, so agents can fix problems before they ask.
+
+## Checks
+
+| Check | Category | Fact |
+| --- | --- | --- |
+| `security.signature_required` | security | cosign signature from a trusted identity |
+| `security.provenance_required` | security | SLSA provenance verified |
+| `security.ci_build_required` | security | provenance builder is a CI system, not a developer machine |
+| `security.sbom_required` | security | CycloneDX or SPDX SBOM attested or generated |
+| `security.base_image_allowlisted` | security | base image matches an allowlist rule |
+| `security.vulns.critical`, `.high`, `.medium` | security | vulnerability counts |
+| `security.vulns.fixable_critical`, `.fixable_high` | security | counts with a fixed version available |
+| `quality.*`, `reliability.*` | quality, reliability | numbers CI attests, for example `quality.coverage_pct` |
+| `policy:<id>` | any | results from the policy attestation |
+
+A key with an `@tier` suffix, such as `security.vulns.critical@prod`, applies only to that tier and wins over the unscoped key. A threshold with no matching evidence fails.
+
+## Thresholds
+
+Layers are set on the company (`PUT /api/v1/org-units/:companyId/thresholds`), a team (`PUT /api/v1/org-units/:teamId/thresholds`) and a project (`PUT /api/v1/projects/:id/thresholds`). Lower levels may tighten; they may loosen only where the level above marks the threshold `overridable`. A layer that would loosen is rejected with `400 threshold_violation`. Until an admin saves a company layer, `RECOMMENDED_COMPANY_THRESHOLDS` applies: signatures, SBOMs and an approved base everywhere; provenance and a CI build from stage up; no fixable criticals anywhere and no criticals in prod; no failing tests.
+
+`GET /api/v1/projects/:id/thresholds` returns the layers, the effective values with the level that set each one, and any violations.
+
+## Base image allowlist
+
+`/api/v1/admin/base-images` (read: any signed-in user; write: `base_image.manage`). A rule names a canonical repository (globs allowed within a path segment), tag globs, optional pinned digests, mirror prefixes that serve the same repository, the tiers it admits and an optional expiry. Images declare their base with the OCI annotations `org.opencontainers.image.base.name` and `org.opencontainers.image.base.digest`; an image without them fails the check.
+
+## Waivers
+
+A waiver is a time-boxed exception for one failing check, for one image digest or the whole project, in named tiers.
+
+- Request: `POST /api/v1/projects/:id/waivers` (`project.deploy`), with a reason and an expiry at most 30 days out.
+- Decide: `POST .../waivers/:waiverId/approve`, `/reject` or `/revoke` (`waiver.manage`). The requester can never approve their own waiver.
+- A missing signature can never be waived for prod.
+
+Every request, decision and promotion attempt is in the append-only audit log.
+
+## Permissions
+
+| Action | Who |
+| --- | --- |
+| Register, re-verify, promote to dev, test, stage; request waivers | `project.deploy` (developer, project maintainer) |
+| Promote to prod | `promotion.approve` (project maintainer, approver) |
+| Approve, reject, revoke waivers | `waiver.manage` (approver, security admin) |
+| Set thresholds | `threshold.manage` (org unit admin, project maintainer, security admin) |
+| Manage the base image allowlist | `base_image.manage` (security admin) |
+
+Platform admins can do all of these.

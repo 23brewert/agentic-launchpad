@@ -1,0 +1,567 @@
+import { z } from "zod";
+import { ENVIRONMENT_TIERS, EnvironmentTier } from "./environments.js";
+import { type EffectiveThreshold, type ThresholdLayer, ThresholdSetting } from "./thresholds.js";
+
+/**
+ * The gate engine. A verifier collects evidence about an image digest
+ * (signature, provenance, SBOM, vulnerability scan, base image, policy results
+ * and metrics that CI attests to). `evaluateGate` compares that evidence with
+ * the effective thresholds for a tier and the base image allowlist, applies
+ * waivers, and returns one check per rule plus a verdict. It is pure so the
+ * API, the worker and the MCP server all reach the same answer.
+ *
+ * Nothing here depends on the language the app is written in: every input is
+ * either an OCI artifact (signature, attestation, SBOM) or a number CI reports.
+ */
+
+export const GateCategory = z.enum(["quality", "security", "reliability"]);
+export type GateCategory = z.infer<typeof GateCategory>;
+
+// ---------------------------------------------------------------- image refs
+
+const DIGEST = /^sha256:[a-f0-9]{64}$/;
+export const Digest = z.string().regex(DIGEST, "sha256:<64 hex>");
+
+export interface ImageRef {
+  /** Registry host, for example ghcr.io. Docker Hub is docker.io. */
+  registry: string;
+  /** Repository path, for example acme/payments. */
+  repository: string;
+  tag?: string;
+  digest?: string;
+}
+
+/**
+ * Parses an OCI image reference. Short Docker Hub names are expanded, so
+ * `node:26` becomes docker.io/library/node with tag 26.
+ */
+export function parseImageRef(ref: string): ImageRef {
+  let rest = ref.trim();
+  let digest: string | undefined;
+  const at = rest.indexOf("@");
+  if (at >= 0) {
+    digest = rest.slice(at + 1);
+    rest = rest.slice(0, at);
+    if (!DIGEST.test(digest)) throw new Error(`invalid digest in ${ref}`);
+  }
+  let tag: string | undefined;
+  const lastSlash = rest.lastIndexOf("/");
+  const colon = rest.lastIndexOf(":");
+  if (colon > lastSlash) {
+    tag = rest.slice(colon + 1);
+    rest = rest.slice(0, colon);
+  }
+  const parts = rest.split("/");
+  const first = parts[0] ?? "";
+  const hasRegistry = parts.length > 1 && (first.includes(".") || first.includes(":") || first === "localhost");
+  const registry = hasRegistry ? first : "docker.io";
+  let repository = hasRegistry ? parts.slice(1).join("/") : rest;
+  if (registry === "docker.io" && !repository.includes("/")) repository = `library/${repository}`;
+  if (!repository || !/^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$/.test(repository)) {
+    throw new Error(`invalid repository in ${ref}`);
+  }
+  if (tag !== undefined && !/^[\w][\w.-]{0,127}$/.test(tag)) throw new Error(`invalid tag in ${ref}`);
+  return { registry, repository, ...(tag !== undefined && { tag }), ...(digest && { digest }) };
+}
+
+export function formatImageRef(ref: ImageRef): string {
+  return `${ref.registry}/${ref.repository}${ref.tag ? `:${ref.tag}` : ""}${ref.digest ? `@${ref.digest}` : ""}`;
+}
+
+/** Images are registered by digest only: tags move, digests do not. */
+export const PinnedImageRef = z.string().refine(
+  (value) => {
+    try {
+      return parseImageRef(value).digest !== undefined;
+    } catch {
+      return false;
+    }
+  },
+  { message: "image reference must be pinned by digest (name@sha256:...)" },
+);
+
+// ------------------------------------------------------------------ evidence
+
+export const SEVERITIES = ["critical", "high", "medium", "low", "unknown"] as const;
+export const Severity = z.enum(SEVERITIES);
+export type Severity = z.infer<typeof Severity>;
+
+const Counts = z.object({
+  critical: z.number().int().min(0),
+  high: z.number().int().min(0),
+  medium: z.number().int().min(0),
+  low: z.number().int().min(0),
+  unknown: z.number().int().min(0),
+});
+
+export const VulnerabilityFinding = z.object({
+  id: z.string(),
+  aliases: z.array(z.string()).default([]),
+  severity: Severity,
+  package: z.string(),
+  version: z.string(),
+  fixedIn: z.string().optional(),
+});
+export type VulnerabilityFinding = z.infer<typeof VulnerabilityFinding>;
+
+export const BuildOrigin = z.enum(["ci", "local", "unknown"]);
+export type BuildOrigin = z.infer<typeof BuildOrigin>;
+
+export const ImageEvidence = z.object({
+  digest: Digest,
+  collectedAt: z.string().datetime(),
+  signature: z.object({
+    verified: z.boolean(),
+    identity: z.string().optional(),
+    issuer: z.string().optional(),
+    error: z.string().optional(),
+  }),
+  provenance: z.object({
+    verified: z.boolean(),
+    origin: BuildOrigin.default("unknown"),
+    builderId: z.string().optional(),
+    sourceRepo: z.string().optional(),
+    sourceRef: z.string().optional(),
+    error: z.string().optional(),
+  }),
+  sbom: z.object({
+    present: z.boolean(),
+    format: z.enum(["cyclonedx", "spdx"]).optional(),
+    components: z.number().int().min(0).optional(),
+    source: z.enum(["attestation", "generated"]).optional(),
+  }),
+  /** Absent when the scan could not run; the vulnerability checks then fail. */
+  vulnerabilities: z
+    .object({
+      scanner: z.string(),
+      counts: Counts,
+      /** Counts limited to findings with a fixed version available. */
+      fixable: Counts,
+      findings: z.array(VulnerabilityFinding).default([]),
+    })
+    .optional(),
+  baseImage: z.object({ ref: z.string().optional(), digest: Digest.optional() }).default({}),
+  /** Results from the org's policy engine (OPA/Kyverno), one per rule. */
+  policy: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        category: GateCategory.default("security"),
+        passed: z.boolean(),
+        message: z.string().optional(),
+      }),
+    )
+    .default([]),
+  /**
+   * Numbers attested by CI, keyed like thresholds: quality.coverage_pct,
+   * quality.tests_failed, reliability.startup_seconds and so on.
+   */
+  metrics: z.record(z.string(), z.number()).default({}),
+});
+export type ImageEvidence = z.infer<typeof ImageEvidence>;
+
+// ---------------------------------------------------------------- thresholds
+
+/**
+ * Well-known threshold keys. Any other `quality.*` or `reliability.*` key is
+ * compared against the metric of the same name. A key may be scoped to one
+ * tier with an `@tier` suffix (security.vulns.high@prod), which wins over the
+ * unscoped key for that tier.
+ */
+export const GATE_KEYS = {
+  signatureRequired: "security.signature_required",
+  provenanceRequired: "security.provenance_required",
+  ciBuildRequired: "security.ci_build_required",
+  sbomRequired: "security.sbom_required",
+  baseImageAllowlisted: "security.base_image_allowlisted",
+  vulnsCritical: "security.vulns.critical",
+  vulnsHigh: "security.vulns.high",
+  vulnsMedium: "security.vulns.medium",
+  fixableCritical: "security.vulns.fixable_critical",
+  fixableHigh: "security.vulns.fixable_high",
+} as const;
+
+const req = (value: number) => ({ value, direction: "min" as const, overridable: false });
+const max = (value: number, overridable = false) => ({ value, direction: "max" as const, overridable });
+
+/**
+ * The starting company layer for a new install. Admins edit it; teams and
+ * projects can tighten it.
+ */
+export const RECOMMENDED_COMPANY_THRESHOLDS: ThresholdLayer = {
+  [GATE_KEYS.signatureRequired]: req(1),
+  [GATE_KEYS.sbomRequired]: req(1),
+  [GATE_KEYS.baseImageAllowlisted]: req(1),
+  [`${GATE_KEYS.provenanceRequired}@stage`]: req(1),
+  [`${GATE_KEYS.provenanceRequired}@prod`]: req(1),
+  // Dev-machine builds may reach dev and test only.
+  [`${GATE_KEYS.ciBuildRequired}@stage`]: req(1),
+  [`${GATE_KEYS.ciBuildRequired}@prod`]: req(1),
+  [GATE_KEYS.fixableCritical]: max(0),
+  [`${GATE_KEYS.vulnsCritical}@prod`]: max(0),
+  [`${GATE_KEYS.fixableHigh}@prod`]: max(0, true),
+  [`${GATE_KEYS.vulnsHigh}@stage`]: max(10, true),
+  "quality.tests_failed": max(0),
+};
+
+/** Picks the thresholds that apply to `tier`, preferring `key@tier` entries. */
+export function thresholdsForTier(
+  effective: Record<string, EffectiveThreshold>,
+  tier: EnvironmentTier,
+): Record<string, EffectiveThreshold> {
+  const result: Record<string, EffectiveThreshold> = {};
+  for (const [key, value] of Object.entries(effective)) {
+    const at = key.lastIndexOf("@");
+    if (at < 0) {
+      if (!(key in result)) result[key] = value;
+      continue;
+    }
+    const scoped = key.slice(at + 1);
+    if (!(ENVIRONMENT_TIERS as readonly string[]).includes(scoped)) continue;
+    if (scoped === tier) result[key.slice(0, at)] = value;
+  }
+  return result;
+}
+
+// --------------------------------------------------------- base image rules
+
+/** Matches `*` within one path segment or tag, and nothing else. */
+function glob(pattern: string, value: string): boolean {
+  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*");
+  return new RegExp(`^${escaped}$`).test(value);
+}
+
+export const BaseImageRule = z.object({
+  id: z.string(),
+  /** Canonical name, for example docker.io/library/node or cgr.dev/chainguard/*. */
+  repository: z.string().min(1),
+  /** Tag globs, for example ["26", "26-*", "26.*"]. Empty means any tag. */
+  tags: z.array(z.string().min(1)).default([]),
+  /** Pinned digests; when set, the base digest must be one of them. */
+  digests: z.array(Digest).default([]),
+  /** Registry prefixes that mirror `repository`, for example registry.example.internal/dockerhub. */
+  mirrors: z.array(z.string().min(1)).default([]),
+  /** Tiers this rule admits. Empty means all. */
+  tiers: z.array(EnvironmentTier).default([]),
+  /** After this time the rule stops admitting images. */
+  expiresAt: z.string().datetime().optional(),
+});
+export type BaseImageRule = z.infer<typeof BaseImageRule>;
+
+export interface BaseImageMatch {
+  allowed: boolean;
+  ruleId?: string;
+  reason: string;
+}
+
+function canonicalName(ref: ImageRef, rules: BaseImageRule[]): string[] {
+  const name = `${ref.registry}/${ref.repository}`;
+  const names = [name];
+  for (const rule of rules) {
+    for (const mirror of rule.mirrors) {
+      const prefix = mirror.replace(/\/+$/, "");
+      if (name.startsWith(`${prefix}/`)) {
+        const canonical = parseImageRef(name.slice(prefix.length + 1));
+        names.push(`${canonical.registry}/${canonical.repository}`);
+      }
+    }
+  }
+  return names;
+}
+
+export function matchBaseImage(
+  base: { ref?: string; digest?: string },
+  rules: BaseImageRule[],
+  tier: EnvironmentTier,
+  now: Date,
+): BaseImageMatch {
+  if (!base.ref) {
+    return { allowed: false, reason: "base image unknown: set org.opencontainers.image.base.name when building" };
+  }
+  let ref: ImageRef;
+  try {
+    ref = parseImageRef(base.ref);
+  } catch {
+    return { allowed: false, reason: `base image reference ${base.ref} is not valid` };
+  }
+  const digest = base.digest ?? ref.digest;
+  const names = canonicalName(ref, rules);
+  let nearMiss: string | undefined;
+  for (const rule of rules) {
+    if (!names.some((name) => glob(rule.repository, name))) continue;
+    if (rule.tiers.length > 0 && !rule.tiers.includes(tier)) {
+      nearMiss ??= `rule ${rule.id} does not admit ${tier}`;
+      continue;
+    }
+    if (rule.expiresAt && Date.parse(rule.expiresAt) <= now.getTime()) {
+      nearMiss ??= `rule ${rule.id} expired ${rule.expiresAt}`;
+      continue;
+    }
+    if (rule.tags.length > 0 && !(ref.tag && rule.tags.some((t) => glob(t, ref.tag!)))) {
+      nearMiss ??= `tag ${ref.tag ?? "(none)"} is not approved for ${rule.repository}`;
+      continue;
+    }
+    if (rule.digests.length > 0 && !(digest && rule.digests.includes(digest))) {
+      nearMiss ??= `digest is not one of the pinned digests for ${rule.repository}`;
+      continue;
+    }
+    return { allowed: true, ruleId: rule.id, reason: `approved by rule ${rule.id}` };
+  }
+  return { allowed: false, reason: nearMiss ?? `${names[0]} is not on the approved base image list` };
+}
+
+// -------------------------------------------------------------------- waivers
+
+export const MAX_WAIVER_DAYS = 30;
+
+export const Waiver = z.object({
+  id: z.string(),
+  /** The check being waived, for example security.vulns.critical or policy:no-root. */
+  checkId: z.string().min(1),
+  /** Limit the waiver to one image; absent means every image of the project. */
+  imageDigest: Digest.optional(),
+  tiers: z.array(EnvironmentTier).min(1),
+  expiresAt: z.string().datetime(),
+  status: z.enum(["requested", "approved", "rejected", "revoked"]),
+});
+export type Waiver = z.infer<typeof Waiver>;
+
+/**
+ * Checks that can never be waived for a tier. An unsigned image in prod has no
+ * trustworthy identity, so no waiver can admit it.
+ */
+export const NON_WAIVABLE: Partial<Record<EnvironmentTier, readonly string[]>> = {
+  prod: [GATE_KEYS.signatureRequired],
+};
+
+export function isWaivable(checkId: string, tiers: readonly EnvironmentTier[]): boolean {
+  return !tiers.some((tier) => NON_WAIVABLE[tier]?.includes(checkId));
+}
+
+function activeWaiver(
+  waivers: Waiver[],
+  checkId: string,
+  digest: string,
+  tier: EnvironmentTier,
+  now: Date,
+): Waiver | undefined {
+  if (!isWaivable(checkId, [tier])) return undefined;
+  return waivers.find(
+    (w) =>
+      w.status === "approved" &&
+      w.checkId === checkId &&
+      w.tiers.includes(tier) &&
+      (!w.imageDigest || w.imageDigest === digest) &&
+      Date.parse(w.expiresAt) > now.getTime(),
+  );
+}
+
+// ---------------------------------------------------------------- evaluation
+
+export const CheckStatus = z.enum(["pass", "fail", "waived"]);
+export type CheckStatus = z.infer<typeof CheckStatus>;
+
+export interface GateCheck {
+  id: string;
+  category: GateCategory;
+  status: CheckStatus;
+  message: string;
+  actual?: number;
+  threshold?: EffectiveThreshold;
+  waiverId?: string;
+}
+
+export interface GateResult {
+  tier: EnvironmentTier;
+  digest: string;
+  verdict: "pass" | "fail";
+  checks: GateCheck[];
+  /** Ids of failing checks that block promotion. */
+  blocking: string[];
+}
+
+export interface GateInput {
+  evidence: ImageEvidence;
+  tier: EnvironmentTier;
+  /** Effective thresholds from mergeThresholds, before tier selection. */
+  thresholds: Record<string, EffectiveThreshold>;
+  baseImageRules: BaseImageRule[];
+  waivers?: Waiver[];
+  now?: Date;
+}
+
+function meets(actual: number, threshold: EffectiveThreshold): boolean {
+  return threshold.direction === "min" ? actual >= threshold.value : actual <= threshold.value;
+}
+
+function categoryOf(key: string): GateCategory {
+  const prefix = key.split(".")[0];
+  return GateCategory.safeParse(prefix).success ? (prefix as GateCategory) : "quality";
+}
+
+function describe(key: string, actual: number | undefined, threshold: EffectiveThreshold): string {
+  if (actual === undefined) return `no evidence for ${key}`;
+  const op = threshold.direction === "min" ? ">=" : "<=";
+  return `${key} is ${actual}, needs ${op} ${threshold.value} (set by ${threshold.setBy})`;
+}
+
+/** Evaluates one image against the gates of one tier. */
+export function evaluateGate(input: GateInput): GateResult {
+  const { evidence, tier } = input;
+  const now = input.now ?? new Date();
+  const thresholds = thresholdsForTier(input.thresholds, tier);
+  const checks: GateCheck[] = [];
+  const base = matchBaseImage(evidence.baseImage, input.baseImageRules, tier, now);
+  const vulns = evidence.vulnerabilities;
+
+  const booleanFacts: Record<string, { ok: boolean; message: string }> = {
+    [GATE_KEYS.signatureRequired]: {
+      ok: evidence.signature.verified,
+      message: evidence.signature.verified
+        ? `signed by ${evidence.signature.identity ?? "a trusted key"}`
+        : `signature not verified${evidence.signature.error ? `: ${evidence.signature.error}` : ""}`,
+    },
+    [GATE_KEYS.provenanceRequired]: {
+      ok: evidence.provenance.verified,
+      message: evidence.provenance.verified
+        ? `provenance from ${evidence.provenance.builderId ?? "a trusted builder"}`
+        : `provenance not verified${evidence.provenance.error ? `: ${evidence.provenance.error}` : ""}`,
+    },
+    [GATE_KEYS.ciBuildRequired]: {
+      ok: evidence.provenance.verified && evidence.provenance.origin === "ci",
+      message:
+        evidence.provenance.verified && evidence.provenance.origin === "ci"
+          ? "built in CI"
+          : `build origin is ${evidence.provenance.verified ? evidence.provenance.origin : "unverified"}; this tier needs a CI build`,
+    },
+    [GATE_KEYS.sbomRequired]: {
+      ok: evidence.sbom.present,
+      message: evidence.sbom.present
+        ? `SBOM ${evidence.sbom.format ?? ""} with ${evidence.sbom.components ?? "unknown"} components`.replace("  ", " ")
+        : "no SBOM attached or generated",
+    },
+    [GATE_KEYS.baseImageAllowlisted]: { ok: base.allowed, message: base.reason },
+  };
+
+  const vulnFacts: Record<string, number | undefined> = {
+    [GATE_KEYS.vulnsCritical]: vulns?.counts.critical,
+    [GATE_KEYS.vulnsHigh]: vulns?.counts.high,
+    [GATE_KEYS.vulnsMedium]: vulns?.counts.medium,
+    [GATE_KEYS.fixableCritical]: vulns?.fixable.critical,
+    [GATE_KEYS.fixableHigh]: vulns?.fixable.high,
+  };
+
+  for (const key of Object.keys(thresholds).sort()) {
+    const threshold = thresholds[key]!;
+    if (key in booleanFacts) {
+      const fact = booleanFacts[key]!;
+      // A boolean requirement is on when its threshold is 1 or more.
+      if (threshold.direction === "min" && threshold.value <= 0) continue;
+      checks.push({
+        id: key,
+        category: "security",
+        status: fact.ok ? "pass" : "fail",
+        actual: fact.ok ? 1 : 0,
+        threshold,
+        message: fact.message,
+      });
+      continue;
+    }
+    const actual = key in vulnFacts ? vulnFacts[key] : evidence.metrics[key];
+    const ok = actual !== undefined && meets(actual, threshold);
+    checks.push({
+      id: key,
+      category: categoryOf(key),
+      status: ok ? "pass" : "fail",
+      ...(actual !== undefined && { actual }),
+      threshold,
+      message:
+        actual === undefined && key in vulnFacts
+          ? `vulnerability scan did not run, so ${key} cannot be checked`
+          : describe(key, actual, threshold),
+    });
+  }
+
+  for (const rule of evidence.policy) {
+    checks.push({
+      id: `policy:${rule.id}`,
+      category: rule.category,
+      status: rule.passed ? "pass" : "fail",
+      message: rule.message ?? (rule.passed ? "policy passed" : "policy failed"),
+    });
+  }
+
+  for (const check of checks) {
+    if (check.status !== "fail") continue;
+    const waiver = activeWaiver(input.waivers ?? [], check.id, evidence.digest, tier, now);
+    if (waiver) {
+      check.status = "waived";
+      check.waiverId = waiver.id;
+      check.message = `${check.message} (waived until ${waiver.expiresAt})`;
+    }
+  }
+
+  const blocking = checks.filter((c) => c.status === "fail").map((c) => c.id);
+  return { tier, digest: evidence.digest, verdict: blocking.length === 0 ? "pass" : "fail", checks, blocking };
+}
+
+// ------------------------------------------------------------- API inputs
+
+export const BaseImageRuleInput = z.object({
+  repository: z
+    .string()
+    .min(3)
+    .max(255)
+    .regex(/^[a-z0-9.*:-]+(\/[a-z0-9._*-]+)+$/, "registry/path, for example docker.io/library/node"),
+  tags: z.array(z.string().min(1).max(128).regex(/^[\w.*-]+$/)).max(100).default([]),
+  digests: z.array(Digest).max(100).default([]),
+  mirrors: z.array(z.string().min(3).max(255).regex(/^[a-z0-9.:-]+(\/[a-z0-9._-]+)*\/?$/)).max(20).default([]),
+  tiers: z.array(EnvironmentTier).default([]),
+  expiresAt: z.string().datetime().nullish(),
+  note: z.string().max(500).nullish(),
+});
+export type BaseImageRuleInput = z.infer<typeof BaseImageRuleInput>;
+
+export const RegisterImageInput = z.object({ ref: PinnedImageRef });
+export type RegisterImageInput = z.infer<typeof RegisterImageInput>;
+
+export const PromotionInput = z.object({ imageId: z.string().uuid(), to: EnvironmentTier });
+export type PromotionInput = z.infer<typeof PromotionInput>;
+
+export const WaiverRequestInput = z
+  .object({
+    checkId: z.string().min(1).max(200),
+    imageDigest: Digest.optional(),
+    tiers: z.array(EnvironmentTier).min(1),
+    reason: z.string().min(10).max(2000),
+    expiresAt: z.string().datetime(),
+  })
+  .refine((w) => isWaivable(w.checkId, w.tiers), {
+    message: "this check cannot be waived for the requested tiers",
+    path: ["checkId"],
+  });
+export type WaiverRequestInput = z.infer<typeof WaiverRequestInput>;
+
+/** Rejects waivers that are already expired or run past MAX_WAIVER_DAYS. */
+export function waiverWindowError(expiresAt: string, now: Date): string | undefined {
+  const end = Date.parse(expiresAt);
+  if (end <= now.getTime()) return "expiresAt must be in the future";
+  if (end - now.getTime() > MAX_WAIVER_DAYS * 86_400_000) return `waivers last at most ${MAX_WAIVER_DAYS} days`;
+  return undefined;
+}
+
+export const WaiverDecisionInput = z.object({ note: z.string().max(2000).optional() });
+
+/** Threshold keys: category.name, optionally scoped to one tier with @tier. */
+export const ThresholdKey = z
+  .string()
+  .max(120)
+  .regex(
+    /^(quality|security|reliability)\.[a-z0-9_]+(\.[a-z0-9_]+)*(@(dev|test|stage|prod))?$/,
+    "category.name or category.name@tier, for example security.vulns.high@prod",
+  );
+
+export const ThresholdLayerInput = z.object({
+  layer: z.record(ThresholdKey, ThresholdSetting).refine((l) => Object.keys(l).length <= 200, "at most 200 thresholds"),
+});
+export type ThresholdLayerInput = z.infer<typeof ThresholdLayerInput>;
