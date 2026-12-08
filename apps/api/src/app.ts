@@ -18,6 +18,8 @@ export interface AppOptions {
   auth: Omit<AuthOptions, "publicPaths">;
   logger?: boolean;
   branding?: Branding;
+  /** Public URL agents use to reach the MCP server. Defaults to /mcp on the app URL. */
+  mcpUrl?: string;
 }
 
 function actorOf(request: FastifyRequest): Actor {
@@ -70,6 +72,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   // Public: the sign-in page needs the product name and logo before login.
   const branding = options.branding ?? DEFAULT_BRANDING;
   app.get("/api/v1/branding", async () => branding);
+
+  // Signed-in users only: what the "Connect an agent" page needs to fill in client configs.
+  const mcpUrl = options.mcpUrl ?? new URL("/mcp", options.auth.appUrl).href;
+  app.get("/api/v1/connect", async () => ({ mcpUrl, serverName: "launchpad", oauth: false }));
 
   app.get("/api/v1/org-units", async () => ({ items: await repo.listOrgUnits() }));
   app.post("/api/v1/org-units", async (request, reply) => {
