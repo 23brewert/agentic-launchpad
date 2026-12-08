@@ -13,3 +13,7 @@ minimumReleaseAgeExclude:
   - "@typescript-eslint/scope-manager@8.75.0"
   - "@typescript-eslint/types@8.75.0"
   - "@typescript-eslint/visitor-keys@8.75.0"
+# esbuild's install script only verifies its platform binary, which pnpm
+# already installs through optional dependencies. Keep scripts off.
+allowBuilds:
+  esbuild: false
