@@ -1,0 +1,4 @@
+# Generated from ../../docs by scripts/sync-docs.mjs
+src/content/docs/guides/
+dist/
+.astro/

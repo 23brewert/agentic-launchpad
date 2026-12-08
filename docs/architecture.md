@@ -39,6 +39,10 @@ Thresholds are set at three levels: company, team and project. A lower level may
 
 Image verification, gate checks, promotion and waivers are described in [gates.md](gates.md).
 
+## Upgrade policy
+
+Hosted apps take dependency and base image upgrades through Renovate, under an upgrade policy set at the same three levels as thresholds: release-age hold, auto-merge level, required checks, the response to compromised versions, schedule and grouping. Launchpad renders the effective policy into each project's renovate.json, the compliance check compares the repository's file with it, and promotion gates block (or warn about) images that contain known malicious package versions. See [upgrade-policy.md](upgrade-policy.md).
+
 ## Builds, images and mirrors
 
 - Builds run on developer machines or in CI (GitHub Actions, GitLab CI, Bitbucket Pipelines, Harness CI), chosen in org settings. Dev-machine builds reach dev and test only by default.
@@ -55,7 +59,7 @@ The platform publishes the services it can run (for example PostgreSQL, Redis, b
 
 ## Runtime monitoring
 
-Cilium with Hubble for network flows, Tetragon for process and file events, OpenTelemetry and continuous profiling for performance. Promotion to prod compares the new version's behavior with the current prod version and requires review for new egress, binaries or privileges.
+Cilium with Hubble for network flows, Tetragon for process and file events, OpenTelemetry and continuous profiling for performance. Promotion to prod compares the new version's behavior with the current prod version and requires review for new egress, binaries or privileges. The first part is in place: the cluster agent reports traffic, Tetragon findings and Hubble policy drops per environment, and prod gates can require a clean runtime soak in stage ([runtime.md](runtime.md)).
 
 ## Roadmap
 
@@ -65,7 +69,7 @@ Cilium with Hubble for network flows, Tetragon for process and file events, Open
 | 1. Golden path to dev | Org tree, CI build templates, image verification, allowlist, `launchpad.yaml`, RKE2 deploy via Fleet, first portal views | One MCP call takes a sample app from repo to a running dev URL |
 | 2. Gates and promotion | Test, stage, prod; three-level thresholds; waivers; approvals; canaries | A sample app reaches prod only through passing gates |
 | 3. Runtime security | Flows, process events, profiling, behavior diff, AI triage | The behavior diff blocks a seeded malicious build |
-| 4. Cloud and cost placement | EKS, AKS, GKE; Crossplane; OpenCost scoring | Placement picks the cheapest compliant cluster and explains why |
+| 4. Cloud and cost placement | EKS, AKS, GKE; Crossplane; OpenCost scoring. Spend reporting and budgets from OpenCost are in place ([costs.md](costs.md)). | Placement picks the cheapest compliant cluster and explains why |
 
 ## Licensing
 

@@ -6,3 +6,5 @@
 .env.*
 !.env.example
 **/*.log
+**/coverage
+agents/cluster-agent/bin

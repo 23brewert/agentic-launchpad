@@ -1,0 +1,43 @@
+# Every option turned on. Used by CI.
+appUrl: https://launchpad.example.com
+image:
+  tag: 0.1.0-rc.1
+secrets:
+  database: { name: launchpad-db-app, key: uri }
+  adminPassword: { name: launchpad-admin, key: LAUNCHPAD_ADMIN_PASSWORD }
+  oidc: { name: launchpad-oidc, key: OIDC_CLIENT_SECRET }
+  gitops: { name: launchpad-gitops, key: token }
+auth:
+  adminEmail: admin@example.com
+  adminGroup: launchpad-admins
+oidc:
+  issuer: https://idp.example.com/application/o/launchpad/
+  clientId: launchpad
+gitops:
+  repository: platform/deployments
+  apiUrl: https://github.example.com/api/v3
+catalogImages:
+  redis: { default: registry.example.internal/redis:8 }
+extraEnv:
+  - name: LAUNCHPAD_BRAND_NAME
+    value: Example Deploy
+api:
+  image:
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway
+ingress:
+  className: nginx
+  hosts: [launchpad.example.com, portal.example.internal]
+  tls:
+    - secretName: launchpad-tls
+      hosts: [launchpad.example.com]
+networkPolicy:
+  egress:
+    - to:
+        - ipBlock: { cidr: 0.0.0.0/0 }
+      ports:
+        - { protocol: TCP, port: 443 }
+        - { protocol: TCP, port: 5432 }

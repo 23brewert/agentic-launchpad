@@ -3,10 +3,10 @@ import {
   Branding,
   BrandingOverrides,
   CreateRegistryMirrorInput,
-  DEFAULT_UPGRADE_POLICY,
+  OverridableFields,
   UpgradePolicy,
 } from "@launchpad/core";
-import type { Actor, Repository, Resource, SettingsRepository } from "@launchpad/db";
+import { type Actor, companyPolicyFrom, type Repository, type Resource, type SettingsRepository } from "@launchpad/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { z } from "zod";
 
@@ -75,10 +75,12 @@ export function registerSettingsRoutes(app: FastifyInstance, deps: SettingsRoute
   // Readable by every signed-in user and agent: skills follow it when they open upgrade PRs.
   app.get("/api/v1/admin/upgrade-policy", async () => {
     const saved = await settings.getSetting("upgrade_policy");
-    const policy = saved ? UpgradePolicy.safeParse(saved.value) : undefined;
+    const { policy, overridable, isDefault } = companyPolicyFrom(saved?.value);
     return {
-      policy: policy?.success ? policy.data : DEFAULT_UPGRADE_POLICY,
-      isDefault: !policy?.success,
+      policy,
+      // Fields teams and projects may loosen or change; the rest they may only tighten.
+      overridable,
+      isDefault,
       updatedBy: saved?.updatedBy ?? null,
       updatedAt: saved?.updatedAt ?? null,
     };
@@ -87,11 +89,17 @@ export function registerSettingsRoutes(app: FastifyInstance, deps: SettingsRoute
   app.put("/api/v1/admin/upgrade-policy", async (request, reply) => {
     const input = parse(UpgradePolicy, request.body, reply);
     if (!input) return reply;
+    const body = (request.body ?? {}) as { overridable?: unknown };
+    const overridable = body.overridable === undefined ? undefined : parse(OverridableFields, body.overridable, reply);
+    if (body.overridable !== undefined && !overridable) return reply;
     const company = await deps.repo.getCompany();
     // Company-level policy: platform admins, or org unit admins on the company.
     await authorize(request, "org.manage", company ? { type: "org_unit", id: company.id } : PLATFORM);
-    await settings.putSetting(actorOf(request), "upgrade_policy", input as unknown as Record<string, unknown>);
-    return { policy: input, isDefault: false };
+    // Saving without overridable keeps the list already stored.
+    const kept = companyPolicyFrom((await settings.getSetting("upgrade_policy"))?.value).overridable;
+    const value = { ...input, overridable: overridable ?? kept };
+    await settings.putSetting(actorOf(request), "upgrade_policy", value as unknown as Record<string, unknown>);
+    return { policy: input, overridable: value.overridable, isDefault: false };
   });
 
   app.get("/api/v1/admin/registry-mirrors", async () => ({ items: await settings.listMirrors() }));

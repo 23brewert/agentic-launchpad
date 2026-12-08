@@ -57,6 +57,34 @@
       "when": 1796705129614,
       "tag": "0008_cluster_status",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796710402531,
+      "tag": "0010_costs",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796711877746,
+      "tag": "0011_upgrade_policy_layers",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796712985694,
+      "tag": "0012_lifecycle",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796741370205,
+      "tag": "0013_secret_stores",
+      "breakpoints": true
     }
   ]
 }

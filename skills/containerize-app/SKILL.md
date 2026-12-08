@@ -51,4 +51,4 @@ USER 65532
 ENTRYPOINT ["/app"]
 ```
 
-Finish by calling `check_compliance` with the Dockerfile, .dockerignore and launchpad.yaml.
+Finish by calling `check_compliance` with the projectId and the Dockerfile, .dockerignore, launchpad.yaml and renovate.json (from `get_renovate_config`). Renovate keeps the pinned base image digests current, so the digest pins above do not go stale.

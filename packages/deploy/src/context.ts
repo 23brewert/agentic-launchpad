@@ -80,6 +80,20 @@ export interface RenderContext {
    */
   catalogImages?: Partial<Record<CatalogKind | "redis-sentinel", Record<string, string>>>;
   storageClassName?: string;
+  /**
+   * Secret stores this project may use in this tier, by store name, already
+   * resolved for the environment. Launchpad fills these from the stores
+   * admins connected; launchpad.yaml can only name them.
+   */
+  secretStores?: Record<string, ResolvedSecretStore>;
+}
+
+export interface ResolvedSecretStore {
+  /** External Secrets spec.provider block, with credentials as references only. */
+  provider: Record<string, unknown>;
+  /** Prefix every key is read under, for example shop/dev/. */
+  keyPrefix: string;
+  refreshInterval: string;
 }
 
 export class RenderError extends Error {

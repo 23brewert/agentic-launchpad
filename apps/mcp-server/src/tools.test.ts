@@ -36,7 +36,7 @@ describe("project tools", () => {
     const client = await connect(fakeApi({}).api);
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name)).toEqual(
-      expect.arrayContaining(["whoami", "list_org_units", "list_cost_centers", "list_projects", "get_project", "create_project", "create_org_unit", "create_cost_center", "get_policy", "get_service_catalog", "validate_config", "check_compliance"]),
+      expect.arrayContaining(["whoami", "list_org_units", "list_cost_centers", "list_projects", "get_project", "create_project", "create_org_unit", "create_cost_center", "get_policy", "get_service_catalog", "validate_config", "check_compliance", "register_image", "list_images", "get_image", "get_gate_status", "promote", "get_environments", "deploy", "get_costs", "get_budget_status", "get_renovate_config", "get_lifecycle", "renew_project", "wake_environment", "list_secret_stores", "get_connections"]),
     );
     expect(client.getInstructions()).toContain("any language or runtime");
   });
@@ -98,6 +98,56 @@ describe("project tools", () => {
     expect(calls[0]).toEqual({ method: "POST", path: "/api/v1/compliance/check", body: { files } });
   });
 
+  it("returns failing gate checks so the agent can fix them", async () => {
+    const IMAGE = "22222222-2222-4222-8222-222222222222";
+    const blocking = [{ id: "security.signature_required", status: "fail", message: "signature not verified" }];
+    const { api, calls } = fakeApi({
+      [`POST /api/v1/projects/${TEAM}/promotions`]: {
+        status: 409,
+        body: { error: "gate_failed", message: "promotion to dev blocked by 1 failing check(s)", blocking },
+      },
+    });
+    const client = await connect(api);
+    const result = await client.callTool({ name: "promote", arguments: { projectId: TEAM, imageId: IMAGE, to: "dev" } });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain("blocked by 1 failing check");
+    expect(text(result)).toContain("security.signature_required");
+    expect(calls).toEqual([{ method: "POST", path: `/api/v1/projects/${TEAM}/promotions`, body: { imageId: IMAGE, to: "dev" } }]);
+  });
+
+  it("deploys launchpad.yaml to one environment", async () => {
+    const { api, calls } = fakeApi({
+      [`POST /api/v1/projects/${TEAM}/environments/dev/deploy`]: { status: 201, body: { commit: "abc" } },
+    });
+    const client = await connect(api);
+    const spec = "apiVersion: launchpad/v1alpha1\n";
+    expect((await client.callTool({ name: "deploy", arguments: { projectId: TEAM, tier: "dev", spec } })).isError).toBeFalsy();
+    expect(calls[0]).toEqual({ method: "POST", path: `/api/v1/projects/${TEAM}/environments/dev/deploy`, body: { spec } });
+  });
+
+  it("returns traffic and runtime findings with each environment", async () => {
+    const projectId = "0d6c2b8e-5f41-4a8e-9d7b-2a4f7c1e9b10";
+    const stage = {
+      tier: "stage",
+      namespace: "shop-stage",
+      cluster: { name: "rke2-stage", baseDomain: "apps.example.internal" },
+      status: {
+        phase: "ready",
+        stale: false,
+        traffic: { source: "hubble", requests24h: 12 },
+        runtime: { windowHours: 24, findings: { source: "tetragon", coverageHours: 24, critical: 0, high: 1, medium: 0, low: 0, rules: [{ policy: "launchpad-shell-exec", severity: "high", count: 1 }] } },
+      },
+    };
+    const { api } = fakeApi({ [`GET /api/v1/projects/${projectId}/environments`]: { status: 200, body: { items: [stage] } } });
+    const client = await connect(api);
+    const { tools } = await client.listTools();
+    expect(tools.find((t) => t.name === "get_environments")?.description).toContain("runtime_soak_hours");
+    const result = await client.callTool({ name: "get_environments", arguments: { projectId } });
+    const body = JSON.parse(text(result));
+    expect(body.items[0].status.runtime.findings.rules[0].policy).toBe("launchpad-shell-exec");
+    expect(body.items[0].status.traffic.requests24h).toBe(12);
+  });
+
   it("explains a permission denial instead of failing silently", async () => {
     const { api } = fakeApi({ "POST /api/v1/projects": { status: 403, body: { error: "forbidden", action: "project.create" } } });
     const client = await connect(api);
@@ -118,5 +168,113 @@ describe("project tools", () => {
     });
     expect(result.isError).toBe(true);
     expect(calls).toEqual([]);
+  });
+
+  it("reads spend and budget status for a project", async () => {
+    const costs = {
+      month: "2026-11",
+      currency: "USD",
+      spent: 100,
+      forecast: 300,
+      byTier: { prod: 100 },
+      daily: [],
+      overBudget: true,
+      atRisk: false,
+      budgets: [{ scopeType: "project", state: "over", percentUsed: 111.1 }],
+    };
+    const { api, calls } = fakeApi({
+      [`GET /api/v1/projects/${TEAM}/costs`]: { status: 200, body: costs },
+      [`GET /api/v1/projects/${TEAM}/costs?month=2026-10`]: { status: 200, body: costs },
+      "GET /api/v1/costs/summary": { status: 200, body: { units: [] } },
+    });
+    const client = await connect(api);
+    const status = await client.callTool({ name: "get_budget_status", arguments: { projectId: TEAM } });
+    expect(JSON.parse(text(status))).toEqual({
+      month: "2026-11",
+      currency: "USD",
+      spent: 100,
+      forecast: 300,
+      overBudget: true,
+      atRisk: false,
+      budgets: costs.budgets,
+    });
+    expect((await client.callTool({ name: "get_costs", arguments: { projectId: TEAM, month: "2026-10" } })).isError).toBeFalsy();
+    expect((await client.callTool({ name: "get_costs", arguments: {} })).isError).toBeFalsy();
+    expect(calls.map((c) => c.path)).toEqual([
+      `/api/v1/projects/${TEAM}/costs`,
+      `/api/v1/projects/${TEAM}/costs?month=2026-10`,
+      "/api/v1/costs/summary",
+    ]);
+  });
+});
+
+describe("upgrade policy tools", () => {
+  const PROJECT = "7a2b3c4d-1111-4c39-9d3e-0f0d2a2b8a11";
+
+  it("returns the rendered renovate.json for the agent to write", async () => {
+    const body = {
+      path: "renovate.json",
+      content: '{\n  "extends": ["config:best-practices"]\n}\n',
+      config: { extends: ["config:best-practices"] },
+      requiredStatusChecks: [{ key: "ci", description: "CI passes" }],
+      policy: { autoMerge: "security_patches" },
+      violations: [],
+    };
+    const { api, calls } = fakeApi({ [`GET /api/v1/projects/${PROJECT}/renovate-config`]: { status: 200, body } });
+    const client = await connect(api);
+    const result = await client.callTool({ name: "get_renovate_config", arguments: { projectId: PROJECT } });
+    expect(result.isError).toBeFalsy();
+    const parsed = JSON.parse(text(result));
+    expect(parsed).toMatchObject({ path: "renovate.json", content: body.content, requiredStatusChecks: body.requiredStatusChecks });
+    expect(parsed.config).toBeUndefined();
+    expect(calls).toEqual([{ method: "GET", path: `/api/v1/projects/${PROJECT}/renovate-config` }]);
+  });
+
+  it("passes the project to check_compliance so renovate.json is checked", async () => {
+    const report = { compliant: false, errors: 1, warnings: 0, findings: [{ rule: "deps.renovate_present" }], baseImages: [] };
+    const { api, calls } = fakeApi({ "POST /api/v1/compliance/check": { status: 200, body: report } });
+    const client = await connect(api);
+    const files = { Dockerfile: "FROM scratch" };
+    await client.callTool({ name: "check_compliance", arguments: { files, projectId: PROJECT } });
+    await client.callTool({ name: "check_compliance", arguments: { files } });
+    expect(calls.map((c) => c.body)).toEqual([{ files, projectId: PROJECT }, { files }]);
+  });
+
+  it("reads auto-teardown status, renews and wakes through the API", async () => {
+    const { api, calls } = fakeApi({
+      [`GET /api/v1/projects/${PROJECT}/lifecycle`]: { status: 200, body: { renewal: { enabled: true }, environments: [] } },
+      [`POST /api/v1/projects/${PROJECT}/renew`]: { status: 200, body: { woken: ["dev"] } },
+      [`POST /api/v1/projects/${PROJECT}/environments/dev/wake`]: { status: 409, body: { error: "not_hibernated", message: "dev is not hibernated" } },
+    });
+    const client = await connect(api);
+    expect((await client.callTool({ name: "get_lifecycle", arguments: { projectId: PROJECT } })).isError).toBeFalsy();
+    expect(JSON.parse(text(await client.callTool({ name: "renew_project", arguments: { projectId: PROJECT, note: "still used" } })))).toEqual({ woken: ["dev"] });
+    const woke = await client.callTool({ name: "wake_environment", arguments: { projectId: PROJECT, tier: "dev" } });
+    expect(woke.isError).toBe(true);
+    expect(calls.map((c) => [c.method, c.path, c.body])).toEqual([
+      ["GET", `/api/v1/projects/${PROJECT}/lifecycle`, undefined],
+      ["POST", `/api/v1/projects/${PROJECT}/renew`, { note: "still used" }],
+      ["POST", `/api/v1/projects/${PROJECT}/environments/dev/wake`, {}],
+    ]);
+  });
+
+  it("lists the secret stores a project may use", async () => {
+    const { api, calls } = fakeApi({
+      [`GET /api/v1/projects/${PROJECT}/secret-stores`]: { status: 200, body: { stores: [{ name: "corp-vault" }], example: "secrets:" } },
+    });
+    const client = await connect(api);
+    const result = await client.callTool({ name: "list_secret_stores", arguments: { projectId: PROJECT } });
+    expect(JSON.parse(text(result)).stores).toEqual([{ name: "corp-vault" }]);
+    expect(calls.map((c) => [c.method, c.path])).toEqual([["GET", `/api/v1/projects/${PROJECT}/secret-stores`]]);
+  });
+
+  it("reads an environment's connection map", async () => {
+    const { api, calls } = fakeApi({
+      [`GET /api/v1/projects/${PROJECT}/environments/stage/connections`]: { status: 200, body: { available: true, edges: [] } },
+    });
+    const client = await connect(api);
+    const result = await client.callTool({ name: "get_connections", arguments: { projectId: PROJECT, tier: "stage" } });
+    expect(JSON.parse(text(result)).available).toBe(true);
+    expect(calls.map((c) => c.path)).toEqual([`/api/v1/projects/${PROJECT}/environments/stage/connections`]);
   });
 });

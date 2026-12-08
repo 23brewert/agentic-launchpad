@@ -1,0 +1,8 @@
+subscription_id = "00000000-0000-0000-0000-000000000000"
+location        = "eastus2"
+hostname        = "launchpad.example.com"
+acme_email      = "platform@example.com"
+admin_email     = "admin@example.com"
+
+# Optional: Azure DNS zone that holds hostname.
+# dns_zone = { name = "example.com", resource_group_name = "dns" }

@@ -1,0 +1,138 @@
+# Deploys a Launchpad release: verifies the chart and image signatures, asks
+# for approval before production, upgrades with Helm, checks the portal answers
+# and rolls back on failure.
+#
+# Needs on the delegate: cosign and curl. The version is the release without
+# the leading v, for example 0.2.0 or 0.2.0-rc.1.
+pipeline:
+  name: Deploy Agentic Launchpad
+  identifier: deploy_agentic_launchpad
+  orgIdentifier: default
+  projectIdentifier: platform
+  tags: {}
+  variables:
+    - name: version
+      type: String
+      description: Launchpad release to deploy, for example 0.2.0
+      required: true
+      value: <+input>
+  stages:
+    - stage:
+        name: Deploy
+        identifier: deploy
+        type: Deployment
+        spec:
+          deploymentType: NativeHelm
+          service:
+            serviceRef: agentic_launchpad
+            serviceInputs:
+              serviceDefinition:
+                type: NativeHelm
+                spec:
+                  manifests:
+                    - manifest:
+                        identifier: launchpad_chart
+                        type: HelmChart
+                        spec:
+                          chartVersion: <+pipeline.variables.version>
+          environment:
+            environmentRef: <+input>
+            deployToAll: false
+            infrastructureDefinitions: <+input>
+          execution:
+            steps:
+              - step:
+                  name: Verify signatures
+                  identifier: verify_signatures
+                  type: ShellScript
+                  timeout: 10m
+                  spec:
+                    shell: Bash
+                    onDelegate: true
+                    executionTarget: {}
+                    environmentVariables:
+                      - name: VERSION
+                        type: String
+                        value: <+pipeline.variables.version>
+                    outputVariables: []
+                    source:
+                      type: Inline
+                      spec:
+                        script: |-
+                          set -euo pipefail
+                          REPO=ghcr.io/23brewert/agentic-launchpad
+                          IDENTITY='^https://github\.com/23brewert/agentic-launchpad/\.github/workflows/.+@refs/heads/(preview|rc|stable)$'
+                          ISSUER=https://token.actions.githubusercontent.com
+                          for ref in charts/launchpad api gate-worker mcp-server web; do
+                            echo "Verifying $REPO/$ref:$VERSION"
+                            cosign verify "$REPO/$ref:$VERSION" \
+                              --certificate-identity-regexp "$IDENTITY" \
+                              --certificate-oidc-issuer "$ISSUER" > /dev/null
+                          done
+              - step:
+                  name: Approve production
+                  identifier: approve_production
+                  type: HarnessApproval
+                  timeout: 1d
+                  when:
+                    stageStatus: Success
+                    condition: <+env.type> == "Production"
+                  spec:
+                    approvalMessage: Deploy Launchpad <+pipeline.variables.version> to <+env.name>?
+                    includePipelineExecutionHistory: true
+                    approvers:
+                      userGroups:
+                        - launchpad_release_approvers
+                      minimumCount: 1
+                      disallowPipelineExecutor: true
+                    isAutoRejectEnabled: false
+                    approverInputs: []
+              - step:
+                  name: Helm deploy
+                  identifier: helm_deploy
+                  type: HelmDeploy
+                  timeout: 15m
+                  spec:
+                    skipDryRun: false
+                    ignoreReleaseHistFailStatus: false
+              - step:
+                  name: Smoke test
+                  identifier: smoke_test
+                  type: ShellScript
+                  timeout: 5m
+                  spec:
+                    shell: Bash
+                    onDelegate: true
+                    executionTarget: {}
+                    environmentVariables:
+                      - name: HOSTNAME_URL
+                        type: String
+                        value: https://<+env.variables.hostname>
+                    outputVariables: []
+                    source:
+                      type: Inline
+                      spec:
+                        script: |-
+                          set -euo pipefail
+                          for i in $(seq 1 30); do
+                            if curl -fsS "$HOSTNAME_URL/api/v1/branding" > /dev/null; then
+                              echo "Launchpad answers at $HOSTNAME_URL"
+                              exit 0
+                            fi
+                            sleep 10
+                          done
+                          echo "Launchpad did not answer at $HOSTNAME_URL"
+                          exit 1
+            rollbackSteps:
+              - step:
+                  name: Helm rollback
+                  identifier: helm_rollback
+                  type: HelmRollback
+                  timeout: 10m
+                  spec: {}
+        failureStrategies:
+          - onFailure:
+              errors:
+                - AllErrors
+              action:
+                type: StageRollback

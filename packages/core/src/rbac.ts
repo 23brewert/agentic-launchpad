@@ -20,12 +20,16 @@ export const ACTIONS = [
   "role_binding.manage",
   "audit.read",
   "cluster.manage",
+  "cost.read",
+  "budget.manage",
+  "project.renew",
+  "secret_store.manage",
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 
 export const PERMISSIONS: Record<Role, readonly Action[]> = {
   platform_admin: ACTIONS,
-  security_admin: ["project.read", "waiver.manage", "threshold.manage", "base_image.manage", "audit.read"],
+  security_admin: ["project.read", "waiver.manage", "threshold.manage", "base_image.manage", "audit.read", "cost.read", "secret_store.manage"],
   org_unit_admin: [
     "org.manage",
     "cost_center.manage",
@@ -34,11 +38,15 @@ export const PERMISSIONS: Record<Role, readonly Action[]> = {
     "project.update",
     "threshold.manage",
     "role_binding.manage",
+    "cost.read",
+    "budget.manage",
+    "project.renew",
+    "secret_store.manage",
   ],
-  project_maintainer: ["project.read", "project.update", "project.deploy", "promotion.approve", "threshold.manage"],
-  developer: ["project.read", "project.deploy"],
-  approver: ["project.read", "promotion.approve", "waiver.manage"],
-  viewer: ["project.read", "audit.read"],
+  project_maintainer: ["project.read", "project.update", "project.deploy", "promotion.approve", "threshold.manage", "cost.read", "project.renew"],
+  developer: ["project.read", "project.deploy", "cost.read"],
+  approver: ["project.read", "promotion.approve", "waiver.manage", "cost.read"],
+  viewer: ["project.read", "audit.read", "cost.read"],
 };
 
 export function roleAllows(role: Role, action: Action): boolean {

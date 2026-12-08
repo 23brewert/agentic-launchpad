@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  isSemverTag,
+  SEMVER_TAG,
   type BaseImageRule,
   evaluateGate,
   GATE_KEYS,
@@ -121,7 +123,7 @@ describe("matchBaseImage", () => {
 
 describe("evaluateGate", () => {
   it("passes a signed CI build with a clean scan in prod", () => {
-    const result = evaluateGate({ evidence: evidence(), tier: "prod", thresholds: recommended, baseImageRules: RULES, now: NOW });
+    const result = evaluateGate({ tag: "1.4.2", evidence: evidence(), tier: "prod", thresholds: recommended, baseImageRules: RULES, now: NOW });
     expect(result.blocking).toEqual([]);
     expect(result.verdict).toBe("pass");
     expect(result.checks.map((c) => c.id)).toContain(GATE_KEYS.signatureRequired);
@@ -129,14 +131,14 @@ describe("evaluateGate", () => {
 
   it("lets a dev-machine build into dev but not stage", () => {
     const local = evidence({ provenance: { verified: false, origin: "local" } });
-    expect(evaluateGate({ evidence: local, tier: "dev", thresholds: recommended, baseImageRules: RULES, now: NOW }).verdict).toBe("pass");
-    const stage = evaluateGate({ evidence: local, tier: "stage", thresholds: recommended, baseImageRules: RULES, now: NOW });
+    expect(evaluateGate({ tag: "1.4.2", evidence: local, tier: "dev", thresholds: recommended, baseImageRules: RULES, now: NOW }).verdict).toBe("pass");
+    const stage = evaluateGate({ tag: "1.4.2", evidence: local, tier: "stage", thresholds: recommended, baseImageRules: RULES, now: NOW });
     expect(stage.verdict).toBe("fail");
     expect(stage.blocking).toEqual([GATE_KEYS.ciBuildRequired, GATE_KEYS.provenanceRequired]);
   });
 
   it("fails vulnerability checks when the scan did not run", () => {
-    const result = evaluateGate({
+    const result = evaluateGate({ tag: "1.4.2",
       evidence: evidence({ vulnerabilities: undefined }),
       tier: "dev",
       thresholds: recommended,
@@ -153,7 +155,7 @@ describe("evaluateGate", () => {
       company: { "quality.coverage_pct": { value: 70, direction: "min", overridable: false } },
       project: { "reliability.startup_seconds": { value: 10, direction: "max", overridable: false } },
     });
-    const result = evaluateGate({ evidence: evidence(), tier: "test", thresholds: effective, baseImageRules: RULES, now: NOW });
+    const result = evaluateGate({ tag: "1.4.2", evidence: evidence(), tier: "test", thresholds: effective, baseImageRules: RULES, now: NOW });
     expect(result.checks.find((c) => c.id === "quality.coverage_pct")).toMatchObject({ status: "pass", actual: 82 });
     expect(result.checks.find((c) => c.id === "reliability.startup_seconds")).toMatchObject({
       status: "fail",
@@ -162,7 +164,7 @@ describe("evaluateGate", () => {
   });
 
   it("turns failing policy results into blocking checks", () => {
-    const result = evaluateGate({
+    const result = evaluateGate({ tag: "1.4.2",
       evidence: evidence({ policy: [{ id: "no-root", category: "security", passed: false, message: "runs as root" }] }),
       tier: "dev",
       thresholds: {},
@@ -191,18 +193,18 @@ describe("evaluateGate", () => {
     };
     const base = { evidence: failing, tier: "prod" as const, thresholds: recommended, baseImageRules: RULES, now: NOW };
     expect(evaluateGate(base).verdict).toBe("fail");
-    const waived = evaluateGate({ ...base, waivers: [waiver] });
+    const waived = evaluateGate({ tag: "1.4.2", ...base, waivers: [waiver] });
     expect(waived.verdict).toBe("pass");
     expect(waived.checks.find((c) => c.id === GATE_KEYS.vulnsCritical)).toMatchObject({ status: "waived", waiverId: "w1" });
-    expect(evaluateGate({ ...base, waivers: [{ ...waiver, status: "requested" }] }).verdict).toBe("fail");
-    expect(evaluateGate({ ...base, waivers: [{ ...waiver, expiresAt: "2026-12-01T00:00:00Z" }] }).verdict).toBe("fail");
-    expect(evaluateGate({ ...base, waivers: [{ ...waiver, imageDigest: BASE_DIGEST }] }).verdict).toBe("fail");
+    expect(evaluateGate({ tag: "1.4.2", ...base, waivers: [{ ...waiver, status: "requested" }] }).verdict).toBe("fail");
+    expect(evaluateGate({ tag: "1.4.2", ...base, waivers: [{ ...waiver, expiresAt: "2026-12-01T00:00:00Z" }] }).verdict).toBe("fail");
+    expect(evaluateGate({ tag: "1.4.2", ...base, waivers: [{ ...waiver, imageDigest: BASE_DIGEST }] }).verdict).toBe("fail");
   });
 
   it("never waives a missing signature in prod", () => {
     expect(isWaivable(GATE_KEYS.signatureRequired, ["prod"])).toBe(false);
     expect(isWaivable(GATE_KEYS.signatureRequired, ["dev"])).toBe(true);
-    const result = evaluateGate({
+    const result = evaluateGate({ tag: "1.4.2",
       evidence: evidence({ signature: { verified: false, error: "no matching signatures" } }),
       tier: "prod",
       thresholds: recommended,
@@ -213,5 +215,99 @@ describe("evaluateGate", () => {
       now: NOW,
     });
     expect(result.blocking).toContain(GATE_KEYS.signatureRequired);
+  });
+});
+
+describe("known compromised packages", () => {
+  const malicious = {
+    id: "GHSA-mal1-wxyz-0001",
+    aliases: ["MAL-2026-1234"],
+    severity: "critical" as const,
+    package: "event-streamz",
+    version: "3.3.6",
+  };
+  const withMalware = (extra: Partial<ImageEvidence> = {}) =>
+    evidence({
+      vulnerabilities: {
+        scanner: "grype",
+        counts: { critical: 1, high: 0, medium: 0, low: 0, unknown: 0 },
+        fixable: { critical: 0, high: 0, medium: 0, low: 0, unknown: 0 },
+        findings: [malicious, { id: "CVE-2026-1001", aliases: [], severity: "high", package: "openssl", version: "3.0.1" }],
+      },
+      ...extra,
+    });
+  const gate = (ev: ImageEvidence, compromised?: "block" | "warn", waivers: Waiver[] = []) =>
+    evaluateGate({ tag: "1.4.2", evidence: ev, tier: "dev", thresholds: {}, baseImageRules: RULES, now: NOW, waivers, ...(compromised && { compromised }) });
+
+  it("is left out unless the upgrade policy is applied", () => {
+    expect(gate(withMalware()).checks.find((c) => c.id === GATE_KEYS.knownCompromised)).toBeUndefined();
+  });
+
+  it("blocks an image with an OSV MAL- advisory when the policy blocks", () => {
+    const result = gate(withMalware(), "block");
+    const check = result.checks.find((c) => c.id === GATE_KEYS.knownCompromised)!;
+    expect(check.status).toBe("fail");
+    expect(check.actual).toBe(1);
+    expect(check.message).toContain("event-streamz@3.3.6 (MAL-2026-1234)");
+    expect(result.verdict).toBe("fail");
+    expect(result.blocking).toContain(GATE_KEYS.knownCompromised);
+  });
+
+  it("only warns when the policy says so, and the verdict still passes", () => {
+    const result = gate(withMalware(), "warn");
+    expect(result.checks.find((c) => c.id === GATE_KEYS.knownCompromised)!.status).toBe("warn");
+    expect(result.verdict).toBe("pass");
+  });
+
+  it("passes when no finding is a malicious package, and ignores ordinary CVEs", () => {
+    const result = gate(evidence(), "block");
+    expect(result.checks.find((c) => c.id === GATE_KEYS.knownCompromised)!.status).toBe("pass");
+    expect(result.verdict).toBe("pass");
+  });
+
+  it("fails closed when the scan did not run", () => {
+    const rest: Partial<ImageEvidence> = evidence();
+    delete rest.vulnerabilities;
+    const result = gate(rest as ImageEvidence, "block");
+    expect(result.checks.find((c) => c.id === GATE_KEYS.knownCompromised)!.status).toBe("fail");
+  });
+
+  it("can be waived like any other failing check", () => {
+    const waiver: Waiver = { id: "w1", checkId: GATE_KEYS.knownCompromised, tiers: ["dev"], expiresAt: "2026-12-20T00:00:00Z", status: "approved" };
+    const result = gate(withMalware(), "block", [waiver]);
+    expect(result.checks.find((c) => c.id === GATE_KEYS.knownCompromised)!.status).toBe("waived");
+    expect(result.verdict).toBe("pass");
+  });
+});
+
+describe("semver tags", () => {
+  const gate = (tier: "dev" | "test" | "stage" | "prod", tag?: string) =>
+    evaluateGate({ evidence: evidence(), tier, thresholds: recommended, baseImageRules: RULES, now: NOW, ...(tag !== undefined && { tag }) })
+      .checks.find((c) => c.id === GATE_KEYS.semverTag);
+
+  it("recognizes semantic versions with an optional v", () => {
+    for (const tag of ["1.4.2", "v1.4.2", "2.0.0-rc.1", "1.0.0+build.5", "0.1.0-preview.3"]) expect(isSemverTag(tag)).toBe(true);
+    for (const tag of [undefined, "latest", "main", "1.4", "01.2.3", "sha-abc123", "v1.2.3.4"]) expect(isSemverTag(tag)).toBe(false);
+  });
+  it("warns in dev and test and blocks from stage up by default", () => {
+    expect(gate("dev", "main")?.status).toBe("warn");
+    expect(gate("test")?.status).toBe("warn");
+    expect(gate("stage", "main")?.status).toBe("fail");
+    expect(gate("prod")?.status).toBe("fail");
+    expect(gate("prod", "v1.4.2")?.status).toBe("pass");
+  });
+  it("lets a team require it in dev but not turn it off in prod", () => {
+    const { effective, violations } = mergeThresholds({
+      company: RECOMMENDED_COMPANY_THRESHOLDS,
+      team: { [GATE_KEYS.semverTag]: { value: SEMVER_TAG.required, direction: "min", overridable: false }, [`${GATE_KEYS.semverTag}@prod`]: { value: SEMVER_TAG.off, direction: "min", overridable: false } },
+    });
+    expect(violations.map((v) => v.key)).toEqual([`${GATE_KEYS.semverTag}@prod`]);
+    const dev = evaluateGate({ evidence: evidence(), tier: "dev", thresholds: effective, baseImageRules: RULES, now: NOW, tag: "main" });
+    expect(dev.blocking).toContain(GATE_KEYS.semverTag);
+  });
+  it("is left out when turned off", () => {
+    const { effective } = mergeThresholds({ company: { [GATE_KEYS.semverTag]: { value: SEMVER_TAG.off, direction: "min", overridable: true } } });
+    const result = evaluateGate({ evidence: evidence(), tier: "prod", thresholds: effective, baseImageRules: RULES, now: NOW });
+    expect(result.checks.some((c) => c.id === GATE_KEYS.semverTag)).toBe(false);
   });
 });

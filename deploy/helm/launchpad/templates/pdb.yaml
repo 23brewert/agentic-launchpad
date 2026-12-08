@@ -1,0 +1,17 @@
+{{- range $component, $values := dict "api" .Values.api "mcp-server" .Values.mcp "web" .Values.web }}
+{{- if and $values.pdb.enabled (or (eq $component "api") (get $values "enabled")) (gt (int $values.replicas) 1) }}
+{{- $c := dict "root" $ "component" $component }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "launchpad.componentName" $c }}
+  labels:
+    {{- include "launchpad.componentLabels" $c | nindent 4 }}
+spec:
+  minAvailable: {{ $values.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "launchpad.selectorLabels" $c | nindent 6 }}
+{{- end }}
+{{- end }}

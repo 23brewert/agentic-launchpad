@@ -1,0 +1,128 @@
+{
+  "cluster": "rke2-dev",
+  "agentVersion": "dev",
+  "observedAt": "2026-12-08T04:00:00Z",
+  "environments": [
+    {
+      "namespace": "shop-stage",
+      "project": "shop",
+      "tier": "stage",
+      "phase": "ready",
+      "urls": {
+        "web": "https://web-shop-stage.apps.example.internal/"
+      },
+      "services": [
+        {
+          "name": "web",
+          "image": "ghcr.io/example/web@sha256:abc",
+          "desiredReplicas": 2,
+          "readyReplicas": 2,
+          "ready": true,
+          "failed": false,
+          "runningSince": "2026-12-06T10:00:00Z"
+        }
+      ],
+      "dependencies": [
+        {
+          "name": "db",
+          "kind": "postgres",
+          "ready": true,
+          "message": "Cluster in healthy state"
+        }
+      ],
+      "traffic": {
+        "source": "hubble",
+        "lastRequestAt": "2026-12-08T03:58:00Z",
+        "requests24h": 1234
+      },
+      "runtime": {
+        "windowHours": 24,
+        "findings": {
+          "source": "tetragon",
+          "coverageHours": 24,
+          "critical": 0,
+          "high": 2,
+          "medium": 0,
+          "low": 5,
+          "rules": [
+            {
+              "policy": "launchpad-shell-exec",
+              "severity": "high",
+              "count": 2,
+              "lastSeenAt": "2026-12-07T22:10:00Z"
+            },
+            {
+              "policy": "launchpad-public-egress",
+              "severity": "low",
+              "count": 5
+            }
+          ]
+        },
+        "policyDrops": {
+          "source": "hubble",
+          "coverageHours": 24,
+          "ingress": 0,
+          "egress": 3
+        }
+      },
+      "connections": {
+        "source": "hubble-relay",
+        "coverageHours": 24,
+        "live": true,
+        "truncated": false,
+        "items": [
+          {
+            "from": {
+              "kind": "workload",
+              "namespace": "kube-system",
+              "name": "traefik"
+            },
+            "to": {
+              "kind": "workload",
+              "namespace": "shop-stage",
+              "name": "web"
+            },
+            "protocol": "TCP",
+            "port": 8080,
+            "l7": "http",
+            "flows": 900,
+            "dropped": 0,
+            "http": {
+              "requests": 900,
+              "errors4xx": 12,
+              "errors5xx": 1,
+              "methods": [
+                "GET",
+                "POST"
+              ],
+              "protocol": "HTTP/1.1"
+            },
+            "firstSeenAt": "2026-12-07T04:00:00Z",
+            "lastSeenAt": "2026-12-08T03:58:00Z"
+          },
+          {
+            "from": {
+              "kind": "workload",
+              "namespace": "shop-stage",
+              "name": "web"
+            },
+            "to": {
+              "kind": "external",
+              "name": "api.payments.example",
+              "ip": "203.0.113.10",
+              "names": [
+                "api.payments.example"
+              ]
+            },
+            "protocol": "TCP",
+            "port": 443,
+            "flows": 40,
+            "dropped": 2,
+            "firstSeenAt": "2026-12-07T05:00:00Z",
+            "lastSeenAt": "2026-12-08T03:50:00Z"
+          }
+        ]
+      }
+    }
+  ]
+}

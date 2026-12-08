@@ -15,12 +15,12 @@ Scopes inherit downward: global covers everything, a company covers its departme
 | Role value | Who it is for | Allowed actions |
 | --- | --- | --- |
 | `platform_admin` | Runs Launchpad. Global scope only. | All actions |
-| `security_admin` | Security team | `project.read`, `waiver.manage`, `threshold.manage`, `base_image.manage`, `audit.read` |
-| `org_unit_admin` | Head of a department or team | `org.manage`, `cost_center.manage`, `project.create`, `project.read`, `project.update`, `threshold.manage`, `role_binding.manage` |
-| `project_maintainer` | Owns a project | `project.read`, `project.update`, `project.deploy`, `promotion.approve`, `threshold.manage` |
-| `developer` | Works on a project | `project.read`, `project.deploy` |
-| `approver` | Signs off promotions | `project.read`, `promotion.approve`, `waiver.manage` |
-| `viewer` | Read only | `project.read`, `audit.read` |
+| `security_admin` | Security team | `project.read`, `waiver.manage`, `threshold.manage`, `base_image.manage`, `audit.read`, `cost.read`, `secret_store.manage` |
+| `org_unit_admin` | Head of a department or team | `org.manage`, `cost_center.manage`, `project.create`, `project.read`, `project.update`, `threshold.manage`, `role_binding.manage`, `cost.read`, `budget.manage`, `project.renew`, `secret_store.manage` |
+| `project_maintainer` | Owns a project | `project.read`, `project.update`, `project.deploy`, `promotion.approve`, `threshold.manage`, `cost.read`, `project.renew` |
+| `developer` | Works on a project | `project.read`, `project.deploy`, `cost.read` |
+| `approver` | Signs off promotions | `project.read`, `promotion.approve`, `waiver.manage`, `cost.read` |
+| `viewer` | Read only | `project.read`, `audit.read`, `cost.read` |
 
 ## Actions
 
@@ -31,15 +31,18 @@ Scopes inherit downward: global covers everything, a company covers its departme
 | `org.manage` | `PUT /api/v1/admin/upgrade-policy` | The company |
 | `cost_center.manage` | `POST /api/v1/cost-centers` | The owning unit |
 | `project.create` | `POST /api/v1/projects` | The team |
-| `project.read` | `GET /api/v1/projects`, `GET /api/v1/projects/:id`, `GET /api/v1/projects/:id/role-bindings`, `GET /api/v1/projects/:id/environments`, image, gate, threshold and waiver reads | The project (the list shows only readable projects) |
+| `project.read` | `GET /api/v1/projects`, `GET /api/v1/projects/:id`, `GET /api/v1/projects/:id/role-bindings`, `GET /api/v1/projects/:id/environments`, image, gate, threshold, waiver and upgrade policy reads, `GET /api/v1/projects/:id/renovate-config`, `POST /api/v1/compliance/check` with a `projectId` | The project (the list shows only readable projects) |
 | `project.update` | `PUT /api/v1/projects/:id/environments/:tier/cluster` (placement); other project changes coming | The project |
 | `project.deploy` | Image registration, re-verification, promotion to dev, test and stage, waiver requests, `POST /api/v1/projects/:id/environments/:tier/deploy` | The project |
 | `promotion.approve` | `POST /api/v1/projects/:id/promotions` to prod | The project |
 | `waiver.manage` | Waiver approve, reject, revoke (never your own request) | The project |
-| `threshold.manage` | `PUT` thresholds on the company, a team or a project | That org unit or project |
+| `threshold.manage` | `PUT` thresholds on the company, a team or a project; `PUT`, `DELETE` upgrade policy overrides on a team (`/api/v1/org-units/:id/upgrade-policy`) or a project (`/api/v1/projects/:id/upgrade-policy`) | That org unit or project |
 | `base_image.manage` | `POST`, `PUT`, `DELETE /api/v1/admin/base-images` | Global |
 | `role_binding.manage` | `GET`, `POST`, `DELETE /api/v1/role-bindings` | The binding's scope (listing needs global) |
-| `cluster.manage` | `GET`, `POST /api/v1/clusters`, `POST /api/v1/clusters/:name/token` | Global (platform admins only) |
+| `cluster.manage` | `GET`, `POST /api/v1/clusters`, `POST /api/v1/clusters/:name/token`, `PUT /api/v1/clusters/:name/opencost`, `POST /api/v1/costs/collect` | Global (platform admins only) |
+| `cost.read` | `GET /api/v1/projects/:id/costs`; filters `GET /api/v1/costs/summary` and `GET /api/v1/budgets` to org units bound at or below the caller's binding, plus readable projects | The project, or the org unit |
+| `budget.manage` | `POST /api/v1/budgets`, `PATCH`, `DELETE /api/v1/budgets/:id` | The org unit, the cost center's owning unit, or the project |
+| `secret_store.manage` | `POST /api/v1/secret-stores`, `PUT`, `DELETE /api/v1/secret-stores/:id`; filters `GET /api/v1/secret-stores` to the stores the caller can manage | The store's scope: global, the org unit or the project |
 | `audit.read` | `GET /api/v1/audit` | The company |
 
 Listing org units, cost centers and the base image allowlist is open to any signed-in user, so pickers can show the org tree and builds can pick an approved base. `GET /api/v1/me/bindings` returns the caller's own bindings (direct and through groups), so the portal shows only what they can use. `GET /api/v1/admin/upgrade-policy` and `GET /api/v1/admin/registry-mirrors` are also open to any signed-in user, so agents and build templates can follow them.

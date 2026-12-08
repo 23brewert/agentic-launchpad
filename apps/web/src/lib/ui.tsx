@@ -128,6 +128,8 @@ export function FormDialog(props: {
       await props.onSubmit();
     } catch (failure) {
       setError(describeError(failure));
+    } finally {
+      // Dialogs that stay open after submitting (to show a result or details) must be usable again.
       setBusy(false);
     }
   }

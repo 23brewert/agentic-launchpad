@@ -58,6 +58,44 @@ export const Ingress = z
   })
   .strict();
 
+/** A key in the org's secret manager, relative to the store's prefix for the project and tier. */
+const RemoteKey = z
+  .string()
+  .min(1)
+  .max(200)
+  .regex(/^[A-Za-z0-9_.\-/]+$/, { message: "use letters, digits and - _ . /" })
+  .refine((v) => !v.startsWith("/") && !v.split("/").includes(".."), {
+    message: "keys are relative to the store's prefix: no leading / and no ..",
+  });
+
+/** Kubernetes Secret data keys. */
+const PropertyName = z.string().regex(/^[-._a-zA-Z0-9]{1,253}$/, { message: "use letters, digits and - _ ." });
+
+const SecretUse = z.string().regex(/^[a-z]([-a-z0-9]*[a-z0-9])?(\.[-._a-zA-Z0-9]+)?$/, {
+  message: 'use "<secret>" or "<secret>.<property>"',
+});
+
+/**
+ * A secret the app reads from one of the org's secret stores. The platform
+ * syncs it into the namespace with the External Secrets Operator; the value
+ * never appears in this file, in Git or in Launchpad.
+ */
+export const SecretRef = z
+  .object({
+    name: Name,
+    /** A store an admin connected; list_secret_stores shows the ones this project may use. */
+    store: Name,
+    /** Key in the store, under the store's prefix for this project and tier. */
+    key: perTier(RemoteKey),
+    /** Fields of a structured secret (JSON or key/value). Omit for a single value. */
+    properties: z.array(PropertyName).min(1).max(50).optional(),
+  })
+  .strict();
+export type SecretRef = z.infer<typeof SecretRef>;
+
+/** Env var names that look like credentials, which must come from secrets rather than plain env. */
+const CREDENTIAL_NAME = /(^|_)(PASSWORD|PASSWD|PASSPHRASE|SECRET|SECRET_KEY|TOKEN|API_KEY|APIKEY|PRIVATE_KEY|ACCESS_KEY|CLIENT_SECRET|CREDENTIALS?)$/i;
+
 export const Service = z
   .object({
     name: Name,
@@ -75,6 +113,11 @@ export const Service = z
     healthCheck: HealthCheck.optional(),
     /** Plain, non-secret settings. Secrets come from the platform, never from this file. */
     env: z.record(EnvVarName, z.string()).default({}),
+    /**
+     * Env vars filled from declared secrets: "<secret>" for a single-value
+     * secret, "<secret>.<property>" for a field of one with properties.
+     */
+    secretEnv: z.record(EnvVarName, SecretUse).default({}),
     ingress: Ingress.optional(),
     /** Catalog dependencies this service connects to, by dependency name. */
     uses: z.array(Name).default([]),
@@ -123,6 +166,8 @@ export const LaunchpadSpec = z
      * networks the app must reach. Catalog services and DNS are always allowed.
      */
     egress: z.array(EgressRule).default([]),
+    /** Secrets synced from the org's secret stores; services read them through secretEnv. */
+    secrets: z.array(SecretRef).default([]),
   })
   .strict()
   .superRefine((spec, ctx) => {
@@ -147,6 +192,39 @@ export const LaunchpadSpec = z
         });
       }
     });
+    const secrets = new Map<string, SecretRef>();
+    spec.secrets.forEach((secret, i) => {
+      if (secrets.has(secret.name)) {
+        ctx.addIssue({ code: "custom", path: ["secrets", i, "name"], message: `secret "${secret.name}" is declared twice` });
+      }
+      secrets.set(secret.name, secret);
+      if (secret.properties && new Set(secret.properties).size !== secret.properties.length) {
+        ctx.addIssue({ code: "custom", path: ["secrets", i, "properties"], message: "properties are listed twice" });
+      }
+    });
+    spec.services.forEach((svc, i) => {
+      for (const [envName, use] of Object.entries(svc.secretEnv)) {
+        const path = ["services", i, "secretEnv", envName];
+        if (envName in svc.env) {
+          ctx.addIssue({ code: "custom", path, message: `${envName} is set in both env and secretEnv` });
+        }
+        const [secretName, property] = use.split(/\.(.*)/s, 2) as [string, string | undefined];
+        const secret = secrets.get(secretName);
+        if (!secret) {
+          ctx.addIssue({ code: "custom", path, message: `"${secretName}" is not declared under secrets` });
+        } else if (secret.properties && !property) {
+          ctx.addIssue({
+            code: "custom",
+            path,
+            message: `"${secretName}" has properties; use one of ${secret.properties.map((p) => `${secretName}.${p}`).join(", ")}`,
+          });
+        } else if (secret.properties && property && !secret.properties.includes(property)) {
+          ctx.addIssue({ code: "custom", path, message: `"${property}" is not listed in the properties of "${secretName}"` });
+        } else if (!secret.properties && property) {
+          ctx.addIssue({ code: "custom", path, message: `"${secretName}" is a single value; list properties on it to read fields` });
+        }
+      }
+    });
     const deps = new Set(spec.dependencies.map((d) => d.name));
     spec.services.forEach((svc, i) => {
       svc.uses.forEach((use, j) => {
@@ -161,6 +239,22 @@ export const LaunchpadSpec = z
     });
   });
 export type LaunchpadSpec = z.infer<typeof LaunchpadSpec>;
+
+/**
+ * Plain env values whose names look like credentials. The deploy API refuses
+ * them and check_compliance reports them: secrets belong under secrets and
+ * secretEnv, never in a file that lives in Git.
+ */
+export function credentialEnvIssues(spec: LaunchpadSpec): SpecIssue[] {
+  return spec.services.flatMap((svc, i) =>
+    Object.entries(svc.env)
+      .filter(([name, value]) => value && CREDENTIAL_NAME.test(name))
+      .map(([name]) => ({
+        path: `services[${i}].env.${name}`,
+        message: `${name} looks like a credential; declare it under secrets and read it with secretEnv, never as a plain value`,
+      })),
+  );
+}
 
 export interface SpecIssue {
   /** Dotted path into the document, for example services[0].port. */

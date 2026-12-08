@@ -51,6 +51,11 @@ RUN pnpm install --frozen-lockfile --filter @launchpad/api... \
  && pnpm --filter @launchpad/api deploy --legacy --prod /out
 
 FROM ${NODE_IMAGE}
+ARG NODE_IMAGE
+LABEL org.opencontainers.image.base.name="${NODE_IMAGE}" \
+      org.opencontainers.image.title="Launchpad gate worker" \
+      org.opencontainers.image.source="https://github.com/23brewert/agentic-launchpad" \
+      org.opencontainers.image.licenses="Apache-2.0"
 RUN apk add --no-cache ca-certificates \
  && addgroup -S -g 10001 launchpad && adduser -S -u 10001 -G launchpad -h /home/launchpad launchpad
 COPY --from=tools /go/bin/ /usr/local/bin/

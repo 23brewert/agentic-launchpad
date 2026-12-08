@@ -3,16 +3,21 @@ import {
   type Connection,
   createAuthRepository,
   createClusterRepository,
+  createCostRepository,
   createDeployRepository,
   createGatesRepository,
+  createLifecycleRepository,
+  createSecretStoreRepository,
   createOAuthRepository,
   createRbacRepository,
   createRepository,
   createSettingsRepository,
+  createUpgradePolicyRepository,
 } from "@launchpad/db";
 import { createTestDatabase } from "@launchpad/db/testing";
 import type { FastifyInstance } from "fastify";
 import { type AppOptions, buildApp } from "./app.js";
+import type { CostOptions } from "./costs/routes.js";
 import { randomToken, Sealer, sha256, totp } from "./auth/crypto.js";
 import { ensureLocalAdmin } from "./auth/plugin.js";
 
@@ -30,6 +35,7 @@ export interface TestApp {
 export async function createTestApp(
   overrides: Partial<AppOptions["auth"]> = {},
   extra: Partial<Omit<AppOptions, "auth">> = {},
+  costs: Omit<CostOptions, "repo"> = {},
 ): Promise<TestApp> {
   const conn = await createTestDatabase();
   const authRepo = createAuthRepository(conn.db);
@@ -45,6 +51,10 @@ export async function createTestApp(
     settings: createSettingsRepository(conn.db),
     gates: createGatesRepository(conn.db),
     oauthRepo: createOAuthRepository(conn.db),
+    upgradePolicies: createUpgradePolicyRepository(conn.db),
+    lifecycle: createLifecycleRepository(conn.db),
+    secretStores: createSecretStoreRepository(conn.db),
+    costs: { repo: createCostRepository(conn.db), currency: "USD", ...costs },
     ...extra,
     auth: {
       authRepo,

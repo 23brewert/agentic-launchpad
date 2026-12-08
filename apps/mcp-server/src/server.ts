@@ -17,8 +17,20 @@ Typical flow:
 4. Create the project with create_project. It gets dev, test, stage and prod environments.
 5. Make the app compliant: read get_policy and get_service_catalog, write or fix the Dockerfile and
    launchpad.yaml, then call check_compliance with the files until it reports compliant: true.
+   Write the project's renovate.json from get_renovate_config and pass projectId to check_compliance so the
+   upgrade policy is checked too.
    For an app that already exists, load the "onboard-existing-app" skill first: change only what policy
    requires and keep the app's behavior.
+6. Ship: the developer or CI builds, signs and pushes the image. Then register_image, check get_gate_status,
+   promote one environment at a time, and deploy. Load the "ship-a-release" skill for details.
+7. Before deploying to a new environment or scaling up, call get_budget_status. If a budget is over or at risk,
+   tell the user and let them decide.
+8. Environments can be hibernated by auto-teardown when idle or when a project's renewal lapses. get_lifecycle
+   says why; ask the user before renew_project, and use wake_environment or deploy to bring one back.
+9. Never write credentials (passwords, tokens, API keys) into code, Dockerfiles, launchpad.yaml env or chat.
+   Call list_secret_stores, declare each one under secrets in launchpad.yaml with a store and key, read it
+   with secretEnv, and ask the user to put the value in their secret manager at the key prefix shown.
+   You never see or handle secret values.
 
 Never guess ids. Read them from the list tools. If a call is not allowed, tell the user which role they need instead of retrying.`;
 
@@ -218,11 +230,33 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
       inputSchema: {
         files: z
           .record(z.string(), z.string())
-          .describe('Repository path to file contents, for example {"Dockerfile": "...", "launchpad.yaml": "...", ".dockerignore": "..."}'),
+          .describe('Repository path to file contents, for example {"Dockerfile": "...", "launchpad.yaml": "...", ".dockerignore": "...", "renovate.json": "..."}'),
+        projectId: UUID.optional().describe(
+          "Project id. With it, renovate.json is also checked against the project's upgrade policy, so include it in files",
+        ),
       },
       annotations: { readOnlyHint: true },
     },
-    async ({ files }) => fromApi(await api.post("/api/v1/compliance/check", { files })),
+    async ({ files, projectId }) => fromApi(await api.post("/api/v1/compliance/check", { files, ...(projectId && { projectId }) })),
+  );
+
+  server.registerTool(
+    "get_renovate_config",
+    {
+      title: "Get Renovate config",
+      description:
+        "Returns the renovate.json a project's repository must carry, rendered from the org's upgrade policy with the " +
+        "team and project overrides applied: release-age hold, which upgrades merge on their own (patch-level security " +
+        "fixes by default), OSV and GitHub vulnerability alerts, schedule and grouping. Write `content` to `path` " +
+        "unchanged, set branch protection to require `requiredStatusChecks`, then run check_compliance with projectId.",
+      inputSchema: { projectId: UUID.describe("Project id from list_projects") },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ projectId }) =>
+      fromApi(await api.get(`/api/v1/projects/${projectId}/renovate-config`), (body) => {
+        const b = body as { path: string; content: string; requiredStatusChecks: unknown; policy: unknown; violations: unknown[] };
+        return { path: b.path, content: b.content, requiredStatusChecks: b.requiredStatusChecks, policy: b.policy, violations: b.violations };
+      }),
   );
 
   server.registerTool(
@@ -263,6 +297,219 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     },
     async (input) => fromApi(await api.post("/api/v1/projects", input)),
+  );
+
+  const TIER = z.enum(["dev", "test", "stage", "prod"]);
+  const PROJECT = UUID.describe("Project id from list_projects");
+  const IMAGE = UUID.describe("Image id from register_image or list_images");
+
+  server.registerTool(
+    "register_image",
+    {
+      title: "Register image",
+      description:
+        "Registers a built, pushed image with a project so the platform can verify it (signature, provenance, SBOM, " +
+        "vulnerabilities, base image) for dev. The reference must be pinned by digest: registry/repo@sha256:... " +
+        "Images are built on the developer's machine or in CI, never by Launchpad.",
+      inputSchema: {
+        projectId: PROJECT,
+        ref: z.string().describe("Digest-pinned image reference, for example ghcr.io/example/orders@sha256:<64 hex>"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    async ({ projectId, ref }) => fromApi(await api.post(`/api/v1/projects/${projectId}/images`, { ref })),
+  );
+
+  server.registerTool(
+    "list_images",
+    {
+      title: "List images",
+      description: "Lists a project's registered images with the environment each one has reached.",
+      inputSchema: { projectId: PROJECT },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ projectId }) => fromApi(await api.get(`/api/v1/projects/${projectId}/images`), items),
+  );
+
+  server.registerTool(
+    "get_image",
+    {
+      title: "Get image",
+      description: "Returns one image with its verification evidence, gate evaluations and promotion history.",
+      inputSchema: { projectId: PROJECT, imageId: IMAGE },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ projectId, imageId }) => fromApi(await api.get(`/api/v1/projects/${projectId}/images/${imageId}`)),
+  );
+
+  server.registerTool(
+    "get_gate_status",
+    {
+      title: "Get gate status",
+      description:
+        "Evaluates the quality, security and reliability gate for an image and environment from stored evidence, " +
+        "without promoting. Returns the verdict, each check, and the blocking ones. Call before promote.",
+      inputSchema: { projectId: PROJECT, imageId: IMAGE, tier: TIER },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ projectId, imageId, tier }) =>
+      fromApi(await api.get(`/api/v1/projects/${projectId}/images/${imageId}/gates/${tier}`)),
+  );
+
+  server.registerTool(
+    "promote",
+    {
+      title: "Promote image",
+      description:
+        "Moves an image to the next environment (dev, then test, stage, prod) if its gate passes. " +
+        "A blocked promotion returns the failing checks: fix the cause and build a new image rather than retrying. " +
+        "If evidence is stale it is re-verified first; call again after a short wait. Promoting to prod needs the " +
+        "promotion approver role. Confirm with the user before promoting to stage or prod.",
+      inputSchema: { projectId: PROJECT, imageId: IMAGE, to: TIER.describe("The next environment for this image") },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    async ({ projectId, imageId, to }) =>
+      fromApi(await api.post(`/api/v1/projects/${projectId}/promotions`, { imageId, to })),
+  );
+
+  server.registerTool(
+    "get_environments",
+    {
+      title: "Get environments",
+      description:
+        "Shows each environment of a project: the cluster it is placed on, what is running, health and URLs reported " +
+        "by the cluster agent. When runtime monitoring is on it also has traffic (source, lastRequestAt, requests24h) " +
+        "and runtime: Tetragon findings by severity and rule over the window, coverageHours watched, and Hubble " +
+        "policy drops. Missing traffic or runtime means unknown, not idle or clean. Prod gates can require a clean " +
+        "runtime soak in stage (reliability.runtime_soak_hours, security.runtime_findings_high).",
+      inputSchema: { projectId: PROJECT },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ projectId }) => fromApi(await api.get(`/api/v1/projects/${projectId}/environments`)),
+  );
+
+  server.registerTool(
+    "deploy",
+    {
+      title: "Deploy environment",
+      description:
+        "Deploys launchpad.yaml to one environment. Each service runs the newest image the gates admitted to that " +
+        "environment, pinned by digest; the rendered manifests are committed to the GitOps repository and Fleet " +
+        "applies them. Promote an image to the environment first. Confirm with the user before deploying stage or prod.",
+      inputSchema: {
+        projectId: PROJECT,
+        tier: TIER,
+        spec: z.string().max(262_144).describe("The full contents of launchpad.yaml"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    async ({ projectId, tier, spec }) =>
+      fromApi(await api.post(`/api/v1/projects/${projectId}/environments/${tier}/deploy`, { spec })),
+  );
+
+  const MONTH = z
+    .string()
+    .regex(/^\d{4}-(0[1-9]|1[0-2])$/)
+    .optional()
+    .describe("Month as YYYY-MM (UTC). Defaults to the current month");
+
+  server.registerTool(
+    "get_costs",
+    {
+      title: "Get spend",
+      description:
+        "Month-to-date spend from OpenCost with a linear forecast to month end. With projectId: that project's spend by " +
+        "environment and day, and every budget that governs it. Without: spend by department, team, cost center and " +
+        "project, limited to what the token owner may see.",
+      inputSchema: { projectId: PROJECT.optional(), month: MONTH },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ projectId, month }) => {
+      const query = month ? `?month=${month}` : "";
+      return fromApi(await api.get(projectId ? `/api/v1/projects/${projectId}/costs${query}` : `/api/v1/costs/summary${query}`));
+    },
+  );
+
+  server.registerTool(
+    "get_budget_status",
+    {
+      title: "Get budget status",
+      description:
+        "Whether a project is within budget this month: the state (ok, at_risk, over) of its own budget, its team, " +
+        "department and company budgets, and its cost center budget. Call before deploying or scaling up. If a budget " +
+        "is over, tell the user before adding cost.",
+      inputSchema: { projectId: PROJECT },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ projectId }) =>
+      fromApi(await api.get(`/api/v1/projects/${projectId}/costs`), (body) => {
+        const b = body as { month: string; currency: string; spent: number; forecast: number; budgets: unknown[]; overBudget: boolean; atRisk: boolean };
+        return { month: b.month, currency: b.currency, spent: b.spent, forecast: b.forecast, overBudget: b.overBudget, atRisk: b.atRisk, budgets: b.budgets };
+      }),
+  );
+
+  server.registerTool(
+    "get_lifecycle",
+    {
+      title: "Get auto-teardown status",
+      description:
+        "Whether a project's environments are active, warned or hibernated by auto-teardown, why, and when its renewal " +
+        "is due. Hibernated environments keep their data; deploy or wake_environment brings them back.",
+      inputSchema: { projectId: PROJECT },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ projectId }) => fromApi(await api.get(`/api/v1/projects/${projectId}/lifecycle`)),
+  );
+
+  server.registerTool(
+    "renew_project",
+    {
+      title: "Renew a project",
+      description:
+        "Confirms the project is still in use, which resets its renewal clock and wakes environments a lapsed renewal " +
+        "hibernated. Only call this when the user says the project is still needed: a renewal is recorded in their name.",
+      inputSchema: { projectId: PROJECT, note: z.string().max(500).optional().describe("Why it is still needed") },
+    },
+    async ({ projectId, note }) => fromApi(await api.post(`/api/v1/projects/${projectId}/renew`, note ? { note } : {})),
+  );
+
+  server.registerTool(
+    "wake_environment",
+    {
+      title: "Wake a hibernated environment",
+      description: "Restores the last deployed version of an environment that auto-teardown hibernated. Its data was kept.",
+      inputSchema: { projectId: PROJECT, tier: z.enum(["dev", "test", "stage", "prod"]) },
+    },
+    async ({ projectId, tier }) => fromApi(await api.post(`/api/v1/projects/${projectId}/environments/${tier}/wake`, {})),
+  );
+
+  server.registerTool(
+    "get_connections",
+    {
+      title: "Get an environment's connection map",
+      description:
+        "Who the environment's workloads talk to over the last 24 hours, from Hubble flows: each peer (workload, cluster " +
+        "component or external host with IP and DNS names), port, protocol, traffic type, flow and drop counts, and flags " +
+        "such as dropped by policy or unencrypted to the internet. Use it to write egress rules in launchpad.yaml from real " +
+        "traffic, or to explain a dropped connection. available is false when the cluster does not report flows.",
+      inputSchema: { projectId: PROJECT, tier: z.enum(["dev", "test", "stage", "prod"]) },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ projectId, tier }) => fromApi(await api.get(`/api/v1/projects/${projectId}/environments/${tier}/connections`)),
+  );
+
+  server.registerTool(
+    "list_secret_stores",
+    {
+      title: "List secret stores",
+      description:
+        "The org's secret managers (Vault, Akeyless, Infisical, Azure Key Vault, AWS, GCP and others) this project may use, " +
+        "with the tiers each serves and the key prefix per tier, plus a launchpad.yaml example. Declare secrets by store and " +
+        "key and read them with secretEnv; values are synced into the cluster and never pass through you or Launchpad.",
+      inputSchema: { projectId: PROJECT },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ projectId }) => fromApi(await api.get(`/api/v1/projects/${projectId}/secret-stores`)),
   );
 
   return server;

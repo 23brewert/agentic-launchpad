@@ -7,6 +7,11 @@ import { Link } from "../lib/router.js";
 import { useSession } from "../lib/session.js";
 import { LoadError, Loading, PageHeader, useLoad } from "../lib/ui.js";
 import { EnvironmentCards } from "./EnvironmentCards.js";
+import { ReleasesPanel } from "./ReleasesPanel.js";
+import { LifecyclePanel } from "../lifecycle/LifecyclePanel.js";
+import { ProjectSpendPanel } from "../spend/ProjectSpendPanel.js";
+import { UpgradePolicyPanel } from "./UpgradePolicyPanel.js";
+import { SecretsPanel } from "../secrets/SecretsPanel.js";
 import { repoLabel } from "./ProjectsPage.js";
 
 interface DetailData {
@@ -22,6 +27,11 @@ const ACTION_TEXT: Record<string, string> = {
   "project.create": "created the project",
   "role_binding.create": "granted a role",
   "role_binding.delete": "revoked a role",
+  "project.renew": "confirmed the project is still in use",
+  "environment.deploy": "deployed",
+  "environment.teardown_warning": "warned that an environment will be hibernated",
+  "environment.hibernate": "hibernated an idle environment",
+  "environment.wake": "woke a hibernated environment",
 };
 
 function describeEvent(event: AuditEvent): string {
@@ -113,7 +123,16 @@ export function ProjectDetailPage({ id }: { id: string }) {
         }
       />
 
+      <LifecyclePanel projectId={project.id} onChanged={reload} />
+
       <EnvironmentCards project={project} canPlace={session.isPlatformAdmin} />
+
+      <ReleasesPanel projectId={project.id} />
+
+      <ProjectSpendPanel projectId={project.id} />
+
+      <SecretsPanel projectId={project.id} />
+      <UpgradePolicyPanel projectId={project.id} />
 
       <div className="split split-wide">
         <section className="panel flush" aria-labelledby="access-title">

@@ -10,7 +10,7 @@ A control plane that lets AI coding agents ship an app from source to a running,
 - **Environments** dev, test, stage and prod, with quality, security and reliability gates between them.
 - **Runtime monitoring** watches process, network and performance behavior before anything reaches prod.
 
-See [docs/architecture.md](docs/architecture.md) for the design and roadmap, and [docs/release-process.md](docs/release-process.md) for how code moves from `main` to `preview`, `rc` and `stable`.
+See [docs/architecture.md](docs/architecture.md) for the design and roadmap, [docs/install.md](docs/install.md) to install it on a cluster, and [docs/release-process.md](docs/release-process.md) for how code moves from `main` to `preview`, `rc` and `stable`.
 
 ## Repository layout
 
@@ -19,13 +19,30 @@ See [docs/architecture.md](docs/architecture.md) for the design and roadmap, and
 | `apps/api` | REST API (Fastify). The single entry point to the core. |
 | `apps/mcp-server` | MCP server over Streamable HTTP. Serves org skills today. |
 | `apps/web` | Developer portal shell on the UI kit tokens, with light and dark themes. |
+| `apps/docs` | Documentation site (Astro Starlight) for GitHub Pages: landing page and the guides in `docs/`. |
 | `packages/db` | PostgreSQL schema, migrations (Drizzle) and repository: org tree, cost centers, projects, environments, audit log. |
 | `packages/ui` | Design tokens from the Launchpad UI kit: CSS variables (light and dark) and typed TS. |
 | `packages/core` | Shared types and Zod schemas: projects, environments, roles, thresholds. |
 | `packages/deploy` | `launchpad.yaml` schema, Kubernetes and service catalog rendering per environment, Fleet GitOps output. See [docs/deploy.md](docs/deploy.md). |
-| `agents/cluster-agent` | Go agent in each managed cluster: creates generated secrets and reports environment status. |
+| `agents/cluster-agent` | Go agent in each managed cluster: creates generated secrets and reports environment status, traffic and runtime findings. |
+| `deploy/runtime` | Tetragon TracingPolicies and Hubble settings for runtime monitoring. See [docs/runtime.md](docs/runtime.md). |
 | `skills/` | Org skills in `SKILL.md` format, served to agents. |
+| `deploy/helm/launchpad` | Helm chart that installs Launchpad itself on RKE2 or any Kubernetes. See [docs/install.md](docs/install.md). |
+| `deploy/terraform` | Easy install on AWS, Azure and Google Cloud, plus a module for any cluster. See [docs/terraform.md](docs/terraform.md). |
+| `deploy/harness` | Harness CD pipeline that deploys Launchpad itself from its signed releases. See [docs/harness.md](docs/harness.md). |
 | `docs/` | Architecture and design notes. |
+
+## Documentation
+
+The documentation site, https://23brewert.github.io/agentic-launchpad/, has an
+overview of the project and every guide in [docs/](docs). It is built from this
+repository by `apps/docs` and published from `main`.
+
+## Installing
+
+Start with [docs/prerequisites.md](docs/prerequisites.md): what infrastructure
+Launchpad needs, what is optional, sizing, network access and setup order.
+Then follow [docs/install.md](docs/install.md) to install the Helm chart, or [docs/terraform.md](docs/terraform.md) to create everything on AWS, Azure or Google Cloud with Terraform.
 
 ## Quick start
 
@@ -64,7 +81,7 @@ Every API call is checked against role bindings. A role is granted to a user or 
 
 The local admin is a global platform admin. Set `LAUNCHPAD_ADMIN_GROUP` to make members of an IdP group platform admins too. Manage bindings on the portal's Access page, or at `/api/v1/role-bindings`.
 
-The portal has screens for the organization tree (departments, teams, cost centers), projects with their four environments, and access. On an empty install, `LAUNCHPAD_DEMO_DATA=true` (the default in `.env.example`) adds an example company, teams, projects and group bindings so every screen has content. Admin pages cover branding (saved overrides sit on top of `LAUNCHPAD_BRAND_*`), approved images and registry mirrors, and the company upgrade policy. It does nothing once a company exists; set it to `false` for real installs.
+The portal has screens for the organization tree (departments, teams, cost centers), projects with their four environments, and access. On an empty install, `LAUNCHPAD_DEMO_DATA=true` (the default in `.env.example`) adds an example company, teams, projects and group bindings so every screen has content. The Spend page shows month-to-date cost from OpenCost by department, team, cost center and project, with budgets and a month-end forecast; see [docs/costs.md](docs/costs.md). Admin pages cover branding (saved overrides sit on top of `LAUNCHPAD_BRAND_*`), approved images and registry mirrors, and the upgrade policy, which teams and projects can tighten and which Launchpad renders into each project's renovate.json ([docs/upgrade-policy.md](docs/upgrade-policy.md)), and secret stores that connect Vault, Akeyless, Infisical, Azure Key Vault, AWS, Google Cloud and other secret managers to every environment ([docs/secrets.md](docs/secrets.md)). It does nothing once a company exists; set it to `false` for real installs.
 
 ## Connecting agents
 
@@ -91,10 +108,20 @@ MCP tools today:
 | `get_policy` | Build and runtime rules, allowed base images, and a project's gate thresholds |
 | `get_service_catalog` | PostgreSQL, Redis and buckets an app can declare, with the variables they inject |
 | `validate_config` | Validates launchpad.yaml and lists each problem by path |
-| `check_compliance` | Checks Dockerfiles, .dockerignore and launchpad.yaml against policy, with a fix for each finding |
+| `check_compliance` | Checks Dockerfiles, .dockerignore and launchpad.yaml against policy, and with a project id renovate.json against the upgrade policy, with a fix for each finding |
+| `get_renovate_config` | The renovate.json a project's repository must carry, rendered from its upgrade policy |
+| `get_lifecycle` | Whether auto-teardown warned or hibernated a project's environments, and when its renewal is due |
+| `renew_project` | Confirms a project is still in use (recorded in the user's name) and wakes environments a lapsed renewal hibernated |
+| `wake_environment` | Restores the last deployed version of a hibernated environment |
+| `list_secret_stores` | The org's secret stores a project may use, with the key prefix per tier; agents declare secrets by name and never see values |
+| `register_image`, `list_images`, `get_image` | Register a built, digest-pinned image for verification and see its evidence and history |
+| `get_gate_status` | The gate verdict for an image and environment, with each check and the blocking ones |
+| `promote` | Move an image to the next environment if its gate passes |
+| `deploy`, `get_environments` | Deploy launchpad.yaml to an environment through GitOps, then see health and URLs |
+| `get_connections` | An environment's connection map: what each workload talks to, on which port and protocol, and what network policy dropped |
 | `list_skills`, `get_skill` | Org skills, also served as `skill://` resources |
 
-Built-in skills: `launchpad-workflow` (the whole process), `onboard-existing-app` (bring existing code in any language into compliance, changing only what policy needs) and `containerize-app` (Dockerfile rules with notes for Node.js, Python, Go, Java, .NET, Rust, Ruby, PHP and static front ends). Compliance checks read the build files, never the source, so they work for any language. The same checks are on the REST API at `POST /api/v1/compliance/check` for CI.
+Built-in skills: `launchpad-workflow` (the whole process), `ship-a-release` (build, sign, register, promote and deploy), `onboard-existing-app` (bring existing code in any language into compliance, changing only what policy needs) and `containerize-app` (Dockerfile rules with notes for Node.js, Python, Go, Java, .NET, Rust, Ruby, PHP and static front ends). Compliance checks read the build files, never the source, so they work for any language. The same checks are on the REST API at `POST /api/v1/compliance/check` for CI.
 
 ## Security
 

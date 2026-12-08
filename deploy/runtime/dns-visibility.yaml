@@ -1,0 +1,34 @@
+# Optional: DNS and HTTP visibility for the connection map (docs/runtime.md).
+#
+# Without it, Hubble sees only IP addresses and ports for traffic leaving the
+# cluster. With it, Cilium's DNS proxy sees the names each Launchpad workload
+# looks up, so the map shows api.example.com instead of 203.0.113.10.
+#
+# enableDefaultDeny is off in both directions, so this policy only adds
+# visibility: it never blocks traffic that other policies allow. Needs
+# Cilium 1.15 or later.
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: launchpad-dns-visibility
+spec:
+  description: DNS visibility for Launchpad workloads (connection map)
+  endpointSelector:
+    matchExpressions:
+      - key: launchpad/project
+        operator: Exists
+  enableDefaultDeny:
+    egress: false
+    ingress: false
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchPattern: "*"

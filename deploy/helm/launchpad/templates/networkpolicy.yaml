@@ -1,0 +1,98 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $np := .Values.networkPolicy }}
+{{- $controller := dict "namespaceSelector" $np.ingressController.namespaceSelector "podSelector" $np.ingressController.podSelector }}
+{{- $release := dict "app.kubernetes.io/name" (include "launchpad.name" .) "app.kubernetes.io/instance" .Release.Name }}
+# Deny all traffic to Launchpad's pods except what each component needs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "launchpad.fullname" . }}-default-deny
+  labels:
+    {{- include "launchpad.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $release | nindent 6 }}
+  policyTypes:
+    - Ingress
+    {{- if $np.egress }}
+    - Egress
+  egress:
+    # DNS
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    # Launchpad's own pods, for example the MCP server calling the API.
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- toYaml $release | nindent 14 }}
+    {{- toYaml $np.egress | nindent 4 }}
+    {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "launchpad.componentName" (dict "root" $ "component" "api") }}
+  labels:
+    {{- include "launchpad.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "launchpad.selectorLabels" (dict "root" $ "component" "api") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - {{ toYaml $controller | nindent 10 | trim }}
+        - podSelector:
+            matchLabels:
+              {{- include "launchpad.selectorLabels" (dict "root" $ "component" "mcp-server") | nindent 14 }}
+        {{- with $np.extraApiIngress }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      ports:
+        - { protocol: TCP, port: 8080 }
+{{- if .Values.mcp.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "launchpad.componentName" (dict "root" $ "component" "mcp-server") }}
+  labels:
+    {{- include "launchpad.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "launchpad.selectorLabels" (dict "root" $ "component" "mcp-server") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - {{ toYaml $controller | nindent 10 | trim }}
+      ports:
+        - { protocol: TCP, port: 8081 }
+{{- end }}
+{{- if .Values.web.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "launchpad.componentName" (dict "root" $ "component" "web") }}
+  labels:
+    {{- include "launchpad.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "launchpad.selectorLabels" (dict "root" $ "component" "web") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - {{ toYaml $controller | nindent 10 | trim }}
+      ports:
+        - { protocol: TCP, port: 8080 }
+{{- end }}
+{{- end }}

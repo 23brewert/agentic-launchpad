@@ -1,6 +1,6 @@
 # Supply chain protection for this repository
 
-How Agentic Launchpad protects its own build. Protection for apps hosted on Launchpad is described in the architecture doc.
+How Agentic Launchpad protects its own build. Apps hosted on Launchpad get the same controls through the org's upgrade policy, described in [upgrade-policy.md](upgrade-policy.md).
 
 ## What runs automatically
 
@@ -13,8 +13,69 @@ How Agentic Launchpad protects its own build. Protection for apps hosted on Laun
 | OpenSSF Scorecard | `.github/workflows/scorecard.yml` | Grades pinned dependencies, token permissions, branch protection and more each week. Findings appear under Security, Code scanning. |
 | Pinned, least-privilege CI | `.github/workflows/` | Every action is pinned to a full commit SHA. Workflows default to read-only tokens and checkouts do not keep credentials. |
 | Build scripts off by default | `pnpm-workspace.yaml` | pnpm only runs install scripts for packages listed in `allowBuilds`. |
+| Signed images with SBOM and provenance | `.github/workflows/images.yml` | Builds every Launchpad image from digest-pinned bases, signs it with cosign (keyless, through GitHub's OIDC token) and attaches an SPDX SBOM (Syft) and SLSA build provenance as attestations. Pull requests build without pushing. |
+| Container rules | `packages/compliance/src/repo-dockerfiles.test.ts` | Launchpad's own Dockerfiles must pass the same checks it applies to hosted apps: digest-pinned bases, a base image label, a numeric non-root user and no secrets. |
 
-Signed release images with an SBOM and build provenance come with the image build PR.
+## Launchpad's images
+
+| Image | Dockerfile | Platforms |
+| --- | --- | --- |
+| `ghcr.io/23brewert/agentic-launchpad/api` | `apps/api/Dockerfile` | amd64, arm64 |
+| `ghcr.io/23brewert/agentic-launchpad/gate-worker` | `apps/api/worker.Dockerfile` | amd64 |
+| `ghcr.io/23brewert/agentic-launchpad/mcp-server` | `apps/mcp-server/Dockerfile` | amd64, arm64 |
+| `ghcr.io/23brewert/agentic-launchpad/web` | `apps/web/Dockerfile` | amd64, arm64 |
+| `ghcr.io/23brewert/agentic-launchpad/cluster-agent` | `agents/cluster-agent/Dockerfile` | amd64, arm64 |
+
+Tags:
+
+- `main` and `sha-<commit>` for every push to `main`.
+- `X.Y.Z-preview.N`, `X.Y.Z-rc.N` and `X.Y.Z` for each release (the Git tag without the `v`), plus `X.Y` for stable releases. The Release workflow calls the image workflow right after it creates the tag.
+
+The gate worker is amd64 only for now: its scanners are compiled in the image, which takes too long under arm64 emulation.
+
+## Verifying Launchpad images
+
+Every published image is signed by the `images.yml` workflow of this repository. Check the signature with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
+
+```sh
+IMAGE=ghcr.io/23brewert/agentic-launchpad/api:0.1.0
+cosign verify "$IMAGE" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github\.com/23brewert/agentic-launchpad/\.github/workflows/images\.yml@refs/heads/(main|preview|rc|stable)$'
+```
+
+Check the build provenance and the SBOM with the [GitHub CLI](https://cli.github.com/):
+
+```sh
+# SLSA build provenance: built by this repository's image workflow
+gh attestation verify "oci://$IMAGE" --repo 23brewert/agentic-launchpad \
+  --signer-workflow 23brewert/agentic-launchpad/.github/workflows/images.yml
+
+# SPDX SBOM, saved to sbom.spdx.json
+gh attestation verify "oci://$IMAGE" --repo 23brewert/agentic-launchpad \
+  --predicate-type https://spdx.dev/Document/v2.3 \
+  --format json --jq '.[0].verificationResult.statement.predicate' > sbom.spdx.json
+```
+
+The Helm chart is signed by the `release.yml` workflow:
+
+```sh
+cosign verify ghcr.io/23brewert/agentic-launchpad/charts/launchpad:0.1.0 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github\.com/23brewert/agentic-launchpad/\.github/workflows/release\.yml@refs/heads/(preview|rc|stable)$'
+```
+
+Tags can move; digests cannot. Resolve the digest once (`docker buildx imagetools inspect "$IMAGE"`), verify `ghcr.io/...@sha256:<digest>`, and deploy that digest (the Helm chart takes `<component>.image.digest`).
+
+Launchpad's own gate worker can check these images too. Add this to its trust policy:
+
+```json
+{
+  "kind": "keyless",
+  "identityRegexp": "^https://github\\.com/23brewert/agentic-launchpad/\\.github/workflows/images\\.yml@refs/heads/(main|preview|rc|stable)$",
+  "issuer": "https://token.actions.githubusercontent.com"
+}
+```
 
 ## One-time setup for maintainers
 

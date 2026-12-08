@@ -3,12 +3,16 @@ import {
   connect,
   createAuthRepository,
   createClusterRepository,
+  createCostRepository,
+  createLifecycleRepository,
+  createSecretStoreRepository,
   createDeployRepository,
   createGatesRepository,
   createOAuthRepository,
   createRbacRepository,
   createRepository,
   createSettingsRepository,
+  createUpgradePolicyRepository,
   seedDemoData,
 } from "@launchpad/db";
 import { buildApp } from "./app.js";
@@ -16,6 +20,8 @@ import { gitopsFromEnv, catalogImagesFromEnv } from "./deploy/config.js";
 import { Sealer } from "./auth/crypto.js";
 import { OidcProvider } from "./auth/oidc.js";
 import { ensureLocalAdmin } from "./auth/plugin.js";
+import { startCostCollector } from "./costs/collector.js";
+import { startLifecycleSweeper, webhookNotifier } from "./lifecycle/service.js";
 
 function required(name: string): string {
   const value = process.env[name];
@@ -62,6 +68,13 @@ if (env.LAUNCHPAD_ADMIN_GROUP) {
 const repo = createRepository(db);
 const settings = createSettingsRepository(db);
 const gates = createGatesRepository(db);
+const costs = createCostRepository(db);
+const lifecycle = createLifecycleRepository(db);
+const gitopsConfig = gitopsFromEnv(env);
+const log = (message: string, detail?: unknown) => console.info(JSON.stringify({ msg: message, detail }));
+const notify = env.LAUNCHPAD_NOTIFY_WEBHOOK_URL ? webhookNotifier(env.LAUNCHPAD_NOTIFY_WEBHOOK_URL, log) : undefined;
+const costCurrency = env.LAUNCHPAD_COST_CURRENCY ?? "USD";
+const costShareIdle = env.LAUNCHPAD_COST_SHARE_IDLE === "true";
 
 // Example org, projects and group bindings for an empty install. Skipped once a company exists.
 if (env.LAUNCHPAD_DEMO_DATA === "true" && (await seedDemoData(repo, rbac, settings, gates))) {
@@ -74,14 +87,21 @@ const app = await buildApp({
   rbac,
   clusters: createClusterRepository(db),
   deploys: createDeployRepository(db),
-  ...gitopsFromEnv(env),
+  ...gitopsConfig,
+  lifecycle,
+  ...(notify ? { notify } : {}),
   ...catalogImagesFromEnv(env),
   settings,
   gates,
   evidenceMaxAgeHours: Number(env.LAUNCHPAD_GATE_EVIDENCE_MAX_AGE_HOURS ?? 24),
+  costs: { repo: costs, currency: costCurrency, shareIdle: costShareIdle },
+  upgradePolicies: createUpgradePolicyRepository(db),
+  secretStores: createSecretStoreRepository(db),
+  ...(env.LAUNCHPAD_ESO_NAMESPACE ? { secretsNamespace: env.LAUNCHPAD_ESO_NAMESPACE } : {}),
   oauthRepo: createOAuthRepository(db),
   oauthMetadataDocuments: env.LAUNCHPAD_OAUTH_METADATA_DOCUMENTS !== "false",
   branding: brandingFromEnv(env),
+  ...(env.LAUNCHPAD_TRUST_PROXY ? { trustProxy: parseTrustProxy(env.LAUNCHPAD_TRUST_PROXY) } : {}),
   ...(env.LAUNCHPAD_MCP_URL ? { mcpUrl: env.LAUNCHPAD_MCP_URL } : {}),
   auth: {
     authRepo,
@@ -95,8 +115,36 @@ const app = await buildApp({
 });
 app.addHook("onClose", close);
 
+// Reads each cluster's OpenCost on an interval; one replica at a time holds the lease. 0 turns it off.
+const costMinutes = Number(env.LAUNCHPAD_COST_COLLECT_MINUTES ?? 60);
+if (costMinutes > 0) {
+  const stopCollector = startCostCollector(costs, {
+    intervalMs: costMinutes * 60_000,
+    shareIdle: costShareIdle,
+    log: (message, detail) => app.log.info({ detail }, message),
+  });
+  app.addHook("onClose", async () => stopCollector());
+}
+
+// Auto-teardown: warns, then hibernates idle or unrenewed environments. 0 turns it off.
+const sweepMinutes = Number(env.LAUNCHPAD_LIFECYCLE_SWEEP_MINUTES ?? 60);
+const { gitops } = gitopsConfig;
+if (sweepMinutes > 0) {
+  const stopSweeper = startLifecycleSweeper(
+    { lifecycle, settings, ...(gitops ? { gitops } : {}), ...(notify ? { notify } : {}), appUrl },
+    { intervalMs: sweepMinutes * 60_000, log: (message, detail) => app.log.info({ detail }, message) },
+  );
+  app.addHook("onClose", async () => stopSweeper());
+}
+
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => void app.close());
 }
 
 await app.listen({ port: Number(env.PORT ?? 8080), host: env.HOST ?? "0.0.0.0" });
+
+/** "true", a hop count such as "1", or comma-separated addresses and CIDRs. */
+function parseTrustProxy(value: string): boolean | number | string {
+  if (value === "true" || value === "false") return value === "true";
+  return /^\d+$/.test(value) ? Number(value) : value;
+}

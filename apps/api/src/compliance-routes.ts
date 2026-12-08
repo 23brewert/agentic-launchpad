@@ -1,12 +1,14 @@
 import { type ComplianceInput, POLICY_RULES, catalogForAgents, checkCompliance } from "@launchpad/compliance";
 import { parseSpec, SPEC_API_VERSION } from "@launchpad/deploy";
 import { type GatesRepository, toBaseImageRule } from "@launchpad/db";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 
 const MAX_FILE_BYTES = 256 * 1024;
 
 const CheckInput = z.object({
+  /** With a project, the repository's Renovate config is checked against the project's upgrade policy. */
+  projectId: z.string().uuid().optional(),
   files: z
     .record(z.string().min(1).max(512), z.string().max(MAX_FILE_BYTES))
     .refine((files) => Object.keys(files).length <= 50, "send at most 50 files"),
@@ -28,7 +30,14 @@ export const RUNTIME_CONTRACT = {
  * Policy, service catalog and compliance checks for agents and CI. Any
  * signed-in user may read policy and check files; nothing here changes state.
  */
-export function registerComplianceRoutes(app: FastifyInstance, options: { gates?: GatesRepository }) {
+export function registerComplianceRoutes(
+  app: FastifyInstance,
+  options: {
+    gates?: GatesRepository;
+    /** Renders a project's Renovate config after checking the caller may read the project; undefined when it does not exist. */
+    renovateConfigFor?: (request: FastifyRequest, projectId: string) => Promise<Record<string, unknown> | undefined>;
+  },
+) {
   async function baseImageRules() {
     return options.gates ? (await options.gates.listBaseImageRules()).map(toBaseImageRule) : [];
   }
@@ -53,6 +62,11 @@ export function registerComplianceRoutes(app: FastifyInstance, options: { gates?
     const parsed = CheckInput.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "invalid_request", issues: parsed.error.issues });
     const input: ComplianceInput = { files: parsed.data.files, baseImageRules: await baseImageRules() };
+    if (parsed.data.projectId) {
+      const config = options.renovateConfigFor ? await options.renovateConfigFor(request, parsed.data.projectId) : undefined;
+      if (!config) return reply.code(404).send({ error: "not_found", message: "project not found" });
+      input.renovateConfig = config;
+    }
     return checkCompliance(input);
   });
 }

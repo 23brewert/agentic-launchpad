@@ -13,7 +13,9 @@ Code moves in one direction: `main` to `preview` to `rc` to `stable`.
 
 1. Run the **Promote** workflow (Actions tab) and pick the target branch. It opens a pull request from the branch one step earlier.
 2. CI must pass. Merge with a **merge commit**, not squash, so the branches keep a shared history.
-3. The **Release** workflow tags the merge and creates a GitHub release with generated notes.
+3. The **Release** workflow tags the merge and creates a GitHub release with generated notes, then builds, signs and publishes the container images for that tag (see [supply-chain.md](supply-chain.md#launchpads-images)). Last, it packages the Helm chart with the release version as both chart version and appVersion, pushes it to `oci://ghcr.io/23brewert/agentic-launchpad/charts/launchpad`, signs it with cosign, attests its provenance and attaches the `.tgz` to the GitHub release.
+
+To rebuild the images of an existing release, run the **Images** workflow by hand with the tag.
 
 ## Fixes
 
@@ -22,6 +24,8 @@ Fix bugs on `main` first. If a fix is needed on `rc` or `stable` before the next
 ## Versions
 
 The version is the `version` field in the root `package.json`. Bump it on `main` when a new release line starts. Releasing to `stable` fails if the tag `vX.Y.Z` already exists, which catches a missed bump.
+
+Bump `version` and `appVersion` in `deploy/helm/launchpad/Chart.yaml` in the same commit. The chart's images default to `appVersion`, and the Helm chart check fails when it differs from `package.json`.
 
 ## Branch protection (repository settings)
 

@@ -1,0 +1,15 @@
+region      = "us-east-1"
+hostname    = "launchpad.example.com"
+acme_email  = "platform@example.com"
+admin_email = "admin@example.com"
+
+# Optional: Route 53 zone that holds hostname.
+# route53_zone_id = "Z0123456789EXAMPLE"
+
+# Optional: OIDC sign-in.
+# oidc = {
+#   issuer        = "https://idp.example.com/application/o/launchpad/"
+#   client_id     = "launchpad"
+#   client_secret = "set-me-with-TF_VAR_oidc-or-a-secret-manager"
+#   admin_group   = "launchpad-admins"
+# }

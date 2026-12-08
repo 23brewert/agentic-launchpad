@@ -1,0 +1,23 @@
+# Two environments for the Launchpad control plane itself. Split this file into
+# one entity per environment when you import it into Harness.
+environment:
+  name: Launchpad staging
+  identifier: launchpad_staging
+  orgIdentifier: default
+  projectIdentifier: platform
+  type: PreProduction
+  variables:
+    - name: hostname
+      type: String
+      value: launchpad-staging.example.com
+---
+environment:
+  name: Launchpad production
+  identifier: launchpad_production
+  orgIdentifier: default
+  projectIdentifier: platform
+  type: Production
+  variables:
+    - name: hostname
+      type: String
+      value: launchpad.example.com

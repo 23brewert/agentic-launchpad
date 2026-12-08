@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ENVIRONMENT_TIERS, EnvironmentTier } from "./environments.js";
+import { isRuntimeGateKey, type RuntimeEvidence } from "./runtime.js";
 import { type EffectiveThreshold, type ThresholdLayer, ThresholdSetting } from "./thresholds.js";
 
 /**
@@ -199,7 +200,40 @@ export const GATE_KEYS = {
   vulnsMedium: "security.vulns.medium",
   fixableCritical: "security.vulns.fixable_critical",
   fixableHigh: "security.vulns.fixable_high",
+  /** Set by the upgrade policy, not by thresholds: see compromisedPackages. */
+  knownCompromised: "security.known_compromised",
+  /** 0 off, 1 warn, 2 required: the image tag must be a semantic version. */
+  semverTag: "quality.semver_tag",
 } as const;
+
+/** Values of the quality.semver_tag threshold. Higher is stricter, so teams can raise warn to required. */
+export const SEMVER_TAG = { off: 0, warn: 1, required: 2 } as const;
+
+/** Semantic Versioning 2.0.0, with an optional leading v (v1.2.3, 1.2.3-rc.1+build.5). */
+const SEMVER =
+  /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
+
+/** Whether a tag is a semantic version, for example 1.4.2 or v2.0.0-rc.1. */
+export function isSemverTag(tag: string | undefined): boolean {
+  return tag !== undefined && SEMVER.test(tag);
+}
+
+function semverCheck(tag: string | undefined, threshold: EffectiveThreshold): GateCheck | undefined {
+  const level = threshold.direction === "min" ? threshold.value : 0;
+  if (level < SEMVER_TAG.warn) return undefined;
+  const ok = isSemverTag(tag);
+  const bad: CheckStatus = level >= SEMVER_TAG.required ? "fail" : "warn";
+  return {
+    id: GATE_KEYS.semverTag,
+    category: "quality",
+    status: ok ? "pass" : bad,
+    actual: ok ? SEMVER_TAG.required : 0,
+    threshold,
+    message: ok
+      ? `tag ${tag} is a semantic version`
+      : `${tag ? `tag ${tag} is not` : "the image was registered without a tag, so it has no"} semantic version; tag images like 1.4.2 or v1.4.2-rc.1${bad === "warn" ? " (warning only in this tier)" : ""}`,
+  };
+}
 
 const req = (value: number) => ({ value, direction: "min" as const, overridable: false });
 const max = (value: number, overridable = false) => ({ value, direction: "max" as const, overridable });
@@ -222,6 +256,10 @@ export const RECOMMENDED_COMPANY_THRESHOLDS: ThresholdLayer = {
   [`${GATE_KEYS.fixableHigh}@prod`]: max(0, true),
   [`${GATE_KEYS.vulnsHigh}@stage`]: max(10, true),
   "quality.tests_failed": max(0),
+  // Semantic version tags: a warning in dev and test, required from stage up.
+  [GATE_KEYS.semverTag]: { value: SEMVER_TAG.warn, direction: "min", overridable: true },
+  [`${GATE_KEYS.semverTag}@stage`]: { value: SEMVER_TAG.required, direction: "min", overridable: false },
+  [`${GATE_KEYS.semverTag}@prod`]: { value: SEMVER_TAG.required, direction: "min", overridable: false },
 };
 
 /** Picks the thresholds that apply to `tier`, preferring `key@tier` entries. */
@@ -378,7 +416,8 @@ function activeWaiver(
 
 // ---------------------------------------------------------------- evaluation
 
-export const CheckStatus = z.enum(["pass", "fail", "waived"]);
+/** `warn` reports a problem without blocking, for checks the org chose to only warn about. */
+export const CheckStatus = z.enum(["pass", "fail", "waived", "warn"]);
 export type CheckStatus = z.infer<typeof CheckStatus>;
 
 export interface GateCheck {
@@ -402,12 +441,56 @@ export interface GateResult {
 
 export interface GateInput {
   evidence: ImageEvidence;
+  /** The tag the image was registered with (registry/repo:tag@sha256:...), for the semver check. */
+  tag?: string;
   tier: EnvironmentTier;
   /** Effective thresholds from mergeThresholds, before tier selection. */
   thresholds: Record<string, EffectiveThreshold>;
   baseImageRules: BaseImageRule[];
   waivers?: Waiver[];
   now?: Date;
+  /**
+   * Runtime metrics observed in the tier below (see runtime.ts). Runtime
+   * threshold keys read only from here, never from CI-attested metrics.
+   */
+  runtime?: RuntimeEvidence;
+  /**
+   * The upgrade policy's response to known compromised packages: block fails
+   * the check, warn reports it without blocking. Absent leaves the check out.
+   */
+  compromised?: "block" | "warn";
+}
+
+/** OSV ids of malicious package advisories, from the OSSF malicious-packages feed. */
+const MALICIOUS_ID = /^MAL-\d{4}-\d+$/;
+
+/**
+ * Findings for packages known to be malicious (OSV `MAL-` advisories, matched
+ * on the finding id or any alias). These are versions published by an
+ * attacker, not ordinary vulnerabilities, so no fixed version makes them safe
+ * to keep.
+ */
+export function compromisedPackages(evidence: ImageEvidence): VulnerabilityFinding[] {
+  return (evidence.vulnerabilities?.findings ?? []).filter((f) => [f.id, ...f.aliases].some((id) => MALICIOUS_ID.test(id)));
+}
+
+function compromisedCheck(evidence: ImageEvidence, mode: "block" | "warn"): GateCheck {
+  const bad = mode === "block" ? "fail" : "warn";
+  const id = GATE_KEYS.knownCompromised;
+  if (!evidence.vulnerabilities) {
+    return { id, category: "security", status: bad, message: "vulnerability scan did not run, so known compromised packages cannot be checked" };
+  }
+  const found = compromisedPackages(evidence);
+  if (found.length === 0) {
+    return { id, category: "security", status: "pass", actual: 0, message: "no known malicious package versions in the SBOM" };
+  }
+  const list = found
+    .slice(0, 5)
+    .map((f) => `${f.package}@${f.version} (${[f.id, ...f.aliases].find((x) => MALICIOUS_ID.test(x))})`)
+    .join(", ");
+  const more = found.length > 5 ? ` and ${found.length - 5} more` : "";
+  const response = mode === "block" ? "the upgrade policy blocks promotion until it is replaced" : "the upgrade policy only warns";
+  return { id, category: "security", status: bad, actual: found.length, message: `known malicious package versions: ${list}${more}; ${response}` };
 }
 
 function meets(actual: number, threshold: EffectiveThreshold): boolean {
@@ -473,6 +556,11 @@ export function evaluateGate(input: GateInput): GateResult {
 
   for (const key of Object.keys(thresholds).sort()) {
     const threshold = thresholds[key]!;
+    if (key === GATE_KEYS.semverTag) {
+      const check = semverCheck(input.tag, threshold);
+      if (check) checks.push(check);
+      continue;
+    }
     if (key in booleanFacts) {
       const fact = booleanFacts[key]!;
       // A boolean requirement is on when its threshold is 1 or more.
@@ -487,18 +575,27 @@ export function evaluateGate(input: GateInput): GateResult {
       });
       continue;
     }
-    const actual = key in vulnFacts ? vulnFacts[key] : evidence.metrics[key];
+    const runtimeKey = isRuntimeGateKey(key);
+    const actual = runtimeKey
+      ? input.runtime?.metrics[key]
+      : key in vulnFacts
+        ? vulnFacts[key]
+        : evidence.metrics[key];
     const ok = actual !== undefined && meets(actual, threshold);
+    let message = describe(key, actual, threshold);
+    if (actual === undefined && key in vulnFacts) message = `vulnerability scan did not run, so ${key} cannot be checked`;
+    if (actual === undefined && runtimeKey) {
+      message = `no runtime evidence for ${key}: ${input.runtime?.reason ?? "runtime monitoring was not consulted"}`;
+    } else if (runtimeKey && input.runtime?.from) {
+      message = `${message}, observed in ${input.runtime.from}`;
+    }
     checks.push({
       id: key,
       category: categoryOf(key),
       status: ok ? "pass" : "fail",
       ...(actual !== undefined && { actual }),
       threshold,
-      message:
-        actual === undefined && key in vulnFacts
-          ? `vulnerability scan did not run, so ${key} cannot be checked`
-          : describe(key, actual, threshold),
+      message,
     });
   }
 
@@ -510,6 +607,8 @@ export function evaluateGate(input: GateInput): GateResult {
       message: rule.message ?? (rule.passed ? "policy passed" : "policy failed"),
     });
   }
+
+  if (input.compromised) checks.push(compromisedCheck(evidence, input.compromised));
 
   for (const check of checks) {
     if (check.status !== "fail") continue;

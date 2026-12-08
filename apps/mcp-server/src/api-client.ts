@@ -53,7 +53,16 @@ export function describeApiError(result: ApiResult): string {
       return body.message ?? "Not found.";
     case 400:
     case 409:
-      return `${body.message ?? body.error ?? "Invalid request"}${body.issues ? `: ${JSON.stringify(body.issues)}` : ""}`;
+    case 422:
+    case 502:
+    case 503: {
+      // Keep machine-readable details (failing gate checks, issues, services) so the agent can act on them.
+      const { error, message, ...details } = body as Record<string, unknown>;
+      delete details.action;
+      const head = (message as string | undefined) ?? (error as string | undefined) ?? `HTTP ${result.status}`;
+      const code = error && message ? ` [${String(error)}]` : "";
+      return Object.keys(details).length ? `${head}${code}\n${JSON.stringify(details, null, 2)}` : `${head}${code}`;
+    }
     default:
       return `The Launchpad API answered ${result.status}${body.error ? ` (${body.error})` : ""}.`;
   }

@@ -1,0 +1,29 @@
+# Where each environment runs. "launchpad_cluster" is a Kubernetes cluster
+# connector (or use KubernetesGcp, KubernetesAzure or KubernetesAws types).
+infrastructureDefinition:
+  name: Launchpad staging cluster
+  identifier: launchpad_staging_cluster
+  orgIdentifier: default
+  projectIdentifier: platform
+  environmentRef: launchpad_staging
+  deploymentType: NativeHelm
+  type: KubernetesDirect
+  spec:
+    connectorRef: launchpad_cluster_staging
+    namespace: launchpad
+    releaseName: launchpad
+  allowSimultaneousDeployments: false
+---
+infrastructureDefinition:
+  name: Launchpad production cluster
+  identifier: launchpad_production_cluster
+  orgIdentifier: default
+  projectIdentifier: platform
+  environmentRef: launchpad_production
+  deploymentType: NativeHelm
+  type: KubernetesDirect
+  spec:
+    connectorRef: launchpad_cluster_production
+    namespace: launchpad
+    releaseName: launchpad
+  allowSimultaneousDeployments: false

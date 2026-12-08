@@ -1,0 +1,45 @@
+# Harness service for the Launchpad control plane. The chart and images come
+# from the signed releases on ghcr.io; Harness does not build Launchpad.
+# Create a Helm OCI connector "ghcr_oci" for oci://ghcr.io (anonymous works for
+# public packages) and a Git connector for the repository holding your values.
+service:
+  name: Agentic Launchpad
+  identifier: agentic_launchpad
+  orgIdentifier: default
+  projectIdentifier: platform
+  serviceDefinition:
+    type: NativeHelm
+    spec:
+      manifests:
+        - manifest:
+            identifier: launchpad_chart
+            type: HelmChart
+            spec:
+              store:
+                type: OciHelmChart
+                spec:
+                  config:
+                    type: Generic
+                    spec:
+                      connectorRef: ghcr_oci
+                  basePath: 23brewert/agentic-launchpad/charts
+              chartName: launchpad
+              chartVersion: <+input>
+              helmVersion: V3
+              skipResourceVersioning: false
+              enableDeclarativeRollback: false
+        - manifest:
+            identifier: launchpad_values
+            type: Values
+            spec:
+              store:
+                type: Github
+                spec:
+                  # Git connector and repository that hold your values files.
+                  connectorRef: launchpad_config_repo
+                  repoName: platform-config
+                  gitFetchType: Branch
+                  branch: main
+                  # One values file per environment, named after its identifier.
+                  paths:
+                    - deploy/harness/values/<+env.identifier>.yaml

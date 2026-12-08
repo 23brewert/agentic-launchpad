@@ -3,6 +3,15 @@ import { useState } from "react";
 import { ApiError, api, type BaseImageRule, type BaseImageRuleInput, type RegistryMirror } from "../api.js";
 import { formatDate } from "../lib/model.js";
 import { useSession } from "../lib/session.js";
+import {
+  BITNAMI_NOTE,
+  IMAGE_PRESET_GROUPS,
+  isAdded,
+  MIRROR_PRESETS,
+  type MirrorPreset,
+  mirrorAdded,
+  presetRule,
+} from "./imagePresets.js";
 import { Badge, EmptyState, Field, FormDialog, LoadError, Loading, PageHeader, type Tone, useLoad } from "../lib/ui.js";
 
 const KIND_LABELS: Record<Kind, string> = {
@@ -113,12 +122,12 @@ function RuleDialog(props: { rule?: BaseImageRule; mirrors: RegistryMirror[]; on
   );
 }
 
-function MirrorDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
-  const [name, setName] = useState("");
-  const [kind, setKind] = useState<Kind>("artifactory");
-  const [endpoint, setEndpoint] = useState("");
-  const [upstream, setUpstream] = useState("docker.io");
-  const [note, setNote] = useState("");
+function MirrorDialog({ preset, onClose, onDone }: { preset?: MirrorPreset; onClose: () => void; onDone: () => void }) {
+  const [name, setName] = useState(preset?.input.name ?? "");
+  const [kind, setKind] = useState<Kind>(preset?.input.kind ?? "artifactory");
+  const [endpoint, setEndpoint] = useState(preset?.input.endpoint ?? "");
+  const [upstream, setUpstream] = useState(preset?.input.upstream ?? "docker.io");
+  const [note, setNote] = useState(preset?.input.note ?? "");
   return (
     <FormDialog
       title="Add registry mirror"
@@ -155,10 +164,110 @@ function MirrorDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
   );
 }
 
+function ImageCatalogDialog(props: { data: { rules: BaseImageRule[]; mirrors: RegistryMirror[] }; onClose: () => void; onDone: () => void }) {
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const toggle = (repository: string, on: boolean) => {
+    const next = new Set(picked);
+    if (on) next.add(repository);
+    else next.delete(repository);
+    setPicked(next);
+  };
+  return (
+    <FormDialog
+      title="Add trusted images"
+      description="Common base images from publishers that patch them. Each becomes an allowlist rule you can narrow later with tags, digests or environments."
+      submitLabel={picked.size ? `Add ${picked.size} ${picked.size === 1 ? "image" : "images"}` : "Add images"}
+      onClose={props.onClose}
+      onSubmit={async () => {
+        for (const group of IMAGE_PRESET_GROUPS) {
+          for (const image of group.images) {
+            if (picked.has(image.repository)) await api.createBaseImage(presetRule(image, group, props.data.mirrors));
+          }
+        }
+        props.onDone();
+      }}
+    >
+      <div className="stack preset-list">
+        {IMAGE_PRESET_GROUPS.map((group) => (
+          <fieldset key={group.id} className="check-group">
+            <legend>{group.name}</legend>
+            <p className="hint">
+              {group.terms}{" "}
+              <a href={group.url} target="_blank" rel="noreferrer">
+                Publisher page
+              </a>
+            </p>
+            {group.images.map((image) => {
+              const added = isAdded(image, props.data.rules);
+              return (
+                <label key={image.repository} className="check">
+                  <input
+                    type="checkbox"
+                    disabled={added}
+                    checked={added || picked.has(image.repository)}
+                    onChange={(e) => toggle(image.repository, e.target.checked)}
+                  />
+                  <span>
+                    {image.label} <span className="mono hint">{image.repository}</span>
+                    {image.tags && <span className="hint"> tags {image.tags.join(", ")}</span>}
+                    {added && <span className="hint"> (already allowed)</span>}
+                  </span>
+                </label>
+              );
+            })}
+          </fieldset>
+        ))}
+        <p className="hint">{BITNAMI_NOTE}</p>
+      </div>
+    </FormDialog>
+  );
+}
+
+function MirrorCatalogDialog(props: { mirrors: RegistryMirror[]; onClose: () => void; onDone: () => void; onTemplate: (preset: MirrorPreset) => void }) {
+  const [choice, setChoice] = useState<string | undefined>();
+  const preset = MIRROR_PRESETS.find((p) => p.id === choice);
+  return (
+    <FormDialog
+      title="Add a common mirror"
+      description="Public mirrors are added as they are. Artifactory and Harbor templates open the form so you can enter your own host."
+      submitLabel={preset && !preset.ready ? "Continue" : "Add mirror"}
+      onClose={props.onClose}
+      onSubmit={async () => {
+        if (!preset) return;
+        if (!preset.ready) return props.onTemplate(preset);
+        await api.createMirror(preset.input);
+        props.onDone();
+      }}
+    >
+      <fieldset className="radio-list stack-tight preset-list">
+        <legend className="visually-hidden">Mirror</legend>
+        {MIRROR_PRESETS.map((p) => {
+          const added = mirrorAdded(p, props.mirrors);
+          return (
+            <label key={p.id} className="radio-card">
+              <input type="radio" name="mirror-preset" required disabled={added} checked={choice === p.id} onChange={() => setChoice(p.id)} />
+              <span>
+                <strong>{p.input.name}</strong>
+                <span className="hint">{p.detail}</span>
+                <span className="mono hint">
+                  {p.input.endpoint} mirrors {p.input.upstream}
+                  {added ? " (already added)" : p.ready ? "" : " (template)"}
+                </span>
+              </span>
+            </label>
+          );
+        })}
+      </fieldset>
+    </FormDialog>
+  );
+}
+
 type Dialog =
   | { kind: "rule"; rule?: BaseImageRule }
   | { kind: "delete-rule"; rule: BaseImageRule }
-  | { kind: "mirror" }
+  | { kind: "mirror"; preset?: MirrorPreset }
+  | { kind: "image-catalog" }
+  | { kind: "mirror-catalog" }
   | { kind: "delete-mirror"; mirror: RegistryMirror };
 
 export function ImagesPage() {
@@ -195,9 +304,14 @@ export function ImagesPage() {
           canEdit &&
           load.state === "ready" &&
           load.data.rules !== "unavailable" && (
-            <button type="button" className="button button-primary" onClick={() => setDialog({ kind: "rule" })}>
-              Add image
-            </button>
+            <div className="row">
+              <button type="button" className="button" onClick={() => setDialog({ kind: "image-catalog" })}>
+                Add trusted images
+              </button>
+              <button type="button" className="button button-primary" onClick={() => setDialog({ kind: "rule" })}>
+                Add image
+              </button>
+            </div>
           )
         }
       />
@@ -232,13 +346,13 @@ export function ImagesPage() {
                 title="No approved images yet"
                 action={
                   canEdit && (
-                    <button type="button" className="button" onClick={() => setDialog({ kind: "rule" })}>
-                      Add image
+                    <button type="button" className="button" onClick={() => setDialog({ kind: "image-catalog" })}>
+                      Add trusted images
                     </button>
                   )
                 }
               >
-                Until you add one, builds accept any base image.
+                Until you add one, builds accept any base image. Start from common trusted publishers such as Docker Official Images, Docker Hardened Images, distroless, Chainguard and Red Hat UBI.
               </EmptyState>
             ) : (
               <div className="table-scroll">
@@ -300,9 +414,14 @@ export function ImagesPage() {
                 <p className="hint">Builds and cluster nodes pull through these, never straight from the public registry.</p>
               </div>
               {session.isPlatformAdmin && (
-                <button type="button" className="button button-small" onClick={() => setDialog({ kind: "mirror" })}>
-                  Add mirror
-                </button>
+                <div className="row">
+                  <button type="button" className="button button-small" onClick={() => setDialog({ kind: "mirror-catalog" })}>
+                    Add common mirror
+                  </button>
+                  <button type="button" className="button button-small" onClick={() => setDialog({ kind: "mirror" })}>
+                    Add mirror
+                  </button>
+                </div>
               )}
             </div>
             {load.data.mirrors.length === 0 ? (
@@ -336,7 +455,18 @@ export function ImagesPage() {
       {dialog?.kind === "rule" && load.state === "ready" && (
         <RuleDialog rule={dialog.rule} mirrors={load.data.mirrors} onClose={() => setDialog(undefined)} onDone={done} />
       )}
-      {dialog?.kind === "mirror" && <MirrorDialog onClose={() => setDialog(undefined)} onDone={done} />}
+      {dialog?.kind === "mirror" && <MirrorDialog preset={dialog.preset} onClose={() => setDialog(undefined)} onDone={done} />}
+      {dialog?.kind === "image-catalog" && load.state === "ready" && Array.isArray(load.data.rules) && (
+        <ImageCatalogDialog data={{ rules: load.data.rules, mirrors: load.data.mirrors }} onClose={() => setDialog(undefined)} onDone={done} />
+      )}
+      {dialog?.kind === "mirror-catalog" && load.state === "ready" && (
+        <MirrorCatalogDialog
+          mirrors={load.data.mirrors}
+          onClose={() => setDialog(undefined)}
+          onDone={done}
+          onTemplate={(preset) => setDialog({ kind: "mirror", preset })}
+        />
+      )}
       {dialog?.kind === "delete-rule" && (
         <FormDialog
           title={`Remove ${dialog.rule.repository}`}

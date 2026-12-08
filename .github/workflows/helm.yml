@@ -1,0 +1,64 @@
+name: Helm chart
+
+# Lints and renders deploy/helm/launchpad and validates the output against the
+# Kubernetes schemas. Runs only when the chart or this workflow changes.
+on:
+  pull_request:
+    branches: [main, preview, rc, stable]
+    paths:
+      - deploy/helm/**
+      - package.json
+      - .github/workflows/helm.yml
+  push:
+    branches: [main, preview, rc, stable]
+    paths:
+      - deploy/helm/**
+      - package.json
+      - .github/workflows/helm.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  chart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CHART: deploy/helm/launchpad
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: agents/cluster-agent/go.mod
+          cache: false
+      # go install checks the module against the Go checksum database.
+      - run: go install github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0
+      - name: appVersion matches the release version
+        run: |
+          app=$(sed -n 's/^appVersion: *"\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$CHART/Chart.yaml")
+          pkg=$(node -p "require('./package.json').version")
+          echo "appVersion $app, package.json $pkg"
+          test "$app" = "$pkg"
+      - name: Lint
+        run: |
+          for values in "$CHART"/ci/*.yaml; do
+            helm lint --strict "$CHART" -f "$values"
+          done
+      - name: Render and validate
+        run: |
+          for values in "$CHART"/ci/*.yaml; do
+            echo "::group::$values"
+            helm template launchpad "$CHART" --namespace launchpad --kube-version 1.37.0 -f "$values" > rendered.yaml
+            kubeconform -strict -summary rendered.yaml
+            echo "::endgroup::"
+          done
+      - name: Refuses to render without the required settings
+        run: |
+          if helm template launchpad "$CHART" > out.txt 2>&1; then cat out.txt; exit 1; fi
+          grep -q "appUrl is required" out.txt

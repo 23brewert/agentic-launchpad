@@ -1,9 +1,10 @@
-import { type Branding, DEFAULT_BRANDING } from "@launchpad/core";
+import { type Branding, DEFAULT_BRANDING, type EnvironmentTier } from "@launchpad/core";
 import { useCallback, useEffect, useState } from "react";
 import { AccessPage } from "./access/AccessPage.js";
 import { ApiError, ApiUnreachableError, api } from "./api.js";
 import { applyBranding, loadBranding } from "./branding.js";
 import { ConnectPage } from "./connect/ConnectPage.js";
+import { ConnectionMapPage } from "./connections/ConnectionMapPage.js";
 import { ApprovePage } from "./oauth/ApprovePage.js";
 import { ROLE_LABELS } from "./lib/model.js";
 import { Link, usePath } from "./lib/router.js";
@@ -13,10 +14,14 @@ import { NewProjectPage } from "./projects/NewProjectPage.js";
 import { ProjectDetailPage } from "./projects/ProjectDetailPage.js";
 import { ProjectsPage } from "./projects/ProjectsPage.js";
 import { BrandingPage } from "./settings/BrandingPage.js";
+import { ClusterWizard } from "./settings/ClusterWizard.js";
 import { ClustersPage } from "./settings/ClustersPage.js";
 import { ImagesPage } from "./settings/ImagesPage.js";
 import { UpgradePolicyPage } from "./settings/UpgradePolicyPage.js";
 import { SignIn } from "./SignIn.js";
+import { SpendPage } from "./spend/SpendPage.js";
+import { TeardownPolicyPage } from "./lifecycle/TeardownPolicyPage.js";
+import { SecretStoresPage } from "./secrets/SecretStoresPage.js";
 import { ErrorMessage } from "./StatusMessage.js";
 
 type Session = { kind: "loading" } | { kind: "signed-out" } | { kind: "unreachable" } | { kind: "signed-in"; session: PortalSession };
@@ -55,15 +60,18 @@ const NAV: { head: string; items: NavItem[] }[] = [
     head: "Govern",
     items: [
       { path: "/organization", label: "Organization" },
+      { path: "/spend", label: "Spend" },
       { path: "/access", label: "Access", adminOnly: true },
     ],
   },
   {
     head: "Admin",
     items: [
-      { path: "/admin/clusters", label: "Clusters", adminOnly: true },
+      { path: "/admin/clusters", label: "Clusters", adminOnly: true, prefix: true },
       { path: "/admin/images", label: "Images and mirrors" },
+      { path: "/admin/secrets", label: "Secret stores" },
       { path: "/admin/upgrade-policy", label: "Upgrade policy" },
+      { path: "/admin/teardown", label: "Auto-teardown", adminOnly: true },
       { path: "/admin/branding", label: "Branding", adminOnly: true },
     ],
   },
@@ -86,13 +94,19 @@ function Page({ path, session, onBrandingChanged }: { path: string; session: Por
   if (path === "/projects/new") return <NewProjectPage />;
   const project = /^\/projects\/([0-9a-f-]{36})$/i.exec(path);
   if (project) return <ProjectDetailPage key={project[1]} id={project[1]!} />;
+  const connections = /^\/projects\/([0-9a-f-]{36})\/connections\/(dev|test|stage|prod)$/i.exec(path);
+  if (connections) return <ConnectionMapPage projectId={connections[1]!} tier={connections[2] as EnvironmentTier} />;
   if (path === "/connect") return <ConnectPage />;
   if (path === "/approve-agent") return <ApprovePage me={session.me} />;
   if (path === "/organization") return <OrgPage />;
+  if (path === "/spend") return <SpendPage />;
   if (path === "/access" && session.isPlatformAdmin) return <AccessPage />;
   if (path === "/admin/clusters" && session.isPlatformAdmin) return <ClustersPage />;
+  if (path === "/admin/clusters/new" && session.isPlatformAdmin) return <ClusterWizard />;
   if (path === "/admin/images") return <ImagesPage />;
+  if (path === "/admin/secrets") return <SecretStoresPage />;
   if (path === "/admin/upgrade-policy") return <UpgradePolicyPage />;
+  if (path === "/admin/teardown" && session.isPlatformAdmin) return <TeardownPolicyPage />;
   if (path === "/admin/branding" && session.isPlatformAdmin) return <BrandingPage onBrandingChanged={onBrandingChanged} />;
   return (
     <main className="shell-main">

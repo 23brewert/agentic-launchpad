@@ -21,6 +21,7 @@ every service is a container image and a port. See
 | `services[].uses` | Catalog dependencies to inject as env vars. |
 | `dependencies[]` | `postgres`, `redis` or `bucket`. |
 | `egress[]` | External CIDRs and ports the app may reach. Everything else outbound is denied. |
+| `secrets[]`, `services[].secretEnv` | Secrets synced from an admin-connected secret store by the External Secrets Operator, read as env vars. Values never appear in this file or in Git. See [secrets.md](secrets.md). |
 
 `parseSpec` returns issues with a path and a plain message, for example
 `services[0].uses[0]: "db" is not declared under dependencies`, so an agent
@@ -31,6 +32,7 @@ can fix its own config.
 - A namespace `<project>-<tier>` enforcing the restricted Pod Security Standard, labelled with project, tier, team and cost center for usage and cost reports.
 - A ResourceQuota (per-tier defaults, overridable by org admins) and a LimitRange with container defaults. LoadBalancer and NodePort services are blocked.
 - Network policies: deny all, then allow traffic inside the namespace, DNS, the ingress controller to exposed services, catalog operators to their instances, Kubernetes API access for PostgreSQL and MinIO pods, and the declared egress.
+- For declared secrets: a ClusterSecretStore per store, usable only from this namespace, and an ExternalSecret per secret whose keys sit under the store's prefix for the project and tier.
 - Per service: a ServiceAccount without a token, a Deployment (non-root, read-only root filesystem, all capabilities dropped, image pinned by digest), a Service, an Ingress when asked, and a PodDisruptionBudget when it runs more than one replica.
 
 ## Service catalog
@@ -89,9 +91,21 @@ GitRepo in `fleet-local` watch `fleet/gitrepos`.
 
 `cluster-agent --once --print` runs one sync and prints the report.
 
+Optionally the agent also reports inbound traffic, Tetragon runtime findings
+and Hubble policy drops per environment, and each service's `runningSince`.
+See [runtime.md](runtime.md) for the `LAUNCHPAD_TRAFFIC_*`,
+`LAUNCHPAD_RUNTIME_*` and `LAUNCHPAD_PROMETHEUS_*` variables.
+
 ## Registering a cluster
 
-A platform admin registers each cluster and gets its agent token once:
+The easiest way is the portal: **Admin > Clusters > Add a cluster** walks a
+platform admin through GKE, EKS, AKS, RKE2 on premises or any other cluster. It
+lists the provider's prerequisites and kubectl access commands, registers the
+cluster, hands over one manifest (namespace, RBAC, token secret and agent) to
+`kubectl apply`, and waits until the agent's first report arrives. Cloud clusters
+must also be imported into Rancher under the same name so Fleet can deploy to them.
+
+With the API instead, a platform admin registers each cluster and gets its agent token once:
 
 ```sh
 curl -X POST https://launchpad.example.com/api/v1/clusters \
@@ -141,7 +155,8 @@ secrets the cluster agent will generate. Every deploy is audited as
 ## Cluster prerequisites
 
 Install once per cluster: CloudNativePG, the OT-Container-Kit Redis operator,
-the MinIO operator, an ingress controller, and cert-manager if you want TLS.
+the MinIO operator, an ingress controller, cert-manager if you want TLS, and the
+External Secrets Operator if projects read from a secret store.
 The operator namespaces default to `cnpg-system`, `redis-operator` and
 `minio-operator` and can be changed in the render context.
 
@@ -159,4 +174,4 @@ readiness, network isolation and every custom resource against the real CRDs.
 With `CLUSTER_AGENT` set it also runs the agent under its own service account
 and checks the generated secret, the report, and that the agent cannot read
 secrets.
-CI runs it on every pull request.
+CI runs it (`.github/workflows/deploy-e2e.yml`) on pull requests that touch the deploy package, the cluster agent or its manifests, and on every push to main. It installs only CloudNativePG; the Redis, MinIO and Fleet checks need just their CRDs.

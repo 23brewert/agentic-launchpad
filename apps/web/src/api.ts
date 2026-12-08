@@ -1,12 +1,21 @@
 import type {
   Branding,
+  ConnectionMap,
+  SecretProviderSpec,
+  SecretStoreInput,
+  SecretStoreInputRaw,
+  SecretStoreSummary,
   BrandingOverrides,
   CreateRegistryMirrorInput,
   EnvironmentTier,
+  LifecyclePolicy,
   MirrorKind,
   OrgUnitKind,
   Role,
+  EffectiveUpgradePolicy,
   UpgradePolicy,
+  UpgradePolicyField,
+  UpgradePolicyLayer,
 } from "@launchpad/core";
 import type { ConnectInfo } from "./connect/clients.js";
 
@@ -125,6 +134,8 @@ export interface BrandingSettings {
 
 export interface UpgradePolicySettings {
   policy: UpgradePolicy;
+  /** Fields teams and projects may loosen or change. */
+  overridable?: UpgradePolicyField[];
   isDefault: boolean;
   updatedBy?: string | null;
   updatedAt?: string | null;
@@ -167,6 +178,8 @@ export interface Cluster {
   ingressClassName: string | null;
   agentVersion: string | null;
   lastReportAt: string | null;
+  /** OpenCost API base URL the cost collector reads. */
+  opencostUrl?: string | null;
   createdBy: string;
   createdAt: string;
 }
@@ -179,6 +192,7 @@ export interface ServiceStatus {
   ready: boolean;
   failed: boolean;
   message?: string;
+  runningSince?: string;
 }
 
 export interface DependencyStatus {
@@ -201,15 +215,144 @@ export interface EnvironmentView {
     urls: Record<string, string>;
     services: ServiceStatus[];
     dependencies: DependencyStatus[];
+    traffic?: EnvironmentTraffic;
+    runtime?: EnvironmentRuntime;
+    /** Present when the cluster agent reports a connection map. */
+    connections?: { live: boolean; count: number; dropped: number };
   };
 }
 
+/** Inbound traffic the cluster agent saw; absent fields are unknown. */
+export interface EnvironmentTraffic {
+  source: string;
+  lastRequestAt?: string;
+  requests24h?: number;
+}
+
+export type RuntimeSeverity = "critical" | "high" | "medium" | "low";
+
+/** Runtime monitoring: Tetragon findings and Hubble policy drops over the window. */
+export interface EnvironmentRuntime {
+  windowHours: number;
+  findings?: {
+    source: string;
+    coverageHours: number;
+    critical: number;
+    high: number;
+    medium: number;
+    low: number;
+    rules: { policy: string; severity: RuntimeSeverity; count: number; lastSeenAt?: string }[];
+  };
+  policyDrops?: { source: string; coverageHours: number; ingress: number; egress: number };
+}
+
 /** An HTTP error from the API, with the API's error code and message when it sent them. */
+export type GateCategory = "quality" | "security" | "reliability";
+
+export interface GateCheck {
+  id: string;
+  category: GateCategory;
+  status: "pass" | "fail" | "waived" | "warn";
+  message: string;
+  actual?: number;
+  waiverId?: string;
+}
+
+export interface GateStatus {
+  tier: EnvironmentTier;
+  digest: string;
+  verdict: "pass" | "fail";
+  checks: GateCheck[];
+  blocking: string[];
+  evidenceAt: string | null;
+  fresh: boolean;
+}
+
+export interface ImageSummary {
+  id: string;
+  projectId: string;
+  ref: string;
+  digest: string;
+  registeredBy: string;
+  evidenceAt: string | null;
+  createdAt: string;
+  hasEvidence: boolean;
+  currentTier: EnvironmentTier | null;
+}
+
+export interface Evaluation {
+  id: string;
+  tier: EnvironmentTier;
+  status: "pending" | "running" | "completed" | "error";
+  verdict: "pass" | "fail" | null;
+  blocking: string[];
+  error: string | null;
+  requestedBy: string;
+  requestedAt: string;
+  completedAt: string | null;
+}
+
+export interface Promotion {
+  id: string;
+  fromTier: EnvironmentTier | null;
+  toTier: EnvironmentTier;
+  outcome: "admitted" | "blocked";
+  blocking: string[];
+  actor: string;
+  createdAt: string;
+}
+
+export interface ImageDetail {
+  image: Omit<ImageSummary, "hasEvidence" | "currentTier">;
+  currentTier: EnvironmentTier | null;
+  evaluations: Evaluation[];
+  promotions: Promotion[];
+}
+
+export type PromoteResult =
+  | { kind: "admitted"; promotion: Promotion }
+  | { kind: "evaluating"; message: string };
+
+export interface WaiverRow {
+  id: string;
+  projectId: string;
+  checkId: string;
+  imageDigest: string | null;
+  tiers: EnvironmentTier[];
+  reason: string;
+  expiresAt: string;
+  status: "requested" | "approved" | "rejected" | "revoked";
+  requestedBy: string;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  decisionNote: string | null;
+  createdAt: string;
+}
+
+export interface WaiverRequest {
+  checkId: string;
+  imageDigest?: string;
+  tiers: EnvironmentTier[];
+  reason: string;
+  expiresAt: string;
+}
+
+export interface DeployResult {
+  commit: { sha: string; changed: boolean };
+  cluster: string;
+  namespace: string;
+  images: Record<string, string>;
+  urls: Record<string, string>;
+  generatedSecrets: string[];
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
     readonly detail?: string,
+    /** The whole error body, for responses that explain themselves (blocking checks, spec issues). */
+    readonly body?: Record<string, unknown>,
   ) {
     super(detail ?? code);
   }
@@ -229,11 +372,11 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   } catch {
     throw new ApiUnreachableError("network");
   }
-  const body = (await response.json().catch(() => undefined)) as { error?: string; message?: string } | undefined;
+  const body = (await response.json().catch(() => undefined)) as ({ error?: string; message?: string } & Record<string, unknown>) | undefined;
   if (!response.ok) {
     // The Vite dev proxy answers 5xx without a JSON body when the API is down.
     if (response.status >= 500 && !body?.error) throw new ApiUnreachableError(`http_${response.status}`);
-    throw new ApiError(response.status, body?.error ?? `http_${response.status}`, body?.message);
+    throw new ApiError(response.status, body?.error ?? `http_${response.status}`, body?.message, body);
   }
   return body as T;
 }
@@ -265,6 +408,31 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ cluster }),
     }),
+  images: (projectId: string) => request<{ items: ImageSummary[] }>(`/api/v1/projects/${projectId}/images`),
+  image: (projectId: string, imageId: string) => request<ImageDetail>(`/api/v1/projects/${projectId}/images/${imageId}`),
+  registerImage: (projectId: string, ref: string) =>
+    request<{ image: ImageSummary }>(`/api/v1/projects/${projectId}/images`, { method: "POST", body: JSON.stringify({ ref }) }),
+  gateStatus: (projectId: string, imageId: string, tier: EnvironmentTier) =>
+    request<GateStatus>(`/api/v1/projects/${projectId}/images/${imageId}/gates/${tier}`),
+  reverify: (projectId: string, imageId: string, tier: EnvironmentTier) =>
+    request<Evaluation>(`/api/v1/projects/${projectId}/images/${imageId}/evaluations`, { method: "POST", body: JSON.stringify({ tier }) }),
+  promote: async (projectId: string, imageId: string, to: EnvironmentTier): Promise<PromoteResult> => {
+    const body = await request<{ promotion?: Promotion; status?: string; message?: string }>(`/api/v1/projects/${projectId}/promotions`, {
+      method: "POST",
+      body: JSON.stringify({ imageId, to }),
+    });
+    return body.promotion ? { kind: "admitted", promotion: body.promotion } : { kind: "evaluating", message: body.message ?? "" };
+  },
+  waivers: (projectId: string) => request<{ items: WaiverRow[] }>(`/api/v1/projects/${projectId}/waivers`),
+  requestWaiver: (projectId: string, input: WaiverRequest) =>
+    request<WaiverRow>(`/api/v1/projects/${projectId}/waivers`, { method: "POST", body: JSON.stringify(input) }),
+  decideWaiver: (projectId: string, waiverId: string, verb: "approve" | "reject" | "revoke", note?: string) =>
+    request<WaiverRow>(`/api/v1/projects/${projectId}/waivers/${waiverId}/${verb}`, {
+      method: "POST",
+      body: JSON.stringify(note ? { note } : {}),
+    }),
+  deploy: (projectId: string, tier: EnvironmentTier, spec: string) =>
+    request<DeployResult>(`/api/v1/projects/${projectId}/environments/${tier}/deploy`, { method: "POST", body: JSON.stringify({ spec }) }),
   clusters: () => request<{ items: Cluster[] }>("/api/v1/clusters"),
   createCluster: (input: { name: string; baseDomain: string; ingressClassName?: string }) =>
     request<{ cluster: Cluster; token: string }>("/api/v1/clusters", { method: "POST", body: JSON.stringify(input) }),
@@ -275,8 +443,8 @@ export const api = {
     request<Branding>("/api/v1/admin/branding", { method: "PUT", body: JSON.stringify(overrides) }),
   resetBranding: () => request<void>("/api/v1/admin/branding", { method: "DELETE" }),
   upgradePolicy: () => request<UpgradePolicySettings>("/api/v1/admin/upgrade-policy"),
-  saveUpgradePolicy: (policy: UpgradePolicy) =>
-    request<UpgradePolicySettings>("/api/v1/admin/upgrade-policy", { method: "PUT", body: JSON.stringify(policy) }),
+  saveUpgradePolicy: (policy: UpgradePolicy, overridable?: UpgradePolicyField[]) =>
+    request<UpgradePolicySettings>("/api/v1/admin/upgrade-policy", { method: "PUT", body: JSON.stringify({ ...policy, overridable }) }),
   mirrors: () => request<{ items: RegistryMirror[] }>("/api/v1/admin/registry-mirrors"),
   createMirror: (input: CreateRegistryMirrorInput) =>
     request<RegistryMirror>("/api/v1/admin/registry-mirrors", { method: "POST", body: JSON.stringify(input) }),
@@ -313,3 +481,215 @@ export const api = {
 export function oidcLoginUrl(returnTo: string): string {
   return `/auth/login?returnTo=${encodeURIComponent(returnTo)}`;
 }
+
+// ---- Spend and budgets (OpenCost) ----
+
+export type BudgetScope = "org_unit" | "cost_center" | "project";
+export type BudgetState = "ok" | "at_risk" | "over";
+
+export interface Budget {
+  id: string;
+  scopeType: BudgetScope;
+  scopeId: string;
+  amount: number;
+  currency: string;
+  thresholds: number[];
+  spent: number;
+  forecast: number;
+  percentUsed: number;
+  forecastPercent: number;
+  crossed: number[];
+  state: BudgetState;
+}
+
+interface SpendHeader {
+  month: string;
+  currency: string;
+  asOf: string | null;
+  daysInMonth: number;
+  daysElapsed: number;
+}
+
+export interface SpendLine {
+  id: string;
+  name: string;
+  spent: number;
+  forecast: number;
+  budget: Budget | null;
+}
+
+export interface SpendSummary extends SpendHeader {
+  total: { spent: number; forecast: number } | null;
+  units: (SpendLine & { kind: OrgUnitKind; parentId: string | null })[];
+  costCenters: (SpendLine & { code: string; ownerUnitId: string })[];
+  projects: (SpendLine & { slug: string; teamId: string; costCenterId: string; byTier: Partial<Record<EnvironmentTier, number>> })[];
+}
+
+/** A budget that governs a project. Budgets above the caller's reach carry only the state and percentages. */
+export type GoverningBudget = { name: string; kind: string; scopeType: BudgetScope; scopeId: string; state: BudgetState; percentUsed: number; forecastPercent: number; crossed: number[] } & Partial<Budget>;
+
+export interface ProjectSpend extends SpendHeader {
+  spent: number;
+  forecast: number;
+  byTier: Partial<Record<EnvironmentTier, number>>;
+  daily: { day: string; tier: EnvironmentTier; totalCost: number }[];
+  budgets: GoverningBudget[];
+  overBudget: boolean;
+  atRisk: boolean;
+}
+
+export const costApi = {
+  summary: (month?: string) => request<SpendSummary>(`/api/v1/costs/summary${month ? `?month=${month}` : ""}`),
+  project: (projectId: string, month?: string) =>
+    request<ProjectSpend>(`/api/v1/projects/${projectId}/costs${month ? `?month=${month}` : ""}`),
+  createBudget: (input: { scopeType: BudgetScope; scopeId: string; amount: number; thresholds: number[] }) =>
+    request<Budget>("/api/v1/budgets", { method: "POST", body: JSON.stringify(input) }),
+  updateBudget: (id: string, input: { amount: number; thresholds: number[] }) =>
+    request<Budget>(`/api/v1/budgets/${id}`, { method: "PATCH", body: JSON.stringify(input) }),
+  deleteBudget: (id: string) => request<void>(`/api/v1/budgets/${id}`, { method: "DELETE" }),
+  setOpencostUrl: (cluster: string, url: string | null) =>
+    request<void>(`/api/v1/clusters/${encodeURIComponent(cluster)}/opencost`, { method: "PUT", body: JSON.stringify({ url }) }),
+  collect: () =>
+    request<{ items: { cluster: string; ok: boolean; stored?: number; error?: string }[] }>("/api/v1/costs/collect", {
+      method: "POST",
+      body: "{}",
+    }),
+};
+
+// ------------------------------------------------------------ upgrade policy
+
+export interface TeamUpgradePolicy {
+  orgUnitId: string;
+  kind: OrgUnitKind;
+  company: { policy: UpgradePolicy; overridable: UpgradePolicyField[]; isDefault: boolean };
+  layer: UpgradePolicyLayer | null;
+  effective: EffectiveUpgradePolicy;
+  updatedBy: string | null;
+  updatedAt: string | null;
+}
+
+export interface ProjectUpgradePolicy extends EffectiveUpgradePolicy {
+  layers: { company: { policy: UpgradePolicy; overridable: UpgradePolicyField[] }; team?: UpgradePolicyLayer; project?: UpgradePolicyLayer };
+  updatedBy: string | null;
+  updatedAt: string | null;
+}
+
+export interface RenovateConfig {
+  path: string;
+  content: string;
+  requiredStatusChecks: { key: string; description: string }[];
+  policy: UpgradePolicy;
+  violations: EffectiveUpgradePolicy["violations"];
+}
+
+export const upgradeApi = {
+  team: (teamId: string) => request<TeamUpgradePolicy>(`/api/v1/org-units/${teamId}/upgrade-policy`),
+  saveTeam: (teamId: string, layer: UpgradePolicyLayer) =>
+    request<unknown>(`/api/v1/org-units/${teamId}/upgrade-policy`, { method: "PUT", body: JSON.stringify(layer) }),
+  resetTeam: (teamId: string) => request<void>(`/api/v1/org-units/${teamId}/upgrade-policy`, { method: "DELETE" }),
+  project: (projectId: string) => request<ProjectUpgradePolicy>(`/api/v1/projects/${projectId}/upgrade-policy`),
+  saveProject: (projectId: string, layer: UpgradePolicyLayer) =>
+    request<ProjectUpgradePolicy>(`/api/v1/projects/${projectId}/upgrade-policy`, { method: "PUT", body: JSON.stringify(layer) }),
+  resetProject: (projectId: string) => request<void>(`/api/v1/projects/${projectId}/upgrade-policy`, { method: "DELETE" }),
+  renovateConfig: (projectId: string) => request<RenovateConfig>(`/api/v1/projects/${projectId}/renovate-config`),
+};
+
+// ------------------------------------------------------------ auto-teardown
+
+export interface LifecycleReason {
+  kind: "idle" | "renewal";
+  dueAt: string;
+  idleSince?: string;
+  lastRenewedAt?: string;
+  source?: string;
+}
+
+export interface LifecycleEnvironment {
+  tier: EnvironmentTier;
+  deployed: boolean;
+  state: "active" | "warning" | "hibernated";
+  hibernatedAt: string | null;
+  hibernatesOn: string | null;
+  reason: string | null;
+  verdict: { state: "active" | "warning" | "due"; reasons: LifecycleReason[]; nextDueAt?: string; note?: string };
+}
+
+export interface ProjectLifecycle {
+  renewal: {
+    enabled: boolean;
+    everyDays: number;
+    tiers: EnvironmentTier[];
+    dueAt: string | null;
+    last: { renewedBy: string; renewedAt: string; note: string | null } | null;
+  };
+  warnDays: number;
+  idle: Record<EnvironmentTier, { idleEnabled: boolean; idleDays: number }>;
+  environments: LifecycleEnvironment[];
+}
+
+export type SweepAction = { project: string; tier: string; action: "warned" | "hibernated" | "cleared" | "failed"; dueAt?: string; reason?: string; error?: string };
+
+export const lifecycleApi = {
+  policy: () => request<{ policy: LifecyclePolicy; isDefault: boolean }>("/api/v1/admin/lifecycle-policy"),
+  savePolicy: (policy: LifecyclePolicy) =>
+    request<{ policy: LifecyclePolicy }>("/api/v1/admin/lifecycle-policy", { method: "PUT", body: JSON.stringify(policy) }),
+  resetPolicy: () => request<void>("/api/v1/admin/lifecycle-policy", { method: "DELETE" }),
+  sweep: () => request<{ actions: SweepAction[] }>("/api/v1/admin/lifecycle/sweep", { method: "POST", body: "{}" }),
+  project: (projectId: string) => request<ProjectLifecycle>(`/api/v1/projects/${projectId}/lifecycle`),
+  renew: (projectId: string, note?: string) =>
+    request<{ woken: EnvironmentTier[]; nextDueAt: string | null }>(`/api/v1/projects/${projectId}/renew`, {
+      method: "POST",
+      body: JSON.stringify(note ? { note } : {}),
+    }),
+  wake: (projectId: string, tier: EnvironmentTier) =>
+    request<{ commit: { sha: string } }>(`/api/v1/projects/${projectId}/environments/${tier}/wake`, { method: "POST", body: "{}" }),
+};
+
+// ---------------------------------------------------------------- secret stores
+
+export interface SecretStoreView extends SecretStoreInput {
+  id: string;
+  createdBy: string;
+  updatedBy: string;
+  createdAt: string;
+  updatedAt: string;
+  /** kubectl command, with placeholder values, that creates the store's credentials Secret. */
+  credentialsCommand: string | null;
+}
+
+export interface ProjectSecretStores {
+  stores: SecretStoreSummary[];
+  example: string;
+  howTo: string;
+}
+
+export const secretsApi = {
+  providers: () => request<{ providers: SecretProviderSpec[]; namespace: string; chartVersion: string }>("/api/v1/secret-providers"),
+  stores: () => request<{ stores: SecretStoreView[]; namespace: string }>("/api/v1/secret-stores"),
+  create: (input: SecretStoreInputRaw) =>
+    request<SecretStoreView>("/api/v1/secret-stores", { method: "POST", body: JSON.stringify(input) }),
+  update: (id: string, input: SecretStoreInputRaw) =>
+    request<SecretStoreView>(`/api/v1/secret-stores/${id}`, { method: "PUT", body: JSON.stringify(input) }),
+  remove: (id: string) => request<void>(`/api/v1/secret-stores/${id}`, { method: "DELETE" }),
+  forProject: (projectId: string) => request<ProjectSecretStores>(`/api/v1/projects/${projectId}/secret-stores`),
+};
+
+// ---------------------------------------------------------------- connection map
+
+export type EnvironmentConnectionsView =
+  | { tier: EnvironmentTier; namespace: string; available: false; reason: "not_reporting" | "not_enabled"; observedAt?: string; stale?: boolean }
+  | (ConnectionMap & {
+      tier: EnvironmentTier;
+      available: true;
+      observedAt: string;
+      stale: boolean;
+      source: string;
+      live: boolean;
+      coverageHours: number;
+      truncated: boolean;
+    });
+
+export const connectionsApi = {
+  get: (projectId: string, tier: EnvironmentTier) =>
+    request<EnvironmentConnectionsView>(`/api/v1/projects/${projectId}/environments/${tier}/connections`),
+};

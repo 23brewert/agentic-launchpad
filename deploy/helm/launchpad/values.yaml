@@ -1,0 +1,231 @@
+# Agentic Launchpad. See docs/install.md for a walkthrough.
+#
+# Secrets are never set here. Create them first and point the chart at them
+# under `secrets`. PostgreSQL is external; CloudNativePG is the recommended way
+# to run it in the cluster.
+
+nameOverride: ""
+fullnameOverride: ""
+
+# Public URL of the portal, for example https://launchpad.example.com. Required.
+# OIDC redirects, OAuth issuer and links are built from it.
+appUrl: ""
+# Public MCP URL. Defaults to <appUrl>/mcp. OAuth tokens are bound to exactly this URL.
+mcpUrl: ""
+
+image:
+  # Images are <registry>/<repository prefix>/<component>:<tag>.
+  registry: ghcr.io
+  repositoryPrefix: 23brewert/agentic-launchpad
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Existing Secrets. Nothing secret is ever rendered from values.
+secrets:
+  # Connection URI for PostgreSQL. The `<cluster>-app` Secret that CloudNativePG
+  # creates works as is with key `uri`. Required.
+  database:
+    name: launchpad-database
+    key: uri
+  # 32 random bytes, base64 (openssl rand -base64 32). Seals sessions and tokens. Required.
+  secretKey:
+    name: launchpad-secret-key
+    key: LAUNCHPAD_SECRET_KEY
+  # Password of the built-in local admin (at least 14 characters). Optional:
+  # leave the name empty to skip creating the local admin.
+  adminPassword:
+    name: ""
+    key: LAUNCHPAD_ADMIN_PASSWORD
+  # OIDC client secret. Optional for public clients.
+  oidc:
+    name: ""
+    key: OIDC_CLIENT_SECRET
+  # Token that can write contents to the GitOps repository. Mounted as a file.
+  # Deploys answer 503 until gitops.repository and this are set.
+  gitops:
+    name: ""
+    key: token
+  # Incoming webhook URL (Slack, Teams or similar) for auto-teardown warnings. Optional.
+  notifyWebhook:
+    name: ""
+    key: url
+
+auth:
+  # Send cookies only over https. Keep true unless the portal is served over plain http.
+  cookieSecure: true
+  sessionHours: 12
+  # Built-in local admin for first setup and break-glass access (MFA enforced).
+  localLogin: true
+  adminEmail: ""
+  # IdP group whose members become platform admins.
+  adminGroup: ""
+  # Allow agents to identify with a Client ID Metadata Document URL.
+  oauthMetadataDocuments: true
+
+oidc:
+  # Leave the issuer empty to use local sign-in only.
+  issuer: ""
+  clientId: ""
+  scopes: openid profile email
+  groupsClaim: groups
+  # Defaults to <appUrl>/auth/callback.
+  redirectUri: ""
+
+gitops:
+  # Repository Fleet watches, as owner/name.
+  repository: ""
+  branch: main
+  # GitHub Enterprise Server API base, for example https://github.example.com/api/v3.
+  apiUrl: ""
+  # URL Fleet clones, when it differs from the GitHub URL.
+  fleetRepoUrl: ""
+
+# Allowed catalog images, by kind and version (see docs/deploy.md). Rendered as JSON.
+catalogImages: {}
+
+gates:
+  # Evidence older than this is collected again before a promotion.
+  evidenceMaxAgeHours: 24
+
+# Spend and budgets from OpenCost (see docs/costs.md). Each cluster's OpenCost URL is set
+# on the cluster in the portal. The API needs network access to those URLs.
+lifecycle:
+  # How often auto-teardown looks for idle or unrenewed environments, in minutes. 0 turns it off.
+  # The policy is set in the portal under Admin > Auto-teardown and is off for prod by default.
+  sweepMinutes: 60
+
+# Secret stores (Admin, Secret stores) render ClusterSecretStores whose credentials live in this
+# namespace on every workload cluster, where the External Secrets Operator runs.
+externalSecrets:
+  namespace: external-secrets
+
+costs:
+  # How often the API reads OpenCost, in minutes. 0 turns collection off.
+  collectMinutes: 60
+  # ISO 4217 currency OpenCost reports in.
+  currency: USD
+  # Spread idle cluster capacity over workloads (OpenCost shareIdle).
+  shareIdle: false
+
+# Example organization and projects for a demo install. Keep false for real installs.
+demoData: false
+
+# Extra environment variables for the API, for example LAUNCHPAD_BRAND_NAME.
+# Use valueFrom for anything secret.
+extraEnv: []
+
+serviceAccount:
+  create: true
+  # Defaults to the release's full name.
+  name: ""
+  annotations: {}
+
+# Pod and container security settings for every component. They meet the
+# restricted Pod Security Standard.
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []
+priorityClassName: ""
+
+api:
+  replicas: 2
+  # Trust X-Forwarded-For from the ingress controller (one hop), so rate limits and the
+  # audit log see real client addresses. Empty disables it.
+  trustProxy: "1"
+  # Defaults to <registry>/<repositoryPrefix>/api.
+  image: {}
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: "1", memory: 512Mi }
+  pdb:
+    enabled: true
+    minAvailable: 1
+
+worker:
+  enabled: true
+  replicas: 1
+  image: {}
+  pollSeconds: 5
+  # Verifier trust policy (packages/verifier/README.md), rendered to a ConfigMap.
+  # Set existingConfigMap (key verifier.json) to manage it yourself instead.
+  existingConfigMap: ""
+  verifierConfig:
+    trust:
+      - kind: keyless
+        identityRegexp: "^https://github\\.com/example-org/.+/\\.github/workflows/.+@refs/heads/main$"
+        issuer: https://token.actions.githubusercontent.com
+    scanner: trivy
+    policies:
+      dirs: [/etc/launchpad/policies/gates]
+  # Scanner databases and cosign's cache. Lost on restart unless you mount a volume.
+  cacheSizeLimit: 4Gi
+  resources:
+    requests: { cpu: 250m, memory: 1Gi }
+    limits: { cpu: "2", memory: 4Gi }
+
+mcp:
+  enabled: true
+  replicas: 2
+  image: {}
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { cpu: 500m, memory: 256Mi }
+  pdb:
+    enabled: true
+    minAvailable: 1
+
+web:
+  enabled: true
+  replicas: 2
+  image: {}
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { cpu: 200m, memory: 128Mi }
+  pdb:
+    enabled: true
+    minAvailable: 1
+
+ingress:
+  enabled: true
+  # RKE2 ships Traefik as the default ingress controller for new clusters.
+  # Use "nginx" for clusters that still run ingress-nginx.
+  className: traefik
+  annotations: {}
+  # Every host serves the portal and routes /api, /auth, /oauth, /.well-known
+  # and /mcp to the API and MCP server.
+  hosts:
+    - launchpad.example.com
+  tls: []
+  #  - secretName: launchpad-tls
+  #    hosts: [launchpad.example.com]
+
+networkPolicy:
+  enabled: true
+  # Where the ingress controller runs. RKE2 runs Traefik and ingress-nginx in kube-system.
+  ingressController:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: kube-system
+    podSelector: {}
+  # Extra ingress sources for the API, for example a monitoring namespace.
+  extraApiIngress: []
+  # Egress is open by default: the API calls the IdP, PostgreSQL and the GitOps
+  # host, and the worker pulls from any registry the org uses. List egress rules
+  # here to restrict it; DNS is always allowed when this is set.
+  egress: []

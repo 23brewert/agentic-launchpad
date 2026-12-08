@@ -1,7 +1,11 @@
 import { useState } from "react";
-import { ApiError, api, type Cluster } from "../api.js";
+import { ApiError, api, type Cluster, costApi } from "../api.js";
 import { formatDateTime } from "../lib/model.js";
+import { navigate } from "../lib/router.js";
 import { Badge, EmptyState, Field, FormDialog, LoadError, Loading, PageHeader, type Tone, useLoad } from "../lib/ui.js";
+
+import { CommandBlock } from "./ClusterWizard.js";
+import { rotateCommands } from "./clusterInstall.js";
 
 const STALE_AFTER_MS = 5 * 60 * 1000;
 
@@ -13,62 +17,45 @@ export function clusterState(cluster: Pick<Cluster, "lastReportAt">, now = Date.
 }
 
 function TokenNotice({ cluster, token, onClose }: { cluster: string; token: string; onClose: () => void }) {
-  const [copied, setCopied] = useState(false);
   return (
     <FormDialog
-      title={`Agent token for ${cluster}`}
-      description="Copy it now. Launchpad keeps only a hash, so it cannot be shown again. Rotating issues a new one and the old one stops working."
+      title={`New agent token for ${cluster}`}
+      description="Copy it now. Launchpad keeps only a hash, so it cannot be shown again. The old token has stopped working."
       submitLabel="Done"
       onClose={onClose}
       onSubmit={async () => onClose()}
     >
-      <pre className="secret mono token">{token}</pre>
-      <div className="row">
-        <button type="button" className="button button-small" onClick={() => void navigator.clipboard.writeText(token).then(() => setCopied(true))}>
-          {copied ? "Copied" : "Copy token"}
-        </button>
-      </div>
-      <p className="hint">
-        Store it as the cluster agent's token secret, as described in docs/deploy.md. The agent then reports every environment's
-        status here.
-      </p>
+      <CommandBlock command={rotateCommands(token)} />
+      <p className="hint">Run this with kubectl pointed at {cluster}. The agent restarts with the new token and reports again within a minute.</p>
     </FormDialog>
   );
 }
 
-function AddClusterDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (name: string, token: string) => void }) {
-  const [name, setName] = useState("");
-  const [baseDomain, setBaseDomain] = useState("");
-  const [ingressClassName, setIngressClassName] = useState("");
+type Dialog =
+  | { kind: "token"; cluster: string; token: string }
+  | { kind: "rotate"; cluster: string }
+  | { kind: "opencost"; cluster: string; url: string };
+
+/** Where the API reads this cluster's costs. Empty clears it. */
+function OpencostDialog(props: { cluster: string; url: string; onClose: () => void; onDone: () => void }) {
+  const [url, setUrl] = useState(props.url);
   return (
     <FormDialog
-      title="Register cluster"
-      description="Adds a cluster that projects can be placed on. You get a token for its cluster agent next."
-      submitLabel="Register cluster"
-      onClose={onClose}
+      title={`OpenCost for ${props.cluster}`}
+      description="The API reads daily cost per namespace from this OpenCost API and attributes it to project environments placed on this cluster. See docs/costs.md for installing OpenCost."
+      submitLabel="Save"
+      onClose={props.onClose}
       onSubmit={async () => {
-        const result = await api.createCluster({
-          name: name.trim(),
-          baseDomain: baseDomain.trim(),
-          ...(ingressClassName.trim() ? { ingressClassName: ingressClassName.trim() } : {}),
-        });
-        onCreated(result.cluster.name, result.token);
+        await costApi.setOpencostUrl(props.cluster, url.trim() || null);
+        props.onDone();
       }}
     >
-      <Field label="Name" htmlFor="c-name" hint="The name in Rancher and Fleet, for example rke2-dev.">
-        <input id="c-name" className="mono" required pattern="[a-z0-9]([\-a-z0-9]{0,61}[a-z0-9])?" value={name} onChange={(e) => setName(e.target.value)} />
-      </Field>
-      <Field label="Base domain" htmlFor="c-domain" hint="Apps get URLs under it, such as web-checkout-api-dev.apps.example.com.">
-        <input id="c-domain" className="mono" required placeholder="apps.example.com" value={baseDomain} onChange={(e) => setBaseDomain(e.target.value)} />
-      </Field>
-      <Field label="Ingress class" htmlFor="c-ingress" hint="Optional. Leave empty to use the cluster default.">
-        <input id="c-ingress" className="mono" maxLength={63} value={ingressClassName} onChange={(e) => setIngressClassName(e.target.value)} />
+      <Field label="OpenCost API URL" htmlFor="opencost-url" hint="Reachable from the Launchpad API, for example http://opencost.example.internal:9003. Leave empty to stop collecting.">
+        <input id="opencost-url" type="url" className="mono" value={url} onChange={(e) => setUrl(e.target.value)} />
       </Field>
     </FormDialog>
   );
 }
-
-type Dialog = { kind: "add" } | { kind: "token"; cluster: string; token: string } | { kind: "rotate"; cluster: string };
 
 export function ClustersPage() {
   const [load, reload] = useLoad(() =>
@@ -91,8 +78,8 @@ export function ClustersPage() {
         actions={
           load.state === "ready" &&
           load.data !== "unavailable" && (
-            <button type="button" className="button button-primary" onClick={() => setDialog({ kind: "add" })}>
-              Register cluster
+            <button type="button" className="button button-primary" onClick={() => navigate("/admin/clusters/new")}>
+              Add a cluster
             </button>
           )
         }
@@ -110,12 +97,12 @@ export function ClustersPage() {
             <EmptyState
               title="No clusters yet"
               action={
-                <button type="button" className="button" onClick={() => setDialog({ kind: "add" })}>
-                  Register cluster
+                <button type="button" className="button" onClick={() => navigate("/admin/clusters/new")}>
+                  Add a cluster
                 </button>
               }
             >
-              Register your RKE2 cluster, install the agent with its token, then place project environments on it from each project page.
+              Add a GKE, EKS, AKS, RKE2 or other Kubernetes cluster. A guide walks you through installing the agent, then you place project environments on it from each project page.
             </EmptyState>
           ) : (
             <div className="table-scroll">
@@ -127,6 +114,7 @@ export function ClustersPage() {
                     <th>Agent</th>
                     <th>Last report</th>
                     <th>Status</th>
+                    <th>Costs</th>
                     <th>
                       <span className="visually-hidden">Actions</span>
                     </th>
@@ -147,7 +135,15 @@ export function ClustersPage() {
                         <td>
                           <Badge tone={state.tone}>{state.label}</Badge>
                         </td>
+                        <td className="muted">{c.opencostUrl ? <span className="mono">{c.opencostUrl}</span> : "Not collected"}</td>
                         <td className="actions">
+                          <button
+                            type="button"
+                            className="button button-small"
+                            onClick={() => setDialog({ kind: "opencost", cluster: c.name, url: c.opencostUrl ?? "" })}
+                          >
+                            OpenCost
+                          </button>{" "}
                           <button type="button" className="button button-small" onClick={() => setDialog({ kind: "rotate", cluster: c.name })}>
                             Rotate token
                           </button>
@@ -162,15 +158,6 @@ export function ClustersPage() {
         </section>
       )}
 
-      {dialog?.kind === "add" && (
-        <AddClusterDialog
-          onClose={() => setDialog(undefined)}
-          onCreated={(cluster, token) => {
-            setDialog({ kind: "token", cluster, token });
-            reload();
-          }}
-        />
-      )}
       {dialog?.kind === "rotate" && (
         <FormDialog
           title={`Rotate the agent token for ${dialog.cluster}`}
@@ -185,6 +172,17 @@ export function ClustersPage() {
         >
           {null}
         </FormDialog>
+      )}
+      {dialog?.kind === "opencost" && (
+        <OpencostDialog
+          cluster={dialog.cluster}
+          url={dialog.url}
+          onClose={() => setDialog(undefined)}
+          onDone={() => {
+            setDialog(undefined);
+            reload();
+          }}
+        />
       )}
       {dialog?.kind === "token" && <TokenNotice cluster={dialog.cluster} token={dialog.token} onClose={() => setDialog(undefined)} />}
     </main>

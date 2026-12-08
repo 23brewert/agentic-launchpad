@@ -13,15 +13,19 @@ import {
   type DeployRepository,
   DomainError,
   type GatesRepository,
+  type LifecycleRepository,
+  type SecretStoreRepository,
   type OAuthRepository,
   type RbacRepository,
   type Repository,
   type Resource,
   type SettingsRepository,
+  type UpgradePolicyRepository,
 } from "@launchpad/db";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { type AuthOptions, registerAuth } from "./auth/plugin.js";
 import { registerGateRoutes } from "./gates/routes.js";
+import { runtimeStatusSource } from "./gates/runtime.js";
 import { createGateService } from "./gates/service.js";
 import { canonicalResource, registerOAuthServer } from "./oauth/server.js";
 import { registerPortalRoutes } from "./portal-routes.js";
@@ -29,9 +33,13 @@ import { registerComplianceRoutes } from "./compliance-routes.js";
 import { AGENT_STATUS_PATH, registerClusterRoutes } from "./routes/clusters.js";
 import type { GitOpsWriter } from "./deploy/gitops.js";
 import { registerDeployRoutes } from "./deploy/routes.js";
+import { registerLifecycleRoutes } from "./lifecycle/routes.js";
+import { registerSecretRoutes } from "./secrets/routes.js";
 import type { RenderContext } from "@launchpad/deploy";
 import { effectiveBranding, registerSettingsRoutes } from "./settings-routes.js";
 import type { z } from "zod";
+import { type CostOptions, registerCostRoutes } from "./costs/routes.js";
+import { effectiveUpgradePolicy, registerUpgradePolicyRoutes, renovateConfigResponse } from "./upgrade-policy-routes.js";
 
 export interface AppOptions {
   repo: Repository;
@@ -50,6 +58,8 @@ export interface AppOptions {
   /** Used to fetch client metadata documents; tests pass a stub. */
   fetch?: typeof fetch;
   logger?: boolean;
+  /** Fastify trustProxy: true, a hop count, or trusted addresses/CIDRs. Set it behind an ingress so rate limits see real clients. */
+  trustProxy?: boolean | number | string;
   branding?: Branding;
   /** Public URL agents use to reach the MCP server. Defaults to /mcp on the app URL. */
   mcpUrl?: string;
@@ -57,6 +67,23 @@ export interface AppOptions {
   gates?: GatesRepository;
   /** Evidence older than this is collected again before a promotion. Default 24 hours. */
   evidenceMaxAgeHours?: number;
+  /** Auto-teardown state. The routes are left out when unset. */
+  lifecycle?: LifecycleRepository;
+  /** Posts auto-teardown warnings, for example to a chat incoming webhook. */
+  notify?: (text: string) => Promise<void>;
+  /** Spend and budgets from OpenCost. The routes are left out when unset. */
+  costs?: CostOptions;
+  /** Team and project upgrade policy overrides; the routes, Renovate config and compromised-package gate need it. */
+  upgradePolicies?: UpgradePolicyRepository;
+  /** Secret stores (External Secrets Operator). The routes are left out when unset. */
+  secretStores?: SecretStoreRepository;
+  /** Namespace the External Secrets Operator runs in on every cluster. Default external-secrets. */
+  secretsNamespace?: string;
+}
+
+/** The effective upgrade policy per project, for the gate service. */
+export function upgradePolicySource(policies: UpgradePolicyRepository) {
+  return async (projectId: string) => (await effectiveUpgradePolicy(policies, projectId)).policy;
 }
 
 function actorOf(request: FastifyRequest): Actor {
@@ -89,7 +116,16 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     await rbac.auditDenied(actorOf(request), action, resource);
     throw new ForbiddenError(action);
   }
-  const app = Fastify({ logger: options.logger ?? false });
+  async function can(request: FastifyRequest, action: Action, resource: Resource): Promise<boolean> {
+    const principal = request.principal!;
+    return rbac.can({ userId: principal.userId, groups: principal.groups }, action, resource);
+  }
+  const hops = options.trustProxy;
+  const app = Fastify({
+    logger: options.logger ?? false,
+    // A hop count trusts that many proxies in front of the API.
+    trustProxy: typeof hops === "number" ? (_address: string, hop: number) => hop < hops : (hops ?? false),
+  });
 
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof ForbiddenError) {
@@ -204,11 +240,23 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   if (options.gates) {
     const service = createGateService(options.gates, {
       evidenceMaxAgeMs: (options.evidenceMaxAgeHours ?? 24) * 3_600_000,
+      runtimeStatus: runtimeStatusSource(repo, options.clusters),
+      ...(options.upgradePolicies && { upgradePolicy: upgradePolicySource(options.upgradePolicies) }),
     });
     registerGateRoutes(app, { repo, gates: options.gates, service, authorize, actorOf });
   }
   registerPortalRoutes(app, { repo, rbac, authorize, actorOf });
-  registerComplianceRoutes(app, { ...(options.gates ? { gates: options.gates } : {}) });
+  const policies = options.upgradePolicies;
+  registerComplianceRoutes(app, {
+    ...(options.gates ? { gates: options.gates } : {}),
+    ...(policies && {
+      renovateConfigFor: async (request: FastifyRequest, projectId: string) => {
+        if (!(await repo.getProject(projectId))) return undefined;
+        await authorize(request, "project.read", { type: "project", id: projectId });
+        return renovateConfigResponse(await effectiveUpgradePolicy(policies, projectId)).config;
+      },
+    }),
+  });
   registerClusterRoutes(app, { repo, clusters: options.clusters, authorize, actorOf });
   registerDeployRoutes(app, {
     repo,
@@ -216,10 +264,37 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     deploys: options.deploys,
     ...(options.gitops ? { gitops: options.gitops } : {}),
     ...(options.catalogImages ? { catalogImages: options.catalogImages } : {}),
+    ...(options.lifecycle ? { lifecycle: options.lifecycle } : {}),
+    ...(options.secretStores ? { secretStores: options.secretStores } : {}),
+    ...(options.secretsNamespace ? { secretsNamespace: options.secretsNamespace } : {}),
     authorize,
     actorOf,
   });
   registerSettingsRoutes(app, { repo, settings: options.settings, envBranding: branding, authorize, actorOf });
+  if (options.costs) registerCostRoutes(app, { repo, rbac, costs: options.costs, authorize, actorOf });
+  if (options.lifecycle) {
+    registerLifecycleRoutes(app, {
+      repo,
+      lifecycle: options.lifecycle,
+      settings: options.settings,
+      ...(options.gitops ? { gitops: options.gitops } : {}),
+      ...(options.notify ? { notify: options.notify } : {}),
+      appUrl: options.auth.appUrl,
+      authorize,
+      actorOf,
+    });
+  }
+  if (policies) registerUpgradePolicyRoutes(app, { repo, policies, authorize, actorOf });
+  if (options.secretStores) {
+    registerSecretRoutes(app, {
+      repo,
+      stores: options.secretStores,
+      ...(options.secretsNamespace ? { namespace: options.secretsNamespace } : {}),
+      authorize,
+      can,
+      actorOf,
+    });
+  }
 
   return app;
 }

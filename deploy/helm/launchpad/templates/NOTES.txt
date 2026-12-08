@@ -1,0 +1,14 @@
+Launchpad {{ .Chart.AppVersion }} is installed in namespace {{ .Release.Namespace }}.
+
+Portal: {{ include "launchpad.appUrl" . }}
+MCP server for agents: {{ include "launchpad.mcpUrl" . }}
+
+Check the rollout:
+  kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
+
+The API applies database migrations on start. When the API is ready, sign in
+and register each workload cluster under Admin > Clusters > Add a cluster.
+{{- if not .Values.secrets.gitops.name }}
+
+Deploys answer 503 until gitops.repository and secrets.gitops are set.
+{{- end }}
