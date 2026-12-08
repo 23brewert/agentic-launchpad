@@ -247,6 +247,38 @@ export const roleBindings = pgTable(
   ],
 );
 
+/**
+ * Kubernetes clusters that run project environments. Each runs the cluster
+ * agent, which authenticates with a token whose SHA-256 is stored here.
+ */
+export const clusters = pgTable("clusters", {
+  /** Name in Launchpad and Fleet, for example rke2-dev. Environments refer to it. */
+  name: text("name").primaryKey(),
+  baseDomain: text("base_domain").notNull(),
+  ingressClassName: text("ingress_class_name"),
+  tokenHash: text("token_hash").notNull().unique(),
+  agentVersion: text("agent_version"),
+  lastReportAt: timestamp("last_report_at", { withTimezone: true }),
+  createdBy: text("created_by").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const environmentPhase = pgEnum("environment_phase", ["ready", "progressing", "degraded"]);
+
+/** The latest status the cluster agent reported for each environment. */
+export const environmentStatus = pgTable("environment_status", {
+  environmentId: uuid("environment_id")
+    .primaryKey()
+    .references(() => environments.id, { onDelete: "cascade" }),
+  clusterName: text("cluster_name")
+    .notNull()
+    .references(() => clusters.name, { onDelete: "cascade" }),
+  phase: environmentPhase("phase").notNull(),
+  /** EnvironmentStatus from @launchpad/deploy, as the agent sent it. */
+  report: jsonb("report").$type<Record<string, unknown>>().notNull(),
+  observedAt: timestamp("observed_at", { withTimezone: true }).notNull(),
+  receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+});
 // ------------------------------------------------------------------- gates
 
 export const thresholdScope = pgEnum("threshold_scope", ["company", "team", "project"]);

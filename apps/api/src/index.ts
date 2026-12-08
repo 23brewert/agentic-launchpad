@@ -2,6 +2,7 @@ import { brandingFromEnv } from "@launchpad/core";
 import {
   connect,
   createAuthRepository,
+  createClusterRepository,
   createGatesRepository,
   createOAuthRepository,
   createRbacRepository,
@@ -69,6 +70,7 @@ const app = await buildApp({
   logger: true,
   repo,
   rbac,
+  clusters: createClusterRepository(db),
   settings,
   gates,
   evidenceMaxAgeHours: Number(env.LAUNCHPAD_GATE_EVIDENCE_MAX_AGE_HOURS ?? 24),

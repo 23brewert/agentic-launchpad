@@ -19,6 +19,7 @@
     "@fastify/rate-limit": "^11.3.0",
     "@launchpad/core": "workspace:*",
     "@launchpad/db": "workspace:*",
+    "@launchpad/deploy": "workspace:*",
     "@launchpad/verifier": "workspace:*",
     "@node-rs/argon2": "^2.2.2",
     "fastify": "^5.12.8",

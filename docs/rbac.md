@@ -31,14 +31,15 @@ Scopes inherit downward: global covers everything, a company covers its departme
 | `org.manage` | `PUT /api/v1/admin/upgrade-policy` | The company |
 | `cost_center.manage` | `POST /api/v1/cost-centers` | The owning unit |
 | `project.create` | `POST /api/v1/projects` | The team |
-| `project.read` | `GET /api/v1/projects`, `GET /api/v1/projects/:id`, `GET /api/v1/projects/:id/role-bindings`, image, gate, threshold and waiver reads | The project (the list shows only readable projects) |
-| `project.update` | Project changes (coming) | The project |
+| `project.read` | `GET /api/v1/projects`, `GET /api/v1/projects/:id`, `GET /api/v1/projects/:id/role-bindings`, `GET /api/v1/projects/:id/environments`, image, gate, threshold and waiver reads | The project (the list shows only readable projects) |
+| `project.update` | `PUT /api/v1/projects/:id/environments/:tier/cluster` (placement); other project changes coming | The project |
 | `project.deploy` | Image registration, re-verification, promotion to dev, test and stage, waiver requests | The project |
 | `promotion.approve` | `POST /api/v1/projects/:id/promotions` to prod | The project |
 | `waiver.manage` | Waiver approve, reject, revoke (never your own request) | The project |
 | `threshold.manage` | `PUT` thresholds on the company, a team or a project | That org unit or project |
 | `base_image.manage` | `POST`, `PUT`, `DELETE /api/v1/admin/base-images` | Global |
 | `role_binding.manage` | `GET`, `POST`, `DELETE /api/v1/role-bindings` | The binding's scope (listing needs global) |
+| `cluster.manage` | `GET`, `POST /api/v1/clusters`, `POST /api/v1/clusters/:name/token` | Global (platform admins only) |
 | `audit.read` | `GET /api/v1/audit` | The company |
 
 Listing org units, cost centers and the base image allowlist is open to any signed-in user, so pickers can show the org tree and builds can pick an approved base. `GET /api/v1/me/bindings` returns the caller's own bindings (direct and through groups), so the portal shows only what they can use. `GET /api/v1/admin/upgrade-policy` and `GET /api/v1/admin/registry-mirrors` are also open to any signed-in user, so agents and build templates can follow them.
