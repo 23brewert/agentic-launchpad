@@ -141,7 +141,27 @@ export const ImageEvidence = z.object({
     })
     .optional(),
   baseImage: z.object({ ref: z.string().optional(), digest: Digest.optional() }).default({}),
-  /** Results from the org's policy engine (OPA/Kyverno), one per rule. */
+  /**
+   * The image's OCI config, for platform policies. Environment variable names
+   * only: values can hold secrets and are never stored.
+   */
+  config: z
+    .object({
+      user: z.string().optional(),
+      os: z.string().optional(),
+      architecture: z.string().optional(),
+      exposedPorts: z.array(z.string()).default([]),
+      envNames: z.array(z.string()).default([]),
+      labels: z.record(z.string(), z.string()).default({}),
+      entrypoint: z.array(z.string()).default([]),
+      cmd: z.array(z.string()).default([]),
+      healthcheck: z.boolean().default(false),
+    })
+    .optional(),
+  /**
+   * Policy results, one per rule. Ids starting with `kyverno/` come from the
+   * platform's own Kyverno run; the rest are attested by CI.
+   */
   policy: z
     .array(
       z.object({

@@ -44,8 +44,14 @@ export const VerifierConfig = z.object({
       trivy: z.string().default("trivy"),
       grype: z.string().default("grype"),
       crane: z.string().default("crane"),
+      kyverno: z.string().default("kyverno"),
     })
-    .default({ cosign: "cosign", syft: "syft", trivy: "trivy", grype: "grype", crane: "crane" }),
+    .default({ cosign: "cosign", syft: "syft", trivy: "trivy", grype: "grype", crane: "crane", kyverno: "kyverno" }),
+  /**
+   * Directories of Kyverno ValidatingPolicies (evaluation mode JSON) the
+   * platform runs against every image. Empty means no platform policies.
+   */
+  policies: z.object({ dirs: z.array(z.string().min(1)).default([]) }).default({ dirs: [] }),
   timeouts: z
     .object({ verifyMs: z.number().int().positive().default(120_000), scanMs: z.number().int().positive().default(900_000) })
     .default({ verifyMs: 120_000, scanMs: 900_000 }),

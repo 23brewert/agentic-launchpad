@@ -11,6 +11,16 @@ The platform never builds application images. Developers build them on their mac
 
 `GET /api/v1/projects/:id/images/:imageId/gates/:tier` previews a tier's gate without promoting, so agents can fix problems before they ask.
 
+## Running the worker
+
+The worker ships as its own image, built from `apps/api/worker.Dockerfile`: Node 26 plus cosign, syft, grype, trivy and crane, compiled from source with every module checked against the Go checksum database. It runs as uid 10001 and needs `DATABASE_URL` and `LAUNCHPAD_VERIFIER_CONFIG` (a trust policy file, see `packages/verifier/README.md`). Mount a volume at `/home/launchpad/.cache` to keep scanner databases between restarts, and point `TRIVY_DB_REPOSITORY` at a mirror in air-gapped clusters. Run as many replicas as needed; evaluations are claimed with `SKIP LOCKED`.
+
+```sh
+docker build -f apps/api/worker.Dockerfile -t launchpad-gate-worker .
+```
+
+CI builds the image on every pull request and checks that each tool runs in it.
+
 ## Checks
 
 | Check | Category | Fact |
@@ -26,6 +36,22 @@ The platform never builds application images. Developers build them on their mac
 | `policy:<id>` | any | results from the policy attestation |
 
 A key with an `@tier` suffix, such as `security.vulns.critical@prod`, applies only to that tier and wins over the unscoped key. A threshold with no matching evidence fails.
+
+## Platform policies (Kyverno)
+
+Besides what CI attests, the worker runs the organization's own Kyverno `ValidatingPolicy` resources with `evaluation.mode: JSON` against an `ImageGateSubject` document it builds from verified facts: the project's slug and repository, the image's OCI config (user, ports, labels, entrypoint, and environment variable names only, never values), signature, provenance, SBOM packages with licenses, vulnerability counts and base image. Each policy becomes a check named `policy:kyverno/<policy name>`; its category comes from the annotation `gates.launchpad/category` (`quality`, `security` or `reliability`, default security). If Kyverno cannot run, the check `policy:kyverno/engine` fails, so the gate fails closed. CI attestations cannot report results under the `kyverno/` prefix; the verifier drops them.
+
+Point the verifier at policy directories with `"policies": {"dirs": ["/etc/launchpad/policies/gates"]}`. The worker image ships these defaults in that directory:
+
+| Policy | Category | Rule |
+| --- | --- | --- |
+| `image-runs-as-non-root` | security | `USER` is set and is not root or 0 |
+| `no-secrets-in-image-env` | security | no `ENV` name looks like a password, token or key |
+| `built-from-project-repo` | security | verified provenance names the project's repository |
+| `image-has-source-label` | quality | `org.opencontainers.image.source` label is set |
+| `no-denied-licenses` | quality | no SBOM package is AGPL-3.0 or SSPL-1.0 (edit the list for your legal policy) |
+
+Sample subjects that pass and fail every default policy are in `policies/gates/tests`; CI runs Kyverno on both. The same policies language is what Kyverno enforces at admission in clusters, so one team writes both.
 
 ## Thresholds
 

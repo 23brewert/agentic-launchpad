@@ -9,6 +9,7 @@ import {
 } from "@launchpad/core";
 import {
   type Actor,
+  type ClusterRepository,
   DomainError,
   type GatesRepository,
   type OAuthRepository,
@@ -24,12 +25,14 @@ import { createGateService } from "./gates/service.js";
 import { canonicalResource, registerOAuthServer } from "./oauth/server.js";
 import { registerPortalRoutes } from "./portal-routes.js";
 import { registerComplianceRoutes } from "./compliance-routes.js";
+import { AGENT_STATUS_PATH, registerClusterRoutes } from "./routes/clusters.js";
 import { effectiveBranding, registerSettingsRoutes } from "./settings-routes.js";
 import type { z } from "zod";
 
 export interface AppOptions {
   repo: Repository;
   rbac: RbacRepository;
+  clusters: ClusterRepository;
   settings: SettingsRepository;
   auth: Omit<AuthOptions, "publicPaths" | "oauthRepo" | "mcpResource">;
   oauthRepo: OAuthRepository;
@@ -99,6 +102,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     oauthRepo: options.oauthRepo,
     mcpResource,
     publicPaths: ["/api/v1/branding"],
+    publicPatterns: [AGENT_STATUS_PATH],
   });
   await registerOAuthServer(app, {
     oauthRepo: options.oauthRepo,
@@ -196,6 +200,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   }
   registerPortalRoutes(app, { repo, rbac, authorize, actorOf });
   registerComplianceRoutes(app, { ...(options.gates ? { gates: options.gates } : {}) });
+  registerClusterRoutes(app, { repo, clusters: options.clusters, authorize, actorOf });
   registerSettingsRoutes(app, { repo, settings: options.settings, envBranding: branding, authorize, actorOf });
 
   return app;
