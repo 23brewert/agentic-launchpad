@@ -397,6 +397,7 @@ a.button {
 }
 
 .code-block {
+  min-width: 0;
   margin: 0;
   border: 1px solid var(--lp-bd);
   border-radius: var(--lp-radius-input);
@@ -1476,4 +1477,59 @@ select.input {
   white-space: pre-wrap;
   word-break: break-all;
   font-size: var(--lp-text-small);
+}
+
+.wizard-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--lp-space-2) var(--lp-space-5);
+  margin: 0 0 var(--lp-space-4);
+  padding: 0;
+  list-style: none;
+  color: var(--lp-tx2);
+  font-size: var(--lp-text-small);
+}
+
+.wizard-steps li {
+  display: flex;
+  align-items: center;
+  gap: var(--lp-space-2);
+}
+
+.wizard-step-number {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--lp-bd);
+  border-radius: 50%;
+  font-variant-numeric: tabular-nums;
+}
+
+.wizard-steps li[aria-current="step"] {
+  color: var(--lp-tx);
+  font-weight: 600;
+}
+
+.wizard-steps li[aria-current="step"] .wizard-step-number,
+.wizard-steps li[data-done] .wizard-step-number {
+  border-color: var(--lp-ac);
+  background: var(--lp-ac);
+  color: #FFFFFF;
+}
+
+.wizard-actions {
+  padding-top: var(--lp-space-2);
+}
+
+.wizard-manifest {
+  max-height: 360px;
+  overflow: auto;
+  font-size: var(--lp-text-small);
+  letter-spacing: normal;
+}
+
+.dialog .code-block pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

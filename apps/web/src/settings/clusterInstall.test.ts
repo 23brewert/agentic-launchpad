@@ -1,0 +1,87 @@
+import { describe, expect, it } from "vitest";
+import { agentManifest, CLUSTER_NAME, installCommands, manifestFileName, PROVIDERS, provider, rotateCommands } from "./clusterInstall.js";
+
+const manifest = agentManifest({ cluster: "gke-prod", apiUrl: "https://launchpad.example.com/", token: "lp_ca_secret123" });
+
+describe("cluster agent install manifest", () => {
+  it("contains the namespace, role, token secret and agent in apply order", () => {
+    const kinds = [...manifest.matchAll(/^kind: (\w+)$/gm)].map((m) => m[1]);
+    expect(kinds).toEqual(["Namespace", "ServiceAccount", "ClusterRole", "ClusterRoleBinding", "Secret", "Deployment"]);
+    expect(manifest.split(/^---$/m)).toHaveLength(6);
+  });
+
+  it("points the agent at this cluster and Launchpad", () => {
+    expect(manifest).toMatch(/name: LAUNCHPAD_CLUSTER_NAME\n\s+value: "gke-prod"/);
+    expect(manifest).toMatch(/name: LAUNCHPAD_API_URL\n\s+value: "https:\/\/launchpad.example.com"\n/);
+    expect(manifest).not.toContain("rke2-dev");
+  });
+
+  it("stores the token in the secret the agent mounts", () => {
+    expect(manifest).toMatch(/name: cluster-agent-token\n\s+namespace: launchpad-system\ntype: Opaque\nstringData:\n\s+token: "lp_ca_secret123"/);
+    expect(manifest).toContain("secretName: cluster-agent-token");
+    expect(manifest.match(/lp_ca_secret123/g)).toHaveLength(1);
+  });
+
+  it("drops the manual-install comments from the agent manifest", () => {
+    expect(manifest).not.toContain("create secret generic");
+  });
+
+  it("keeps the agent least privileged", () => {
+    expect(manifest).toContain("pod-security.kubernetes.io/enforce: restricted");
+    expect(manifest).not.toMatch(/verbs: \[.*\b(update|patch|delete|\*)\b/);
+  });
+});
+
+describe("providers", () => {
+  it("covers GKE, EKS, AKS, RKE2 and other clusters", () => {
+    expect(PROVIDERS.map((p) => p.id)).toEqual(["rke2", "gke", "eks", "aks", "other"]);
+    expect(PROVIDERS.map((p) => p.ingressClass)).toEqual(["traefik", "gce", "alb", "webapprouting.kubernetes.azure.com", ""]);
+  });
+
+  it("fills provider commands from the details", () => {
+    const gke = provider("gke").connect({ project: "acme-prod", location: "europe-west1" }, "gke-prod").map((c) => c.code).join("\n");
+    expect(gke).toContain("gcloud container clusters get-credentials gke-prod");
+    expect(gke).toContain("--location=europe-west1");
+    expect(gke).toContain("--project=acme-prod");
+
+    const eks = provider("eks").connect({ region: "us-east-1" }, "eks-dev").map((c) => c.code).join("\n");
+    expect(eks).toContain("aws eks update-kubeconfig --region us-east-1 --name eks-dev");
+    expect(eks).toContain("AmazonEKSClusterAdminPolicy");
+    expect(eks).toContain("--access-scope type=cluster");
+
+    const aks = provider("aks").connect({ resourceGroup: "rg-apps" }, "aks-dev").map((c) => c.code).join("\n");
+    expect(aks).toContain("az aks get-credentials --resource-group rg-apps --name aks-dev");
+    expect(aks).toContain("kubelogin convert-kubeconfig -l azurecli");
+
+    expect(provider("rke2").connect({}, "rke2-dev")[0]!.code).toContain("/etc/rancher/rke2/rke2.yaml");
+  });
+
+  it("leaves placeholders when details are missing", () => {
+    const eks = provider("eks").connect({}, "eks-dev").map((c) => c.code).join("\n");
+    expect(eks).toContain("--region REGION");
+    expect(eks).toContain("arn:aws:iam::ACCOUNT_ID:role/ROLE_NAME");
+  });
+
+  it("tells every provider to import the cluster into Rancher for Fleet", () => {
+    for (const p of PROVIDERS) expect(p.prerequisites.join(" ")).toContain("Rancher");
+  });
+});
+
+describe("commands", () => {
+  it("applies and then removes the manifest file", () => {
+    expect(manifestFileName("rke2-dev")).toBe("launchpad-agent-rke2-dev.yaml");
+    expect(installCommands("rke2-dev")[0]!.code).toBe("kubectl apply -f launchpad-agent-rke2-dev.yaml\nrm launchpad-agent-rke2-dev.yaml");
+  });
+
+  it("replaces the token in place on rotation", () => {
+    const code = rotateCommands("lp_ca_new").code;
+    expect(code).toContain('--from-literal=token="lp_ca_new" --dry-run=client -o yaml | kubectl apply -f -');
+    expect(code).toContain("rollout restart deployment/cluster-agent");
+  });
+
+  it("accepts only DNS label cluster names", () => {
+    expect(CLUSTER_NAME.test("rke2-dev")).toBe(true);
+    expect(CLUSTER_NAME.test("RKE2")).toBe(false);
+    expect(CLUSTER_NAME.test("-dev")).toBe(false);
+  });
+});

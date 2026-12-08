@@ -91,7 +91,14 @@ GitRepo in `fleet-local` watch `fleet/gitrepos`.
 
 ## Registering a cluster
 
-A platform admin registers each cluster and gets its agent token once:
+The easiest way is the portal: **Admin > Clusters > Add a cluster** walks a
+platform admin through GKE, EKS, AKS, RKE2 on premises or any other cluster. It
+lists the provider's prerequisites and kubectl access commands, registers the
+cluster, hands over one manifest (namespace, RBAC, token secret and agent) to
+`kubectl apply`, and waits until the agent's first report arrives. Cloud clusters
+must also be imported into Rancher under the same name so Fleet can deploy to them.
+
+With the API instead, a platform admin registers each cluster and gets its agent token once:
 
 ```sh
 curl -X POST https://launchpad.example.com/api/v1/clusters \
