@@ -1,0 +1,50 @@
+{
+    "apiVersion": "launchpad/v1alpha1",
+    "kind": "ImageGateSubject",
+    "project": {
+        "slug": "orders",
+        "repoUrl": "https://github.com/acme/orders"
+    },
+    "image": {
+        "ref": "ghcr.io/acme/orders@sha256:x",
+        "digest": "sha256:x",
+        "config": {
+            "user": "10001:10001",
+            "exposedPorts": [
+                "8080/tcp"
+            ],
+            "envNames": [
+                "PATH",
+                "NODE_ENV"
+            ],
+            "labels": {
+                "org.opencontainers.image.source": "https://github.com/acme/orders"
+            },
+            "entrypoint": [],
+            "cmd": [],
+            "healthcheck": false
+        },
+        "baseImage": {}
+    },
+    "signature": {
+        "verified": true
+    },
+    "provenance": {
+        "verified": true,
+        "origin": "ci",
+        "sourceRepo": "git+https://github.com/acme/orders@refs/heads/main"
+    },
+    "sbom": {
+        "present": true,
+        "packages": [
+            {
+                "name": "express",
+                "version": "5.1.0",
+                "licenses": [
+                    "MIT"
+                ]
+            }
+        ]
+    },
+    "vulnerabilities": null
+}

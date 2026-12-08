@@ -224,6 +224,15 @@ export function createGatesRepository(db: Database) {
       return row;
     },
 
+    /** What platform policies need to know about the project an image belongs to. */
+    async getProjectRef(projectId: string): Promise<{ slug: string; repoUrl: string } | undefined> {
+      const [row] = await db
+        .select({ slug: projects.slug, repoUrl: projects.repoUrl })
+        .from(projects)
+        .where(eq(projects.id, projectId));
+      return row;
+    },
+
     async saveEvidence(imageId: string, evidence: Record<string, unknown>, at: Date): Promise<void> {
       await db.update(images).set({ evidence, evidenceAt: at }).where(eq(images.id, imageId));
     },

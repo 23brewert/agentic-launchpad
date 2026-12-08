@@ -1,0 +1,23 @@
+# The image must name a non-root user. Kubernetes runs pods with
+# runAsNonRoot, and a numeric USER lets it prove that before start.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: image-runs-as-non-root
+  annotations:
+    gates.launchpad/category: security
+    policies.kyverno.io/description: The image sets a USER other than root.
+spec:
+  evaluation:
+    mode: JSON
+  matchConditions:
+    - name: gate-subject
+      expression: "has(object.kind) && object.kind == 'ImageGateSubject'"
+  validations:
+    - expression: >-
+        object.image.config != null && has(object.image.config.user) &&
+        !(object.image.config.user.split(':')[0] in ['', 'root', '0'])
+      messageExpression: >-
+        object.image.config == null
+        ? 'the image config could not be read, so its user is unknown'
+        : 'the image runs as root: set USER to a non-root user, ideally numeric (for example USER 10001)'

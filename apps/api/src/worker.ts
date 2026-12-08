@@ -6,7 +6,7 @@ import { createGateService } from "./gates/service.js";
 
 /**
  * The gate worker: drains queued image evaluations. It runs cosign, syft and
- * trivy or grype, so it ships in the verifier image (packages/verifier/Dockerfile)
+ * trivy or grype, so it ships in its own image (apps/api/worker.Dockerfile)
  * and scales out by running more replicas; the queue uses SKIP LOCKED.
  */
 function required(name: string): string {
@@ -33,7 +33,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
 const log = (message: string) => console.log(JSON.stringify({ at: new Date().toISOString(), msg: message }));
 log("gate worker started");
 while (!stopping) {
-  const worked = await service.runNext((ref) => collectEvidence(ref, config), log).catch((error: unknown) => {
+  const worked = await service.runNext((ref, context) => collectEvidence(ref, config, undefined, undefined, context), log).catch((error: unknown) => {
     log(`worker error: ${(error as Error).message}`);
     return false;
   });

@@ -12,7 +12,10 @@ import {
 import { type Actor, type GatesRepository, type ImageRow, toBaseImageRule, toWaiver } from "@launchpad/db";
 
 /** Collects evidence for a digest-pinned image; @launchpad/verifier in production. */
-export type EvidenceCollector = (ref: string) => Promise<{ evidence: ImageEvidence; warnings: string[] }>;
+export type EvidenceCollector = (
+  ref: string,
+  context: { project?: { slug: string; repoUrl: string } },
+) => Promise<{ evidence: ImageEvidence; warnings: string[] }>;
 
 export interface GateServiceOptions {
   /** Evidence older than this is collected again before a promotion. */
@@ -84,7 +87,8 @@ export function createGateService(gates: GatesRepository, options: GateServiceOp
       return true;
     }
     try {
-      const { evidence, warnings } = await collect(image.ref);
+      const project = await gates.getProjectRef(image.projectId);
+      const { evidence, warnings } = await collect(image.ref, project ? { project } : {});
       for (const warning of warnings) log(`${image.digest}: ${warning}`);
       await gates.saveEvidence(image.id, evidence, now());
       const evaluated = (await evaluate({ ...image, evidence, evidenceAt: now() }, job.tier))!;

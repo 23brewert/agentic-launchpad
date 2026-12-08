@@ -39,8 +39,12 @@ function evidence(overrides: Partial<ImageEvidence> = {}): ImageEvidence {
   };
 }
 
+let lastContext: Parameters<EvidenceCollector>[1] | undefined;
 function collector(ev: ImageEvidence): EvidenceCollector {
-  return async () => ({ evidence: ev, warnings: [] });
+  return async (_ref, context) => {
+    lastContext = context;
+    return { evidence: ev, warnings: [] };
+  };
 }
 
 async function drain(ev: ImageEvidence) {
@@ -134,6 +138,15 @@ describe("image registration", () => {
     const again = await call(admin, "POST", `/api/v1/projects/${projectId}/images`, { ref: REF });
     expect(again.status).toBe(200);
     expect(again.body.image.id).toBe(imageId);
+  });
+
+  it("gives the verifier the project's repository and blocks on platform policy failures", async () => {
+    const imageId = await registerAndVerify(
+      evidence({ policy: [{ id: "kyverno/image-runs-as-non-root", category: "security", passed: false, message: "runs as root" }] }),
+    );
+    expect(lastContext).toEqual({ project: { slug: "orders", repoUrl: "https://github.com/acme/orders" } });
+    const detail = await call(admin, "GET", `/api/v1/projects/${projectId}/images/${imageId}`);
+    expect(detail.body.promotions[0]).toMatchObject({ outcome: "blocked", blocking: ["policy:kyverno/image-runs-as-non-root"] });
   });
 
   it("blocks dev when the base image is not approved", async () => {
