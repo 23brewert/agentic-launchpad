@@ -76,6 +76,10 @@ auth:
   # Send cookies only over https. Keep true unless the portal is served over plain http.
   cookieSecure: true
   sessionHours: 12
+  # Sign a browser session out after this many minutes without activity. 0 turns it off.
+  sessionIdleMinutes: 60
+  # API requests per minute for each user, per API replica. 0 turns it off.
+  rateLimitPerMinute: 600
   # Built-in local admin for first setup and break-glass access (MFA enforced).
   localLogin: true
   adminEmail: ""

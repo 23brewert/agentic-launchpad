@@ -162,6 +162,21 @@ export function createClusterRepository(db: Database) {
       });
     },
 
+    /** The latest status of every environment on one cluster. */
+    async statusForCluster(clusterName: string): Promise<EnvironmentStatusRow[]> {
+      return db
+        .select({
+          environmentId: environmentStatus.environmentId,
+          clusterName: environmentStatus.clusterName,
+          phase: environmentStatus.phase,
+          report: environmentStatus.report,
+          observedAt: environmentStatus.observedAt,
+          receivedAt: environmentStatus.receivedAt,
+        })
+        .from(environmentStatus)
+        .where(eq(environmentStatus.clusterName, clusterName));
+    },
+
     async statusForProject(projectId: string): Promise<EnvironmentStatusRow[]> {
       return db
         .select({

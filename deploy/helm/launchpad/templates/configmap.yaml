@@ -10,6 +10,8 @@ data:
   LAUNCHPAD_MCP_URL: {{ include "launchpad.mcpUrl" . | quote }}
   LAUNCHPAD_COOKIE_SECURE: {{ .Values.auth.cookieSecure | quote }}
   LAUNCHPAD_SESSION_HOURS: {{ .Values.auth.sessionHours | quote }}
+  LAUNCHPAD_SESSION_IDLE_MINUTES: {{ .Values.auth.sessionIdleMinutes | quote }}
+  LAUNCHPAD_RATE_LIMIT_PER_MINUTE: {{ .Values.auth.rateLimitPerMinute | quote }}
   LAUNCHPAD_LOCAL_LOGIN: {{ .Values.auth.localLogin | quote }}
   LAUNCHPAD_OAUTH_METADATA_DOCUMENTS: {{ .Values.auth.oauthMetadataDocuments | quote }}
   LAUNCHPAD_DEMO_DATA: {{ .Values.demoData | quote }}

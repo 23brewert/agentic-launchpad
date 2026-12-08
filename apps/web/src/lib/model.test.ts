@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { OrgUnit, RoleBinding } from "../api.js";
 import { defaultCostCenter } from "../projects/NewProjectPage.js";
 import { canCreateProjects, repoLabel } from "../projects/ProjectsPage.js";
-import { buildOrgTree, scopeLabel, slugify, unitPath, unitsManagedBy } from "./model.js";
+import { buildOrgTree, canManageAgents, canReadAudit, scopeLabel, slugify, unitPath, unitsManagedBy } from "./model.js";
 
 const at = "2026-12-08T00:00:00.000Z";
 const unit = (id: string, kind: OrgUnit["kind"], name: string, parentId: string | null): OrgUnit => ({
@@ -72,5 +72,17 @@ describe("org model", () => {
     ];
     expect(defaultCostCenter(units, ccs, "pay")).toBe("CC-ENG");
     expect(defaultCostCenter(units, ccs.slice(0, 1), "pay")).toBe("CC-CO");
+  });
+});
+
+describe("agent and audit access", () => {
+  it("lets platform and security admins manage agents", () => {
+    expect(canManageAgents([{ role: "security_admin", scopeType: "global" }])).toBe(true);
+    expect(canManageAgents([{ role: "platform_admin", scopeType: "global" }])).toBe(true);
+    expect(canManageAgents([{ role: "org_unit_admin", scopeType: "org_unit" }])).toBe(false);
+  });
+  it("shows the audit log to global readers", () => {
+    expect(canReadAudit([{ role: "viewer", scopeType: "global" }])).toBe(true);
+    expect(canReadAudit([{ role: "developer", scopeType: "project" }])).toBe(false);
   });
 });

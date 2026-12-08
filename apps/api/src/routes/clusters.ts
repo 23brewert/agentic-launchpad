@@ -1,5 +1,5 @@
 import { type Action, agentCompatibility, buildConnectionMap, EnvironmentTier, LAUNCHPAD_VERSION } from "@launchpad/core";
-import type { Actor, CapacityRepository, ClusterRepository, Repository, Resource, SettingsRepository } from "@launchpad/db";
+import type { Actor, CapacityRepository, ClusterRepository, GuardrailsRepository, Repository, Resource, SettingsRepository } from "@launchpad/db";
 import { ClusterStatusReport, type EnvironmentStatus } from "@launchpad/deploy";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -17,6 +17,8 @@ export interface ClusterRouteDeps {
   /** Capacity, components and placement checks. Left out, reports keep only environments. */
   capacity?: CapacityRepository;
   settings?: SettingsRepository;
+  /** Inputs a person must still set, shown on each environment. */
+  guardrails?: GuardrailsRepository;
 }
 
 /** The agent's status route checks its own bearer token instead of a user session. */
@@ -184,8 +186,14 @@ export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDe
           const cluster = env.clusterId ? await clusters.getCluster(env.clusterId) : undefined;
           const row = statuses.get(env.id);
           const report = row?.report as EnvironmentStatus | undefined;
+          const inputs = deps.guardrails ? await deps.guardrails.listInputs(env.id) : [];
+          const secrets = report?.secrets ?? [];
           return {
             tier: env.tier,
+            // Values a person has to provide before the environment works:
+            // store values the cluster could not read, and unset inputs.
+            waitingForSecrets: secrets.some((x) => !x.ready),
+            inputsMissing: inputs.filter((i) => i.value === null).map((i) => ({ name: i.name, description: i.description, example: i.example })),
             namespace: env.namespace,
             cluster: cluster ? { name: cluster.name, baseDomain: cluster.baseDomain } : null,
             status:
@@ -198,6 +206,7 @@ export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDe
                     urls: report.urls ?? {},
                     services: report.services ?? [],
                     dependencies: report.dependencies ?? [],
+                    secrets,
                     ...(report.traffic && { traffic: report.traffic }),
                     ...(report.runtime && { runtime: report.runtime }),
                     ...(report.connections && {

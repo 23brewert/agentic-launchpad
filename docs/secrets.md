@@ -76,6 +76,56 @@ services:
 - Deploying fails with a clear message when the project cannot use the store in that tier.
 - The operator refreshes values on the store's interval (default one hour). Pods read env vars at start, so restart a deployment to pick up a rotated value.
 
+## Waiting for secret values
+
+Launchpad never reads secret values, so it cannot check a key before the first
+deploy. The cluster confirms instead:
+
+1. The cluster agent reads the `Ready` condition of every ExternalSecret in
+   each environment and reports it with the environment's status.
+2. While a secret cannot be read (for example `SecretSyncedError` because the
+   key does not exist yet), the project page shows **Waiting for secret
+   values** with the secret's name and the operator's message, and the
+   `environment.secrets_missing` alert fires. Its routes notify the project's
+   owners, so the person who must add the value hears about it.
+3. A deploy answer lists `secretsWaiting` when the last report showed missing
+   values, and the agent tells the user where to put them.
+4. Once the value is in the store, the operator syncs it on its next refresh
+   (or right away after `kubectl annotate externalsecret <name>
+   force-sync=$(date +%s) --overwrite`), the agent reports it ready and the
+   alert resolves.
+
+The alert's default thresholds: warning at 1 missing secret, no critical. Change
+them like any other alert threshold.
+
+## Inputs: values a person sets
+
+Some settings are not credentials but still only a person knows them, such as
+an account id a partner assigned to each environment. Declare them as inputs
+instead of hard-coding them, and Launchpad asks for them:
+
+```yaml
+inputs:
+  - name: partner-account
+    description: Account id the payment partner gave this environment
+    example: acct_123
+    tiers: [stage, prod]       # optional; default every tier
+services:
+  - name: api
+    inputEnv:
+      PARTNER_ACCOUNT: partner-account
+```
+
+- The first deploy to a tier without the values is refused with
+  `inputs_required` and a link; the project page shows a form for them.
+- Only a person can set inputs (`PUT /api/v1/projects/:id/environments/:tier/inputs`,
+  `project.deploy`). Agents can read them with `get_environment_inputs`.
+- Inputs are stored in Launchpad's database and rendered into the manifests in
+  Git, so they must not be credentials. Names that look like credentials are
+  rejected; use `secrets` for those.
+- Setting an input is audited as `environment.inputs.set` with the names, not
+  the values.
+
 ## Agents
 
 Agents call `list_secret_stores` with the project id. It returns each store's name, provider, tiers, key prefix per tier, a key hint and a `launchpad.yaml` example, but no server URLs or sign-in details. The agent declares the secret and tells the person where to put the value. No tool reads or writes a value.

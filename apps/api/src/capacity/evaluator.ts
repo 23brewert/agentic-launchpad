@@ -13,6 +13,7 @@ import {
   observeAgent,
   observeCapacity,
   observeComponents,
+  observeSecrets,
   severityFor,
   thresholdFor,
 } from "@launchpad/core";
@@ -103,6 +104,8 @@ export async function evaluateAlerts(deps: EvaluatorDeps, now = new Date()): Pro
         obs.push(...observeCapacity(cap.capacity as unknown as CapacitySnapshot));
         obs.push(...(await forecasts(deps, cluster.name, clusterEffective, now)));
       }
+      const statuses = await deps.clusters.statusForCluster(cluster.name);
+      obs.push(...observeSecrets(statuses.map((st) => st.report as { namespace: string; secrets?: { name: string; ready: boolean; message?: string }[] })));
       if (cap.components) {
         const notReady = Object.fromEntries(Object.entries(cap.notReadySince).map(([k, v]) => [k, new Date(v)]));
         obs.push(

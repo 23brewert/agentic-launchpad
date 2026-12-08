@@ -196,6 +196,17 @@ function networkPolicies(spec: LaunchpadSpec, ctx: RenderContext, ns: string): K
   return policies;
 }
 
+/** Env vars from inputs. Deploy checks first that every needed input is set; a gap here is a bug. Inputs not needed in this tier are left out. */
+function inputEnvVars(svc: Service, ctx: RenderContext, spec: LaunchpadSpec): EnvVar[] {
+  return Object.entries(svc.inputEnv).flatMap(([name, input]) => {
+    const def = spec.inputs.find((i) => i.name === input);
+    if (def?.tiers && !def.tiers.includes(ctx.tier)) return [];
+    const value = ctx.inputs?.[input];
+    if (value === undefined) throw new RenderError(`input "${input}" has no value for ${ctx.tier}; set it before deploying`);
+    return [{ name, value }];
+  });
+}
+
 function serviceObjects(
   svc: Service,
   ctx: RenderContext,
@@ -212,6 +223,7 @@ function serviceObjects(
     ...Object.entries(svc.env).map(([name, value]) => ({ name, value })),
     ...svc.uses.flatMap((dep) => connections[dep] ?? []),
     ...secretEnvVars(svc, spec),
+    ...inputEnvVars(svc, ctx, spec),
     ...(svc.trustCA
       ? [
           { name: "NODE_EXTRA_CA_CERTS", value: `${CA_BUNDLE_MOUNT}/ca.crt` },

@@ -36,6 +36,8 @@ export interface AuthOptions {
   appUrl: string;
   cookieSecure: boolean;
   sessionHours: number;
+  /** Sign a browser session out after this many minutes without a request. 0 turns it off. Default 60. */
+  sessionIdleMinutes?: number;
   /** Paths under /api that stay public (exact match). */
   publicPaths: string[];
   /** Paths under /api that skip session auth because the route checks its own credential. */
@@ -128,6 +130,15 @@ export async function registerAuth(app: FastifyInstance, options: AuthOptions): 
     if (!found || !complete) {
       return reply.code(401).send({ error: "unauthenticated" });
     }
+    const idleMs = (options.sessionIdleMinutes ?? 60) * 60_000;
+    const lastSeen = (found.session.lastSeenAt ?? found.session.createdAt).getTime();
+    const now = Date.now();
+    if (idleMs > 0 && now - lastSeen > idleMs) {
+      await authRepo.revokeSession(found.session.tokenHash);
+      void reply.clearCookie(SESSION_COOKIE, cookieBase);
+      return reply.code(401).send({ error: "session_idle", message: "signed out after a period without activity" });
+    }
+    if (now - lastSeen > 60_000) await authRepo.touchSession(found.session.tokenHash, new Date(now));
     request.principal = {
       userId: found.user.id,
       email: found.user.email,
@@ -235,6 +246,16 @@ export async function registerAuth(app: FastifyInstance, options: AuthOptions): 
     if (token) await authRepo.revokeSession(sha256(token));
     void reply.clearCookie(SESSION_COOKIE, cookieBase);
     return { ok: true };
+  });
+
+  // Ends every browser session of the signed-in user, on every device.
+  app.post("/auth/logout-all", async (request, reply) => {
+    const found = await loadSession(request);
+    if (!found) return reply.code(401).send({ error: "unauthenticated" });
+    const ended = await authRepo.revokeUserSessions(found.user.id);
+    await authRepo.auditAuth({ actor: found.user.email, action: "logout.all", decision: "allow", detail: { sessions: ended } });
+    void reply.clearCookie(SESSION_COOKIE, cookieBase);
+    return { ok: true, sessions: ended };
   });
 
   app.get("/api/v1/me", async (request) => request.principal);

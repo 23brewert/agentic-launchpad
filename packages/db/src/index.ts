@@ -14,3 +14,5 @@ export * from "./upgrade-policy-repository.js";
 export * from "./lifecycle-repository.js";
 export * from "./secret-store-repository.js";
 export * from "./capacity-repository.js";
+export * from "./audit-repository.js";
+export * from "./guardrails-repository.js";

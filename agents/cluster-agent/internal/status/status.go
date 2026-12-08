@@ -68,6 +68,55 @@ type Environment struct {
 	Runtime *runtime.Runtime `json:"runtime,omitempty"`
 	// Connections is the connection map from Hubble Relay, when enabled.
 	Connections *flows.Connections `json:"connections,omitempty"`
+	// Secrets is the sync state of each ExternalSecret, so the control plane
+	// can say which secret values are missing from the store.
+	Secrets []SecretStatus `json:"secrets,omitempty"`
+}
+
+// SecretStatus is one ExternalSecret rendered from launchpad.yaml secrets.
+type SecretStatus struct {
+	Name  string `json:"name"`
+	Ready bool   `json:"ready"`
+	// Reason is the ExternalSecret Ready condition's reason, such as
+	// SecretSyncedError when a key is missing from the store.
+	Reason  string `json:"reason,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
+var externalSecretsGVR = schema.GroupVersionResource{Group: "external-secrets.io", Version: "v1", Resource: "externalsecrets"}
+
+// secretStatuses reads the namespace's ExternalSecrets. Clusters without the
+// operator report none.
+func (c *Collector) secretStatuses(ctx context.Context, ns string) ([]SecretStatus, error) {
+	list, err := c.Dynamic.Resource(externalSecretsGVR).Namespace(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("listing externalsecrets in %s: %w", ns, err)
+	}
+	out := make([]SecretStatus, 0, len(list.Items))
+	for i := range list.Items {
+		obj := &list.Items[i]
+		st := SecretStatus{Name: obj.GetName(), Reason: "Pending"}
+		conds, _, _ := unstructured.NestedSlice(obj.Object, "status", "conditions")
+		for _, raw := range conds {
+			cond, ok := raw.(map[string]any)
+			if !ok || cond["type"] != "Ready" {
+				continue
+			}
+			st.Ready = cond["status"] == "True"
+			st.Reason, _ = cond["reason"].(string)
+			msg, _ := cond["message"].(string)
+			if len(msg) > 300 {
+				msg = msg[:300]
+			}
+			st.Message = msg
+		}
+		out = append(out, st)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
 }
 
 // Service is one Deployment rendered from launchpad.yaml.
@@ -215,6 +264,11 @@ func (c *Collector) environment(ctx context.Context, ns corev1.Namespace) (Envir
 			}
 		}
 	}
+	secrets, err := c.secretStatuses(ctx, ns.Name)
+	if err != nil {
+		return env, err
+	}
+	env.Secrets = secrets
 	sort.Slice(env.Services, func(i, j int) bool { return env.Services[i].Name < env.Services[j].Name })
 	sort.Slice(env.Dependencies, func(i, j int) bool { return env.Dependencies[i].Name < env.Dependencies[j].Name })
 	env.Phase = phase(env)

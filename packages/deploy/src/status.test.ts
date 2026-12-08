@@ -41,6 +41,7 @@ describe("ClusterStatusReport", () => {
     expect(parsed.capacity?.pools[0]?.largestNode.cpu).toBe(7800);
     expect(parsed.capacity?.storageClasses[0]?.backendSource).toBe("longhorn");
     expect(parsed.components?.distribution).toBe("rke2");
+    expect(env.secrets?.map((x) => `${x.name}:${x.ready}`)).toEqual(["db-credentials:true", "stripe:false"]);
     expect(env.connections?.items.map((c) => `${c.from.name}->${c.to.name}:${c.port}`)).toEqual(["traefik->web:8080", "web->api.payments.example:443"]);
   });
 

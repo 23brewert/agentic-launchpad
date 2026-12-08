@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
+  bigint,
   bigserial,
   check,
   date,
@@ -10,6 +11,7 @@ import {
   jsonb,
   numeric,
   pgEnum,
+  primaryKey,
   pgTable,
   text,
   timestamp,
@@ -97,8 +99,20 @@ export const auditEvents = pgTable(
     resourceId: text("resource_id"),
     decision: decision("decision").notNull(),
     detail: jsonb("detail").$type<Record<string, unknown>>().notNull().default({}),
+    /**
+     * Hash chain, set by a database trigger on insert in chain_seq order:
+     * hash = sha256 of the previous row's hash and this row's fields. Rows written before the
+     * chain existed have none. A trigger also refuses updates and deletes.
+     */
+    chainSeq: bigint("chain_seq", { mode: "number" }),
+    prevHash: text("prev_hash"),
+    hash: text("hash"),
   },
-  (t) => [index("audit_events_resource_idx").on(t.resourceType, t.resourceId), index("audit_events_at_idx").on(t.at)],
+  (t) => [
+    index("audit_events_resource_idx").on(t.resourceType, t.resourceId),
+    index("audit_events_at_idx").on(t.at),
+    uniqueIndex("audit_events_chain_seq_idx").on(t.chainSeq),
+  ],
 );
 
 export const userSource = pgEnum("user_source", ["oidc", "local"]);
@@ -140,6 +154,8 @@ export const sessions = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    /** Last request on this session, for the idle timeout. Updated at most once a minute. */
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
   },
   (t) => [index("sessions_user_idx").on(t.userId)],
 );
@@ -797,4 +813,57 @@ export const placementReservations = pgTable(
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   },
   (t) => [index("placement_reservations_cluster_idx").on(t.clusterName, t.expiresAt)],
+);
+
+/**
+ * An environment's launchpad.yaml inputs. A deploy that needs one records it
+ * here without a value; a person then sets the value. Never set by agents.
+ */
+export const environmentInputs = pgTable(
+  "environment_inputs",
+  {
+    environmentId: uuid("environment_id")
+      .notNull()
+      .references(() => environments.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    description: text("description"),
+    example: text("example"),
+    /** Null until a person sets it. */
+    value: text("value"),
+    setBy: text("set_by"),
+    setAt: timestamp("set_at", { withTimezone: true }),
+    requestedAt: timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.environmentId, t.name] })],
+);
+
+export const agentApprovalState = pgEnum("agent_approval_state", ["pending", "approved", "rejected", "expired", "executed", "failed"]);
+
+/**
+ * Actions an agent asked for that need a person first, such as a prod
+ * deploy. The person who approves runs the action under their own name.
+ */
+export const agentApprovals = pgTable(
+  "agent_approvals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    action: text("action").notNull(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    tier: environmentTier("tier").notNull(),
+    /** Who the agent acts for (user id) and which OAuth client it is. */
+    requestedBy: text("requested_by").notNull(),
+    clientId: text("client_id"),
+    request: jsonb("request").$type<Record<string, unknown>>().notNull(),
+    summary: text("summary").notNull(),
+    state: agentApprovalState("state").notNull().default("pending"),
+    decidedBy: text("decided_by"),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    reason: text("reason"),
+    result: jsonb("result").$type<Record<string, unknown>>(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("agent_approvals_state_idx").on(t.state, t.createdAt), index("agent_approvals_project_idx").on(t.projectId)],
 );
