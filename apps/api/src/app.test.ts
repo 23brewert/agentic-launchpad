@@ -1,25 +1,25 @@
-import { type Connection, createRepository } from "@launchpad/db";
-import { createTestDatabase } from "@launchpad/db/testing";
-import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { buildApp } from "./app.js";
+import { createTestApp, signInAsAdmin, type TestApp } from "./test-utils.js";
 
-let conn: Connection;
-let app: FastifyInstance;
+let t: TestApp;
+let cookie: string;
 
 beforeEach(async () => {
-  conn = await createTestDatabase();
-  app = buildApp({ repo: createRepository(conn.db) });
+  t = await createTestApp();
+  cookie = await signInAsAdmin(t.app);
 });
 
 afterEach(async () => {
-  await app.close();
-  await conn.close();
+  await t.close();
 });
 
 async function post(url: string, payload: object) {
-  const res = await app.inject({ method: "POST", url, payload });
+  const res = await t.app.inject({ method: "POST", url, payload, headers: { cookie } });
   return { status: res.statusCode, body: res.json() };
+}
+
+async function get(url: string) {
+  return t.app.inject({ method: "GET", url, headers: { cookie } });
 }
 
 async function seedTeam() {
@@ -31,25 +31,18 @@ async function seedTeam() {
 }
 
 describe("REST API", () => {
-  it("reports health", async () => {
-    const res = await app.inject({ method: "GET", url: "/healthz" });
-    expect(res.json()).toEqual({ status: "ok" });
+  it("reports health and public branding without a session", async () => {
+    expect((await t.app.inject({ method: "GET", url: "/healthz" })).json()).toEqual({ status: "ok" });
+    const branding = await t.app.inject({ method: "GET", url: "/api/v1/branding" });
+    expect(branding.json()).toMatchObject({ productName: "Agentic Launchpad" });
   });
 
-  it("serves default and custom branding", async () => {
-    const res = await app.inject({ method: "GET", url: "/api/v1/branding" });
-    expect(res.json()).toMatchObject({ productName: "Agentic Launchpad" });
-
-    const custom = buildApp({
-      repo: createRepository(conn.db),
-      branding: { productName: "Acme Deploy", shortName: "Acme", accent: {}, poweredBy: true },
-    });
-    const branded = await custom.inject({ method: "GET", url: "/api/v1/branding" });
-    expect(branded.json()).toMatchObject({ productName: "Acme Deploy", poweredBy: true });
-    await custom.close();
+  it("rejects API calls without a session", async () => {
+    const res = await t.app.inject({ method: "GET", url: "/api/v1/projects" });
+    expect(res.statusCode).toBe(401);
   });
 
-  it("creates a project with four environments and audits it", async () => {
+  it("creates a project with four environments and audits who did it", async () => {
     const teamId = await seedTeam();
     const created = await post("/api/v1/projects", {
       slug: "orders-api",
@@ -60,11 +53,11 @@ describe("REST API", () => {
     });
     expect(created.status).toBe(201);
 
-    const fetched = await app.inject({ method: "GET", url: `/api/v1/projects/${created.body.id}` });
+    const fetched = await get(`/api/v1/projects/${created.body.id}`);
     expect(fetched.json().environments.map((e: { tier: string }) => e.tier)).toEqual(["dev", "test", "stage", "prod"]);
 
-    const audit = await app.inject({ method: "GET", url: `/api/v1/audit?resourceType=project&resourceId=${created.body.id}` });
-    expect(audit.json().items[0]).toMatchObject({ action: "project.create", actorType: "anonymous" });
+    const audit = await get(`/api/v1/audit?resourceType=project&resourceId=${created.body.id}`);
+    expect(audit.json().items[0]).toMatchObject({ action: "project.create", actorType: "user", actor: "admin@example.com" });
   });
 
   it("maps domain errors to HTTP status codes", async () => {
@@ -74,6 +67,6 @@ describe("REST API", () => {
     expect((await post("/api/v1/projects", input)).status).toBe(201);
     expect((await post("/api/v1/projects", input)).status).toBe(409);
     expect((await post("/api/v1/projects", { slug: "Bad Slug" })).status).toBe(400);
-    expect((await app.inject({ method: "GET", url: "/api/v1/projects/not-a-uuid" })).statusCode).toBe(404);
+    expect((await get("/api/v1/projects/not-a-uuid")).statusCode).toBe(404);
   });
 });

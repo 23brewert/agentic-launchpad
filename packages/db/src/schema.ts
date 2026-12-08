@@ -94,3 +94,46 @@ export const auditEvents = pgTable(
   },
   (t) => [index("audit_events_resource_idx").on(t.resourceType, t.resourceId), index("audit_events_at_idx").on(t.at)],
 );
+
+export const userSource = pgEnum("user_source", ["oidc", "local"]);
+
+/** People who sign in. OIDC users are keyed by issuer + subject. */
+export const users = pgTable(
+  "users",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    source: userSource("source").notNull(),
+    issuer: text("issuer"),
+    subject: text("subject"),
+    email: text("email").notNull(),
+    name: text("name").notNull(),
+    groups: jsonb("groups").$type<string[]>().notNull().default([]),
+    passwordHash: text("password_hash"),
+    // AES-256-GCM encrypted with LAUNCHPAD_SECRET_KEY; never stored in clear.
+    totpSecret: text("totp_secret"),
+    totpConfirmedAt: timestamp("totp_confirmed_at", { withTimezone: true }),
+    disabled: timestamp("disabled_at", { withTimezone: true }),
+    lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("users_issuer_subject_idx").on(t.issuer, t.subject),
+    uniqueIndex("users_local_email_idx").on(t.email).where(sql`${t.source} = 'local'`),
+  ],
+);
+
+/** Server-side sessions. Only a SHA-256 of the cookie token is stored. */
+export const sessions = pgTable(
+  "sessions",
+  {
+    tokenHash: text("token_hash").primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    mfaVerified: timestamp("mfa_verified_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  (t) => [index("sessions_user_idx").on(t.userId)],
+);

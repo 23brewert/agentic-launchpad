@@ -1,0 +1,110 @@
+import { and, eq, gt, isNull } from "drizzle-orm";
+import type { Database } from "./client.js";
+import { auditEvents, sessions, users } from "./schema.js";
+
+export type User = typeof users.$inferSelect;
+export type Session = typeof sessions.$inferSelect;
+
+export function createAuthRepository(db: Database) {
+  return {
+    /** Creates or refreshes an OIDC user from verified ID token claims. */
+    async upsertOidcUser(input: {
+      issuer: string;
+      subject: string;
+      email: string;
+      name: string;
+      groups: string[];
+    }): Promise<User> {
+      const [row] = await db
+        .insert(users)
+        .values({ source: "oidc", ...input, lastLoginAt: new Date() })
+        .onConflictDoUpdate({
+          target: [users.issuer, users.subject],
+          set: { email: input.email, name: input.name, groups: input.groups, lastLoginAt: new Date() },
+        })
+        .returning();
+      return row!;
+    },
+
+    async findLocalUser(email: string): Promise<User | undefined> {
+      const [row] = await db
+        .select()
+        .from(users)
+        .where(and(eq(users.source, "local"), eq(users.email, email.toLowerCase())));
+      return row;
+    },
+
+    async createLocalUser(input: { email: string; name: string; passwordHash: string }): Promise<User> {
+      const [row] = await db
+        .insert(users)
+        .values({ source: "local", email: input.email.toLowerCase(), name: input.name, passwordHash: input.passwordHash })
+        .returning();
+      return row!;
+    },
+
+    async setTotpSecret(userId: string, encryptedSecret: string): Promise<void> {
+      await db.update(users).set({ totpSecret: encryptedSecret, totpConfirmedAt: null }).where(eq(users.id, userId));
+    },
+
+    async confirmTotp(userId: string): Promise<void> {
+      await db.update(users).set({ totpConfirmedAt: new Date() }).where(eq(users.id, userId));
+    },
+
+    async recordLogin(userId: string): Promise<void> {
+      await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, userId));
+    },
+
+    async createSession(input: { tokenHash: string; userId: string; expiresAt: Date; mfaVerified: boolean }) {
+      await db.insert(sessions).values({
+        tokenHash: input.tokenHash,
+        userId: input.userId,
+        expiresAt: input.expiresAt,
+        mfaVerified: input.mfaVerified ? new Date() : null,
+      });
+    },
+
+    /** Returns a live session and its user, or undefined if expired, revoked or disabled. */
+    async findSession(tokenHash: string): Promise<{ session: Session; user: User } | undefined> {
+      const [row] = await db
+        .select({ session: sessions, user: users })
+        .from(sessions)
+        .innerJoin(users, eq(sessions.userId, users.id))
+        .where(
+          and(
+            eq(sessions.tokenHash, tokenHash),
+            isNull(sessions.revokedAt),
+            gt(sessions.expiresAt, new Date()),
+            isNull(users.disabled),
+          ),
+        );
+      return row;
+    },
+
+    async markSessionMfa(tokenHash: string): Promise<void> {
+      await db.update(sessions).set({ mfaVerified: new Date() }).where(eq(sessions.tokenHash, tokenHash));
+    },
+
+    async revokeSession(tokenHash: string): Promise<void> {
+      await db.update(sessions).set({ revokedAt: new Date() }).where(eq(sessions.tokenHash, tokenHash));
+    },
+
+    async auditAuth(input: {
+      actor: string;
+      action: string;
+      decision: "allow" | "deny";
+      detail?: Record<string, unknown>;
+    }): Promise<void> {
+      await db.insert(auditEvents).values({
+        actorType: "user",
+        actor: input.actor,
+        action: input.action,
+        resourceType: "session",
+        resourceId: null,
+        decision: input.decision,
+        detail: input.detail ?? {},
+      });
+    },
+  };
+}
+
+export type AuthRepository = ReturnType<typeof createAuthRepository>;

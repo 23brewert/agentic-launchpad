@@ -1,19 +1,63 @@
 import { brandingFromEnv } from "@launchpad/core";
-import { connect, createRepository } from "@launchpad/db";
+import { connect, createAuthRepository, createRepository } from "@launchpad/db";
 import { buildApp } from "./app.js";
+import { Sealer } from "./auth/crypto.js";
+import { OidcProvider } from "./auth/oidc.js";
+import { ensureLocalAdmin } from "./auth/plugin.js";
 
-const databaseUrl = process.env.DATABASE_URL;
-if (!databaseUrl) throw new Error("DATABASE_URL is required");
+function required(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} is required`);
+  return value;
+}
 
-const port = Number(process.env.PORT ?? 8080);
-const host = process.env.HOST ?? "0.0.0.0";
+const env = process.env;
+const appUrl = required("LAUNCHPAD_APP_URL");
+const sealer = new Sealer(required("LAUNCHPAD_SECRET_KEY"));
+const { db, close } = await connect(required("DATABASE_URL"));
+const authRepo = createAuthRepository(db);
 
-const { db, close } = await connect(databaseUrl);
-const app = buildApp({ logger: true, repo: createRepository(db), branding: brandingFromEnv(process.env) });
+// OIDC is the primary sign-in: PingOne for businesses, authentik locally, or any OIDC provider.
+const oidc = env.OIDC_ISSUER
+  ? await OidcProvider.discover({
+      issuer: env.OIDC_ISSUER,
+      clientId: required("OIDC_CLIENT_ID"),
+      ...(env.OIDC_CLIENT_SECRET ? { clientSecret: env.OIDC_CLIENT_SECRET } : {}),
+      redirectUri: env.OIDC_REDIRECT_URI ?? new URL("/auth/callback", appUrl).href,
+      scopes: env.OIDC_SCOPES ?? "openid profile email",
+      groupsClaim: env.OIDC_GROUPS_CLAIM ?? "groups",
+      allowInsecure: env.OIDC_ALLOW_INSECURE === "true",
+    })
+  : undefined;
+
+if (env.OIDC_ALLOW_INSECURE === "true") {
+  console.warn("OIDC_ALLOW_INSECURE is set: accepting an http issuer. Local development only.");
+}
+
+// The built-in local admin is for first setup and break-glass access. MFA is enforced.
+const localLogin = env.LAUNCHPAD_LOCAL_LOGIN !== "false";
+if (localLogin && env.LAUNCHPAD_ADMIN_EMAIL && env.LAUNCHPAD_ADMIN_PASSWORD) {
+  await ensureLocalAdmin(authRepo, env.LAUNCHPAD_ADMIN_EMAIL, env.LAUNCHPAD_ADMIN_PASSWORD);
+}
+
+const app = await buildApp({
+  logger: true,
+  repo: createRepository(db),
+  branding: brandingFromEnv(env),
+  auth: {
+    authRepo,
+    sealer,
+    ...(oidc ? { oidc } : {}),
+    localLogin,
+    appUrl,
+    cookieSecure: env.LAUNCHPAD_COOKIE_SECURE !== "false",
+    sessionHours: Number(env.LAUNCHPAD_SESSION_HOURS ?? 12),
+  },
+});
 app.addHook("onClose", close);
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => void app.close());
 }
 
-await app.listen({ port, host });
+await app.listen({ port: Number(env.PORT ?? 8080), host: env.HOST ?? "0.0.0.0" });

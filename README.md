@@ -32,17 +32,24 @@ See [docs/architecture.md](docs/architecture.md) for the design and roadmap, and
 corepack enable
 pnpm install
 pnpm build
-docker compose up -d                 # PostgreSQL 19 on 127.0.0.1:5432
-cp .env.example .env
-DATABASE_URL=postgres://launchpad:launchpad-dev-only@127.0.0.1:5432/launchpad \
-  node apps/api/dist/index.js        # REST API on :8080, applies migrations on start
+docker compose up -d                 # PostgreSQL 19 and authentik (http://localhost:9000)
+cp .env.example .env                 # then set LAUNCHPAD_SECRET_KEY and LAUNCHPAD_ADMIN_PASSWORD
+node --env-file=.env apps/api/dist/index.js   # REST API on :8080, applies migrations on start
 node apps/mcp-server/dist/index.js   # MCP server on :8081/mcp
 pnpm -F @launchpad/web dev           # portal on :5173
 ```
 
 ## Status
 
-Phase 0 (foundations). PostgreSQL persistence is in. Sign-in (OIDC with PingOne or authentik, plus a local admin), RBAC and OAuth for the MCP server are next.
+Phase 0 (foundations). PostgreSQL persistence and sign-in (OIDC plus a local admin with MFA) are in. RBAC with OpenFGA and OAuth for the MCP server are next.
+
+## Sign-in
+
+OIDC is the primary sign-in. Point `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` at PingOne (`https://auth.pingone.com/<environment-id>/as`), authentik, or any OIDC provider. The flow is authorization code with PKCE, state and nonce, and groups come from the `OIDC_GROUPS_CLAIM` claim.
+
+A built-in local admin (`LAUNCHPAD_ADMIN_EMAIL`, `LAUNCHPAD_ADMIN_PASSWORD`, at least 14 characters) is created on first start for setup and break-glass access. It must enroll a TOTP authenticator on first sign-in, and every API call needs a session that passed MFA. Set `LAUNCHPAD_LOCAL_LOGIN=false` to turn it off.
+
+Sessions are server-side, stored as SHA-256 hashes, and sent in an HttpOnly, SameSite=Lax cookie. Every sign-in attempt, allowed or denied, is written to the audit log.
 
 ## Branding
 
