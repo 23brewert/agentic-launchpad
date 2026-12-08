@@ -4,8 +4,8 @@ import type { VerifierConfig } from "./config.js";
 import { coversDigest, cosignWithTrust, decodeAttestations, type Statement } from "./cosign.js";
 import type { CommandRunner } from "./runner.js";
 
-export const METRICS_PREDICATE = "https://launchpad.dev/attestations/metrics/v1";
-export const POLICY_PREDICATE = "https://launchpad.dev/attestations/policy/v1";
+export const METRICS_PREDICATE = "https://github.com/23brewert/agentic-launchpad/attestations/metrics/v1";
+export const POLICY_PREDICATE = "https://github.com/23brewert/agentic-launchpad/attestations/policy/v1";
 
 const METRIC_KEY = /^(quality|reliability|security)\.[a-z0-9_.]+$/;
 

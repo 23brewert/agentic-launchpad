@@ -49,10 +49,10 @@ Prints `{ "evidence": ..., "warnings": [...] }`. Exit code 0 means evidence was 
 CI can attest numbers and policy results that the gates compare with thresholds. Both are in-toto statements whose subject is the image digest, signed with the same identity as the image:
 
 ```sh
-cosign attest --yes --type https://launchpad.dev/attestations/metrics/v1 --predicate metrics.json "$IMAGE@$DIGEST"
+cosign attest --yes --type https://github.com/23brewert/agentic-launchpad/attestations/metrics/v1 --predicate metrics.json "$IMAGE@$DIGEST"
 ```
 
-### Metrics: `https://launchpad.dev/attestations/metrics/v1`
+### Metrics: `https://github.com/23brewert/agentic-launchpad/attestations/metrics/v1`
 
 ```json
 {
@@ -66,7 +66,7 @@ cosign attest --yes --type https://launchpad.dev/attestations/metrics/v1 --predi
 
 Keys must start with `quality.`, `reliability.` or `security.` and use lowercase letters, digits, `_` and `.`. Values must be finite numbers. Anything else is ignored. A threshold with the same key (for example `quality.coverage_pct`, set at company, team or project level) is compared with the value; a threshold with no matching metric fails.
 
-### Policy: `https://launchpad.dev/attestations/policy/v1`
+### Policy: `https://github.com/23brewert/agentic-launchpad/attestations/policy/v1`
 
 ```json
 {

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ENVIRONMENT_TIERS, EnvironmentTier } from "./environments.js";
-import type { EffectiveThreshold, ThresholdLayer } from "./thresholds.js";
+import { type EffectiveThreshold, type ThresholdLayer, ThresholdSetting } from "./thresholds.js";
 
 /**
  * The gate engine. A verifier collects evidence about an image digest
@@ -504,3 +504,64 @@ export function evaluateGate(input: GateInput): GateResult {
   const blocking = checks.filter((c) => c.status === "fail").map((c) => c.id);
   return { tier, digest: evidence.digest, verdict: blocking.length === 0 ? "pass" : "fail", checks, blocking };
 }
+
+// ------------------------------------------------------------- API inputs
+
+export const BaseImageRuleInput = z.object({
+  repository: z
+    .string()
+    .min(3)
+    .max(255)
+    .regex(/^[a-z0-9.*:-]+(\/[a-z0-9._*-]+)+$/, "registry/path, for example docker.io/library/node"),
+  tags: z.array(z.string().min(1).max(128).regex(/^[\w.*-]+$/)).max(100).default([]),
+  digests: z.array(Digest).max(100).default([]),
+  mirrors: z.array(z.string().min(3).max(255).regex(/^[a-z0-9.:-]+(\/[a-z0-9._-]+)*\/?$/)).max(20).default([]),
+  tiers: z.array(EnvironmentTier).default([]),
+  expiresAt: z.string().datetime().nullish(),
+  note: z.string().max(500).nullish(),
+});
+export type BaseImageRuleInput = z.infer<typeof BaseImageRuleInput>;
+
+export const RegisterImageInput = z.object({ ref: PinnedImageRef });
+export type RegisterImageInput = z.infer<typeof RegisterImageInput>;
+
+export const PromotionInput = z.object({ imageId: z.string().uuid(), to: EnvironmentTier });
+export type PromotionInput = z.infer<typeof PromotionInput>;
+
+export const WaiverRequestInput = z
+  .object({
+    checkId: z.string().min(1).max(200),
+    imageDigest: Digest.optional(),
+    tiers: z.array(EnvironmentTier).min(1),
+    reason: z.string().min(10).max(2000),
+    expiresAt: z.string().datetime(),
+  })
+  .refine((w) => isWaivable(w.checkId, w.tiers), {
+    message: "this check cannot be waived for the requested tiers",
+    path: ["checkId"],
+  });
+export type WaiverRequestInput = z.infer<typeof WaiverRequestInput>;
+
+/** Rejects waivers that are already expired or run past MAX_WAIVER_DAYS. */
+export function waiverWindowError(expiresAt: string, now: Date): string | undefined {
+  const end = Date.parse(expiresAt);
+  if (end <= now.getTime()) return "expiresAt must be in the future";
+  if (end - now.getTime() > MAX_WAIVER_DAYS * 86_400_000) return `waivers last at most ${MAX_WAIVER_DAYS} days`;
+  return undefined;
+}
+
+export const WaiverDecisionInput = z.object({ note: z.string().max(2000).optional() });
+
+/** Threshold keys: category.name, optionally scoped to one tier with @tier. */
+export const ThresholdKey = z
+  .string()
+  .max(120)
+  .regex(
+    /^(quality|security|reliability)\.[a-z0-9_]+(\.[a-z0-9_]+)*(@(dev|test|stage|prod))?$/,
+    "category.name or category.name@tier, for example security.vulns.high@prod",
+  );
+
+export const ThresholdLayerInput = z.object({
+  layer: z.record(ThresholdKey, ThresholdSetting).refine((l) => Object.keys(l).length <= 200, "at most 200 thresholds"),
+});
+export type ThresholdLayerInput = z.infer<typeof ThresholdLayerInput>;
