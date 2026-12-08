@@ -1,0 +1,284 @@
+# Tetragon TracingPolicies for Launchpad app workloads (docs/runtime.md).
+#
+# Every policy selects only pods with a launchpad/service label, which the
+# renderer puts on app Deployments; catalog services and cluster components are
+# left alone. Events are posted to Tetragon's export and counted in
+# tetragon_policy_events_total by namespace and policy, which the cluster agent
+# turns into findings per environment. Severity is set per policy name in the
+# agent (LAUNCHPAD_RUNTIME_SEVERITIES overrides it). Policies only observe: none
+# of them kill a process or block a call.
+#
+# Requires Tetragon 1.8 or later with enablePolicyFilter (the chart default).
+# Apply: kubectl apply -f deploy/runtime/tracing-policies.yaml
+---
+# A shell started by the app itself, the usual first step after remote code
+# execution. Shells started by the container runtime (entrypoint scripts,
+# kubectl exec, exec probes) are excluded: runc or crun performs that exec.
+# Interactive kubectl exec is recorded by the Kubernetes audit log instead.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: launchpad-shell-exec
+  annotations:
+    launchpad/severity: high
+spec:
+  podSelector:
+    matchExpressions:
+      - key: launchpad/service
+        operator: Exists
+  kprobes:
+    - call: security_bprm_creds_for_exec
+      syscall: false
+      args:
+        - index: 0
+          type: linux_binprm
+      selectors:
+        - matchArgs:
+            - index: 0
+              operator: Postfix
+              values: [/sh, /bash, /dash, /ash, /zsh, /ksh, /csh, /tcsh, /fish, /busybox]
+          matchBinaries:
+            - operator: NotPostfix
+              values: [/runc, /crun, /sh, /bash, /dash, /ash, /zsh, /busybox]
+          matchActions:
+            - action: Post
+              rateLimit: 1m
+---
+# Network and download tools run inside an app container: reconnaissance,
+# reverse shells and payload downloads.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: launchpad-network-tool-exec
+  annotations:
+    launchpad/severity: medium
+spec:
+  podSelector:
+    matchExpressions:
+      - key: launchpad/service
+        operator: Exists
+  kprobes:
+    - call: security_bprm_creds_for_exec
+      syscall: false
+      args:
+        - index: 0
+          type: linux_binprm
+      selectors:
+        - matchArgs:
+            - index: 0
+              operator: Postfix
+              values: [/nc, /ncat, /netcat, /socat, /nmap, /curl, /wget, /tftp, /telnet, /ssh, /scp]
+          matchActions:
+            - action: Post
+              rateLimit: 1m
+---
+# Attempts to become root or to enter another namespace. Launchpad pods run as
+# non-root with privilege escalation disabled, so these calls fail; the attempt
+# is the signal.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: launchpad-privilege-escalation
+  annotations:
+    launchpad/severity: high
+spec:
+  podSelector:
+    matchExpressions:
+      - key: launchpad/service
+        operator: Exists
+  kprobes:
+    - call: sys_setuid
+      syscall: true
+      args:
+        - index: 0
+          type: int
+      selectors:
+        - matchArgs:
+            - index: 0
+              operator: Equal
+              values: ["0"]
+          matchActions:
+            - action: Post
+              rateLimit: 1m
+    - call: sys_setresuid
+      syscall: true
+      args:
+        - index: 0
+          type: int
+        - index: 1
+          type: int
+        - index: 2
+          type: int
+      selectors:
+        - matchArgs:
+            - index: 1
+              operator: Equal
+              values: ["0"]
+          matchActions:
+            - action: Post
+              rateLimit: 1m
+    - call: sys_setns
+      syscall: true
+      args:
+        - index: 0
+          type: int
+        - index: 1
+          type: int
+      selectors:
+        - matchActions:
+            - action: Post
+              rateLimit: 1m
+---
+# Writes to system binaries, libraries and configuration. Launchpad containers
+# have a read-only root filesystem, so a write here means a writable mount
+# over a system path or a broken image.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: launchpad-sensitive-file-write
+  annotations:
+    launchpad/severity: high
+spec:
+  podSelector:
+    matchExpressions:
+      - key: launchpad/service
+        operator: Exists
+  kprobes:
+    - call: security_file_permission
+      syscall: false
+      args:
+        - index: 0
+          type: file
+        - index: 1
+          type: int
+      selectors:
+        - matchArgs:
+            - index: 0
+              operator: Prefix
+              values:
+                - /etc/
+                - /bin/
+                - /sbin/
+                - /lib/
+                - /lib64/
+                - /usr/bin/
+                - /usr/sbin/
+                - /usr/lib/
+                - /usr/local/bin/
+                - /usr/local/sbin/
+                - /root/.ssh/
+                - /var/run/secrets/
+            - index: 1
+              operator: Mask
+              values: ["2"] # MAY_WRITE
+          matchActions:
+            - action: Post
+              rateLimit: 1m
+---
+# Connections to a cloud instance metadata service, a common way to steal
+# node credentials. Should never happen from an app pod.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: launchpad-cloud-metadata-access
+  annotations:
+    launchpad/severity: high
+spec:
+  podSelector:
+    matchExpressions:
+      - key: launchpad/service
+        operator: Exists
+  kprobes:
+    - call: tcp_connect
+      syscall: false
+      args:
+        - index: 0
+          type: sock
+      selectors:
+        - matchArgs:
+            - index: 0
+              operator: DAddr
+              values: [169.254.169.254/32, 169.254.170.2/32, fd00:ec2::254/128]
+          matchActions:
+            - action: Post
+              rateLimit: 1m
+---
+# Crypto miners: known miner binaries, and connections to common mining pool
+# (stratum) ports.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: launchpad-crypto-mining
+  annotations:
+    launchpad/severity: critical
+spec:
+  podSelector:
+    matchExpressions:
+      - key: launchpad/service
+        operator: Exists
+  kprobes:
+    - call: security_bprm_creds_for_exec
+      syscall: false
+      args:
+        - index: 0
+          type: linux_binprm
+      selectors:
+        - matchArgs:
+            - index: 0
+              operator: Postfix
+              values: [/xmrig, /xmr-stak, /minerd, /cpuminer, /ccminer, /ethminer, /nbminer, /t-rex, /lolminer, /cgminer, /bfgminer]
+          matchActions:
+            - action: Post
+              rateLimit: 1m
+    - call: tcp_connect
+      syscall: false
+      args:
+        - index: 0
+          type: sock
+      selectors:
+        - matchArgs:
+            - index: 0
+              operator: DPort
+              values: ["3333", "4444", "5555", "7777", "14433", "14444", "45560", "45700"]
+          matchActions:
+            - action: Post
+              rateLimit: 1m
+---
+# Outbound TCP connections to public addresses. Network policy already denies
+# egress that launchpad.yaml does not declare (Hubble counts those drops); this
+# records what the app actually connects to, including allowed egress, as a low
+# severity baseline for the behaviour diff before prod.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: launchpad-public-egress
+  annotations:
+    launchpad/severity: low
+spec:
+  podSelector:
+    matchExpressions:
+      - key: launchpad/service
+        operator: Exists
+  kprobes:
+    - call: tcp_connect
+      syscall: false
+      args:
+        - index: 0
+          type: sock
+      selectors:
+        - matchArgs:
+            - index: 0
+              operator: NotDAddr
+              values:
+                - 127.0.0.0/8
+                - 10.0.0.0/8
+                - 172.16.0.0/12
+                - 192.168.0.0/16
+                - 100.64.0.0/10
+                - 169.254.0.0/16
+                - ::1/128
+                - fc00::/7
+                - fe80::/10
+          matchActions:
+            - action: Post
+              rateLimit: 5m

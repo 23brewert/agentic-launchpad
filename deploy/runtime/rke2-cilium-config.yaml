@@ -1,0 +1,27 @@
+# RKE2 with the Cilium CNI: turn on Hubble, Hubble Relay and the Hubble
+# metrics the cluster agent reads (docs/runtime.md). Copy to
+# /var/lib/rancher/rke2/server/manifests/rke2-cilium-config.yaml on a server
+# node, or apply it with kubectl; RKE2 merges it into its bundled chart.
+#
+# Requires `cni: cilium` in /etc/rancher/rke2/config.yaml.
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: rke2-cilium
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    hubble:
+      enabled: true
+      relay:
+        enabled: true
+      metrics:
+        # Namespace labels only: bounded cardinality, no pod or IP labels.
+        enabled:
+          - flow:labelsContext=source_namespace,destination_namespace
+          - drop:labelsContext=source_namespace,destination_namespace
+          - dns
+          - tcp
+        # Creates the headless Service hubble-metrics in kube-system, port 9965.
+        serviceMonitor:
+          enabled: false
