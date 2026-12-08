@@ -52,6 +52,12 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm turbo run build --filter=@launchpad/deploy
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: agents/cluster-agent/go.mod
+      - name: Build the cluster agent
+        working-directory: agents/cluster-agent
+        run: go build -o "$RUNNER_TEMP/cluster-agent" ./cmd/cluster-agent
       - uses: helm/kind-action@v1.15.2
         with:
           version: v0.33.0
@@ -60,3 +66,5 @@ jobs:
         with:
           version: v4.3.3
       - run: packages/deploy/e2e/run.sh
+        env:
+          CLUSTER_AGENT: ${{ runner.temp }}/cluster-agent

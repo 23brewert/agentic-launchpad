@@ -66,6 +66,29 @@ correction on, so dev and prod of one project can run on different clusters.
 Apply the GitRepo objects to the Fleet management cluster, or let a root
 GitRepo in `fleet-local` watch `fleet/gitrepos`.
 
+## Cluster agent
+
+`agents/cluster-agent` runs in each managed cluster (manifests in
+`deploy/cluster-agent`). Every sync, 30 seconds by default, it:
+
+1. Creates any secret listed in a `launchpad-generated-secrets` ConfigMap that
+   does not exist yet, with 256 bits of randomness per key. It never updates or
+   deletes a secret, and its role has no read access to secrets at all.
+2. Reports every environment (namespaces labelled `launchpad/project`) to
+   `POST /api/v1/clusters/<cluster>/status`: each service's rollout and each
+   catalog service's health, rolled up into a phase of `ready`, `progressing`
+   or `degraded`. The JSON shape is `ClusterStatusReport` in
+   `packages/deploy/src/status.ts`.
+
+| Variable | Meaning |
+| --- | --- |
+| `LAUNCHPAD_CLUSTER_NAME` | Required. The cluster's name in Launchpad and Fleet. |
+| `LAUNCHPAD_API_URL` | Control plane base URL. When unset the agent only logs. |
+| `LAUNCHPAD_AGENT_TOKEN_FILE` | File with the agent's bearer token, re-read on every sync. |
+| `LAUNCHPAD_SYNC_INTERVAL` | Time between syncs, default `30s`. |
+
+`cluster-agent --once --print` runs one sync and prints the report.
+
 ## Cluster prerequisites
 
 Install once per cluster: CloudNativePG, the OT-Container-Kit Redis operator,
@@ -84,4 +107,7 @@ node packages/deploy/dist/cli.js --spec packages/deploy/examples/shop.launchpad.
 
 `packages/deploy/e2e/run.sh` deploys a fixture into a kind cluster and checks
 readiness, network isolation and every custom resource against the real CRDs.
+With `CLUSTER_AGENT` set it also runs the agent under its own service account
+and checks the generated secret, the report, and that the agent cannot read
+secrets.
 CI runs it on every pull request.

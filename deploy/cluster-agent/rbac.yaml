@@ -1,0 +1,52 @@
+# Least-privilege access for the Launchpad cluster agent. It can list what it
+# reports on and create secrets, but it cannot read, change or delete any
+# secret, and it cannot change workloads.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: launchpad-system
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cluster-agent
+  namespace: launchpad-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: launchpad-cluster-agent
+rules:
+  - apiGroups: [""]
+    resources: [namespaces, configmaps]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets]
+    verbs: [get, list]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters]
+    verbs: [list]
+  - apiGroups: [redis.redis.opstreelabs.in]
+    resources: [redis, redisreplications]
+    verbs: [list]
+  - apiGroups: [minio.min.io]
+    resources: [tenants]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: launchpad-cluster-agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: launchpad-cluster-agent
+subjects:
+  - kind: ServiceAccount
+    name: cluster-agent
+    namespace: launchpad-system
