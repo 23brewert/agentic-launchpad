@@ -9,6 +9,7 @@ import {
 } from "./context.js";
 import { LABELS, commonLabels, namespaceName } from "./labels.js";
 import { forTier, type LaunchpadSpec, type Service } from "./spec.js";
+import { secretEnvVars, secretObjects } from "./secrets.js";
 
 export interface RenderedEnvironment {
   namespace: string;
@@ -192,6 +193,7 @@ function serviceObjects(
   ctx: RenderContext,
   ns: string,
   connections: Record<string, EnvVar[]>,
+  spec: LaunchpadSpec,
 ): K8sObject[] {
   const labels = { ...commonLabels(ctx), [LABELS.service]: svc.name, "app.kubernetes.io/name": svc.name };
   const selector = { [LABELS.project]: ctx.project, [LABELS.service]: svc.name };
@@ -201,6 +203,7 @@ function serviceObjects(
   const env: EnvVar[] = [
     ...Object.entries(svc.env).map(([name, value]) => ({ name, value })),
     ...svc.uses.flatMap((dep) => connections[dep] ?? []),
+    ...secretEnvVars(svc, spec),
   ];
   const probe = svc.healthCheck
     ? { httpGet: { path: svc.healthCheck.path, port: svc.healthCheck.port ?? svc.port } }
@@ -353,10 +356,11 @@ export function renderEnvironment(spec: LaunchpadSpec, ctx: RenderContext): Rend
     });
   }
   objects.push(...catalog.objects);
+  objects.push(...secretObjects(spec, ctx, ns));
 
   const urls: Record<string, string> = {};
   for (const svc of spec.services) {
-    objects.push(...serviceObjects(svc, ctx, ns, catalog.connections));
+    objects.push(...serviceObjects(svc, ctx, ns, catalog.connections, spec));
     if (svc.ingress) {
       urls[svc.name] = `${ctx.tlsClusterIssuer ? "https" : "http"}://${hostFor(svc, ctx)}${svc.ingress.path}`;
     }

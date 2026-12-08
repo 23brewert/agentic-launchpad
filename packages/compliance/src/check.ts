@@ -181,7 +181,7 @@ function checkSpec(file: string, spec: LaunchpadSpec, ports: number[], report: C
     }
     for (const [key, value] of Object.entries(svc.env)) {
       if (SECRET_NAME.test(key) && value) {
-        add({ rule: "secrets.not_in_image", severity: "error", message: `services[${i}].env.${key} is a secret in a file that lives in Git.`, fix: `Remove it. Use a catalog dependency (its credentials are injected) or ask an admin to add ${key} as a platform secret.` });
+        add({ rule: "secrets.not_in_image", severity: "error", message: `services[${i}].env.${key} is a secret in a file that lives in Git.`, fix: `Remove it. Use a catalog dependency (its credentials are injected), or declare it under secrets from a store in list_secret_stores and read it with secretEnv. Rotate the value if it was ever committed.` });
       }
     }
     const prod = typeof svc.replicas === "number" ? svc.replicas : svc.replicas?.prod;

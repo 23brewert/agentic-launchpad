@@ -12,3 +12,4 @@ export * from "./settings-repository.js";
 export * from "./cost-repository.js";
 export * from "./upgrade-policy-repository.js";
 export * from "./lifecycle-repository.js";
+export * from "./secret-store-repository.js";

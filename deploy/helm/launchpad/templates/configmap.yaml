@@ -14,6 +14,7 @@ data:
   LAUNCHPAD_OAUTH_METADATA_DOCUMENTS: {{ .Values.auth.oauthMetadataDocuments | quote }}
   LAUNCHPAD_DEMO_DATA: {{ .Values.demoData | quote }}
   LAUNCHPAD_LIFECYCLE_SWEEP_MINUTES: {{ .Values.lifecycle.sweepMinutes | quote }}
+  LAUNCHPAD_ESO_NAMESPACE: {{ .Values.externalSecrets.namespace | quote }}
   LAUNCHPAD_COST_COLLECT_MINUTES: {{ .Values.costs.collectMinutes | quote }}
   LAUNCHPAD_COST_CURRENCY: {{ .Values.costs.currency | quote }}
   LAUNCHPAD_COST_SHARE_IDLE: {{ .Values.costs.shareIdle | quote }}

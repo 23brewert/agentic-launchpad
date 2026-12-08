@@ -37,7 +37,7 @@ const v = (values: Record<string, string>, key: string, fallback: string) => val
 const RANCHER_IMPORT =
   "Import the cluster into Rancher (Cluster Management, Import Existing) under the same name you give it here, so Fleet can deploy to it. Clusters Rancher created are already imported.";
 const OPERATORS =
-  "Install the catalog operators once if projects will use PostgreSQL, Redis or buckets: CloudNativePG, the OT-Container-Kit Redis operator and the MinIO operator (see docs/deploy.md).";
+  "Install the catalog operators once if projects will use PostgreSQL, Redis or buckets: CloudNativePG, the OT-Container-Kit Redis operator and the MinIO operator (see docs/deploy.md). If projects read secrets from a secret manager, also install the External Secrets Operator (see Admin, Secret stores).";
 const EGRESS = "The cluster can reach this Launchpad URL over HTTPS (port 443) from its pods.";
 
 export const PROVIDERS: Provider[] = [

@@ -1,9 +1,10 @@
 import { type Action, EnvironmentTier, formatImageRef, parseImageRef } from "@launchpad/core";
-import type { Actor, ClusterRepository, DeployRepository, LifecycleRepository, Repository, Resource } from "@launchpad/db";
-import { RenderError, type RenderContext, parseSpec, renderEnvironment, renderFleet } from "@launchpad/deploy";
+import type { Actor, ClusterRepository, DeployRepository, LifecycleRepository, Repository, Resource, SecretStoreRepository } from "@launchpad/db";
+import { credentialEnvIssues, RenderError, type RenderContext, parseSpec, renderEnvironment, renderFleet } from "@launchpad/deploy";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { GitOpsError, type GitOpsWriter } from "./gitops.js";
+import { resolvedStoresFor } from "../secrets/routes.js";
 
 export interface DeployRouteDeps {
   repo: Repository;
@@ -13,6 +14,9 @@ export interface DeployRouteDeps {
   catalogImages?: RenderContext["catalogImages"];
   /** Records what was deployed, so auto-teardown can hibernate and wake it. */
   lifecycle?: LifecycleRepository;
+  /** Secret stores the spec's secrets can name. Without it, a spec that declares secrets fails to render. */
+  secretStores?: SecretStoreRepository;
+  secretsNamespace?: string;
   authorize(request: FastifyRequest, action: Action, resource: Resource): Promise<void>;
   actorOf(request: FastifyRequest): Actor;
 }
@@ -59,6 +63,8 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
       const parsed = parseSpec(input.data.spec);
       if (!parsed.ok) return reply.code(400).send({ error: "invalid_spec", issues: parsed.issues });
       const spec = parsed.spec;
+      const leaked = credentialEnvIssues(spec);
+      if (leaked.length) return reply.code(400).send({ error: "invalid_spec", issues: leaked });
 
       // Only images the gates admitted to this tier can run in it.
       const admitted = await deploys.admittedImages(project.id, tier.data);
@@ -90,6 +96,9 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
         baseDomain: cluster.baseDomain,
         ...(cluster.ingressClassName ? { ingressClassName: cluster.ingressClassName } : {}),
         ...(deps.catalogImages ? { catalogImages: deps.catalogImages } : {}),
+        ...(spec.secrets.length && deps.secretStores
+          ? { secretStores: await resolvedStoresFor(deps.secretStores, project, tier.data, deps.secretsNamespace) }
+          : {}),
       };
       let fleet;
       let rendered;
@@ -136,6 +145,7 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
         urls: rendered.urls,
         files: Object.keys(fleet.files),
         generatedSecrets: rendered.generatedSecrets.map((s) => s.name),
+        externalSecrets: spec.secrets.map((s) => s.name),
       });
     },
   );

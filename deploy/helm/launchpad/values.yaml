@@ -97,6 +97,11 @@ lifecycle:
   # The policy is set in the portal under Admin > Auto-teardown and is off for prod by default.
   sweepMinutes: 60
 
+# Secret stores (Admin, Secret stores) render ClusterSecretStores whose credentials live in this
+# namespace on every workload cluster, where the External Secrets Operator runs.
+externalSecrets:
+  namespace: external-secrets
+
 costs:
   # How often the API reads OpenCost, in minutes. 0 turns collection off.
   collectMinutes: 60

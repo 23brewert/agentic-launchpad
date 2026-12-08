@@ -66,7 +66,7 @@ Every API call is checked against role bindings. A role is granted to a user or 
 
 The local admin is a global platform admin. Set `LAUNCHPAD_ADMIN_GROUP` to make members of an IdP group platform admins too. Manage bindings on the portal's Access page, or at `/api/v1/role-bindings`.
 
-The portal has screens for the organization tree (departments, teams, cost centers), projects with their four environments, and access. On an empty install, `LAUNCHPAD_DEMO_DATA=true` (the default in `.env.example`) adds an example company, teams, projects and group bindings so every screen has content. The Spend page shows month-to-date cost from OpenCost by department, team, cost center and project, with budgets and a month-end forecast; see [docs/costs.md](docs/costs.md). Admin pages cover branding (saved overrides sit on top of `LAUNCHPAD_BRAND_*`), approved images and registry mirrors, and the upgrade policy, which teams and projects can tighten and which Launchpad renders into each project's renovate.json ([docs/upgrade-policy.md](docs/upgrade-policy.md)). It does nothing once a company exists; set it to `false` for real installs.
+The portal has screens for the organization tree (departments, teams, cost centers), projects with their four environments, and access. On an empty install, `LAUNCHPAD_DEMO_DATA=true` (the default in `.env.example`) adds an example company, teams, projects and group bindings so every screen has content. The Spend page shows month-to-date cost from OpenCost by department, team, cost center and project, with budgets and a month-end forecast; see [docs/costs.md](docs/costs.md). Admin pages cover branding (saved overrides sit on top of `LAUNCHPAD_BRAND_*`), approved images and registry mirrors, and the upgrade policy, which teams and projects can tighten and which Launchpad renders into each project's renovate.json ([docs/upgrade-policy.md](docs/upgrade-policy.md)), and secret stores that connect Vault, Akeyless, Infisical, Azure Key Vault, AWS, Google Cloud and other secret managers to every environment ([docs/secrets.md](docs/secrets.md)). It does nothing once a company exists; set it to `false` for real installs.
 
 ## Connecting agents
 
@@ -98,6 +98,7 @@ MCP tools today:
 | `get_lifecycle` | Whether auto-teardown warned or hibernated a project's environments, and when its renewal is due |
 | `renew_project` | Confirms a project is still in use (recorded in the user's name) and wakes environments a lapsed renewal hibernated |
 | `wake_environment` | Restores the last deployed version of a hibernated environment |
+| `list_secret_stores` | The org's secret stores a project may use, with the key prefix per tier; agents declare secrets by name and never see values |
 | `register_image`, `list_images`, `get_image` | Register a built, digest-pinned image for verification and see its evidence and history |
 | `get_gate_status` | The gate verdict for an image and environment, with each check and the blocking ones |
 | `promote` | Move an image to the next environment if its gate passes |

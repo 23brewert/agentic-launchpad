@@ -38,7 +38,7 @@ Call `check_compliance` with the projectId and the current Dockerfile(s), .docke
 | Compose redis container | `kind: redis` dependency |
 | Local disk uploads, S3, MinIO | `kind: bucket` dependency |
 | Procfile or extra command (worker, scheduler) | another service with the same image and its own `command` |
-| .env values | plain settings go in `env`; secrets come from catalog injection or platform secrets, never Git |
+| .env values | plain settings go in `env`; database and cache credentials come from catalog injection; every other secret is declared under `secrets` from a store in `list_secret_stores` and read with `secretEnv`, never Git |
 | Hard-coded database host or URL | read the injected variable, for example `DB_URL` |
 | Kubernetes or Helm manifests | not needed; the platform renders them from launchpad.yaml |
 
@@ -51,7 +51,7 @@ Load `containerize-app` and adjust the existing Dockerfile rather than replacing
 - `FROM x:latest`: pin the version the app already uses and its digest, on an allowed base image.
 - Runs as root: add a numeric non-root `USER` and make sure files the app needs are readable by it.
 - Writes to its own directories at runtime: point those writes at `/tmp` (caches, temp files) or a bucket (anything that must survive a restart).
-- Secrets in ENV or ARG: remove them; read from the environment at runtime.
+- Secrets in ENV or ARG: remove them; read from the environment at runtime, filled by `secretEnv`. If a real credential was committed, tell the user to rotate it.
 - No health endpoint: add the smallest possible GET /healthz handler, or point `healthCheck.path` at an existing cheap endpoint.
 
 ## 5. Write launchpad.yaml, then check again

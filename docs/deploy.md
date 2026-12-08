@@ -21,6 +21,7 @@ every service is a container image and a port. See
 | `services[].uses` | Catalog dependencies to inject as env vars. |
 | `dependencies[]` | `postgres`, `redis` or `bucket`. |
 | `egress[]` | External CIDRs and ports the app may reach. Everything else outbound is denied. |
+| `secrets[]`, `services[].secretEnv` | Secrets synced from an admin-connected secret store by the External Secrets Operator, read as env vars. Values never appear in this file or in Git. See [secrets.md](secrets.md). |
 
 `parseSpec` returns issues with a path and a plain message, for example
 `services[0].uses[0]: "db" is not declared under dependencies`, so an agent
@@ -31,6 +32,7 @@ can fix its own config.
 - A namespace `<project>-<tier>` enforcing the restricted Pod Security Standard, labelled with project, tier, team and cost center for usage and cost reports.
 - A ResourceQuota (per-tier defaults, overridable by org admins) and a LimitRange with container defaults. LoadBalancer and NodePort services are blocked.
 - Network policies: deny all, then allow traffic inside the namespace, DNS, the ingress controller to exposed services, catalog operators to their instances, Kubernetes API access for PostgreSQL and MinIO pods, and the declared egress.
+- For declared secrets: a ClusterSecretStore per store, usable only from this namespace, and an ExternalSecret per secret whose keys sit under the store's prefix for the project and tier.
 - Per service: a ServiceAccount without a token, a Deployment (non-root, read-only root filesystem, all capabilities dropped, image pinned by digest), a Service, an Ingress when asked, and a PodDisruptionBudget when it runs more than one replica.
 
 ## Service catalog
@@ -153,7 +155,8 @@ secrets the cluster agent will generate. Every deploy is audited as
 ## Cluster prerequisites
 
 Install once per cluster: CloudNativePG, the OT-Container-Kit Redis operator,
-the MinIO operator, an ingress controller, and cert-manager if you want TLS.
+the MinIO operator, an ingress controller, cert-manager if you want TLS, and the
+External Secrets Operator if projects read from a secret store.
 The operator namespaces default to `cnpg-system`, `redis-operator` and
 `minio-operator` and can be changed in the render context.
 

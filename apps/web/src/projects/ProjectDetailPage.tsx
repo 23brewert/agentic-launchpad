@@ -11,6 +11,7 @@ import { ReleasesPanel } from "./ReleasesPanel.js";
 import { LifecyclePanel } from "../lifecycle/LifecyclePanel.js";
 import { ProjectSpendPanel } from "../spend/ProjectSpendPanel.js";
 import { UpgradePolicyPanel } from "./UpgradePolicyPanel.js";
+import { SecretsPanel } from "../secrets/SecretsPanel.js";
 import { repoLabel } from "./ProjectsPage.js";
 
 interface DetailData {
@@ -130,6 +131,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
 
       <ProjectSpendPanel projectId={project.id} />
 
+      <SecretsPanel projectId={project.id} />
       <UpgradePolicyPanel projectId={project.id} />
 
       <div className="split split-wide">

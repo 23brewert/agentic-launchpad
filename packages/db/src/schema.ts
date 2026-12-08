@@ -569,3 +569,41 @@ export const environmentLifecycle = pgTable("environment_lifecycle", {
   reason: text("reason"),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+// ---------------------------------------------------------- secret stores
+
+/**
+ * A secret manager connected through the External Secrets Operator, usable by
+ * every project under its scope. Holds only non-secret settings: credentials
+ * stay in a Kubernetes Secret in the operator namespace. See SecretStoreInput
+ * in @launchpad/core.
+ */
+export const secretStores = pgTable(
+  "secret_stores",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull().unique(),
+    description: text("description").notNull().default(""),
+    provider: text("provider").notNull(),
+    config: jsonb("config").$type<Record<string, string>>().notNull().default({}),
+    auth: jsonb("auth").$type<{ method: string; secretName?: string; serviceAccount?: string; params: Record<string, string> }>().notNull(),
+    keyPrefix: text("key_prefix"),
+    tiers: jsonb("tiers").$type<string[]>().notNull(),
+    refreshInterval: text("refresh_interval").notNull().default("1h"),
+    scopeType: scopeType("scope_type").notNull(),
+    orgUnitId: uuid("org_unit_id").references(() => orgUnits.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
+    createdBy: text("created_by").notNull(),
+    updatedBy: text("updated_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check(
+      "secret_stores_scope_check",
+      sql`(${t.scopeType} = 'global' and ${t.orgUnitId} is null and ${t.projectId} is null)
+        or (${t.scopeType} = 'org_unit' and ${t.orgUnitId} is not null and ${t.projectId} is null)
+        or (${t.scopeType} = 'project' and ${t.projectId} is not null and ${t.orgUnitId} is null)`,
+    ),
+  ],
+);

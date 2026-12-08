@@ -27,6 +27,10 @@ Typical flow:
    tell the user and let them decide.
 8. Environments can be hibernated by auto-teardown when idle or when a project's renewal lapses. get_lifecycle
    says why; ask the user before renew_project, and use wake_environment or deploy to bring one back.
+9. Never write credentials (passwords, tokens, API keys) into code, Dockerfiles, launchpad.yaml env or chat.
+   Call list_secret_stores, declare each one under secrets in launchpad.yaml with a store and key, read it
+   with secretEnv, and ask the user to put the value in their secret manager at the key prefix shown.
+   You never see or handle secret values.
 
 Never guess ids. Read them from the list tools. If a call is not allowed, tell the user which role they need instead of retrying.`;
 
@@ -477,6 +481,20 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
       inputSchema: { projectId: PROJECT, tier: z.enum(["dev", "test", "stage", "prod"]) },
     },
     async ({ projectId, tier }) => fromApi(await api.post(`/api/v1/projects/${projectId}/environments/${tier}/wake`, {})),
+  );
+
+  server.registerTool(
+    "list_secret_stores",
+    {
+      title: "List secret stores",
+      description:
+        "The org's secret managers (Vault, Akeyless, Infisical, Azure Key Vault, AWS, GCP and others) this project may use, " +
+        "with the tiers each serves and the key prefix per tier, plus a launchpad.yaml example. Declare secrets by store and " +
+        "key and read them with secretEnv; values are synced into the cluster and never pass through you or Launchpad.",
+      inputSchema: { projectId: PROJECT },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ projectId }) => fromApi(await api.get(`/api/v1/projects/${projectId}/secret-stores`)),
   );
 
   return server;

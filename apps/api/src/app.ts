@@ -14,6 +14,7 @@ import {
   DomainError,
   type GatesRepository,
   type LifecycleRepository,
+  type SecretStoreRepository,
   type OAuthRepository,
   type RbacRepository,
   type Repository,
@@ -33,6 +34,7 @@ import { AGENT_STATUS_PATH, registerClusterRoutes } from "./routes/clusters.js";
 import type { GitOpsWriter } from "./deploy/gitops.js";
 import { registerDeployRoutes } from "./deploy/routes.js";
 import { registerLifecycleRoutes } from "./lifecycle/routes.js";
+import { registerSecretRoutes } from "./secrets/routes.js";
 import type { RenderContext } from "@launchpad/deploy";
 import { effectiveBranding, registerSettingsRoutes } from "./settings-routes.js";
 import type { z } from "zod";
@@ -73,6 +75,10 @@ export interface AppOptions {
   costs?: CostOptions;
   /** Team and project upgrade policy overrides; the routes, Renovate config and compromised-package gate need it. */
   upgradePolicies?: UpgradePolicyRepository;
+  /** Secret stores (External Secrets Operator). The routes are left out when unset. */
+  secretStores?: SecretStoreRepository;
+  /** Namespace the External Secrets Operator runs in on every cluster. Default external-secrets. */
+  secretsNamespace?: string;
 }
 
 /** The effective upgrade policy per project, for the gate service. */
@@ -109,6 +115,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     if (await rbac.can({ userId: principal.userId, groups: principal.groups }, action, resource)) return;
     await rbac.auditDenied(actorOf(request), action, resource);
     throw new ForbiddenError(action);
+  }
+  async function can(request: FastifyRequest, action: Action, resource: Resource): Promise<boolean> {
+    const principal = request.principal!;
+    return rbac.can({ userId: principal.userId, groups: principal.groups }, action, resource);
   }
   const hops = options.trustProxy;
   const app = Fastify({
@@ -255,6 +265,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     ...(options.gitops ? { gitops: options.gitops } : {}),
     ...(options.catalogImages ? { catalogImages: options.catalogImages } : {}),
     ...(options.lifecycle ? { lifecycle: options.lifecycle } : {}),
+    ...(options.secretStores ? { secretStores: options.secretStores } : {}),
+    ...(options.secretsNamespace ? { secretsNamespace: options.secretsNamespace } : {}),
     authorize,
     actorOf,
   });
@@ -273,6 +285,16 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     });
   }
   if (policies) registerUpgradePolicyRoutes(app, { repo, policies, authorize, actorOf });
+  if (options.secretStores) {
+    registerSecretRoutes(app, {
+      repo,
+      stores: options.secretStores,
+      ...(options.secretsNamespace ? { namespace: options.secretsNamespace } : {}),
+      authorize,
+      can,
+      actorOf,
+    });
+  }
 
   return app;
 }

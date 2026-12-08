@@ -7,6 +7,7 @@ import {
   createDeployRepository,
   createGatesRepository,
   createLifecycleRepository,
+  createSecretStoreRepository,
   createOAuthRepository,
   createRbacRepository,
   createRepository,
@@ -52,6 +53,7 @@ export async function createTestApp(
     oauthRepo: createOAuthRepository(conn.db),
     upgradePolicies: createUpgradePolicyRepository(conn.db),
     lifecycle: createLifecycleRepository(conn.db),
+    secretStores: createSecretStoreRepository(conn.db),
     costs: { repo: createCostRepository(conn.db), currency: "USD", ...costs },
     ...extra,
     auth: {

@@ -1,5 +1,9 @@
 import type {
   Branding,
+  SecretProviderSpec,
+  SecretStoreInput,
+  SecretStoreInputRaw,
+  SecretStoreSummary,
   BrandingOverrides,
   CreateRegistryMirrorInput,
   EnvironmentTier,
@@ -636,4 +640,33 @@ export const lifecycleApi = {
     }),
   wake: (projectId: string, tier: EnvironmentTier) =>
     request<{ commit: { sha: string } }>(`/api/v1/projects/${projectId}/environments/${tier}/wake`, { method: "POST", body: "{}" }),
+};
+
+// ---------------------------------------------------------------- secret stores
+
+export interface SecretStoreView extends SecretStoreInput {
+  id: string;
+  createdBy: string;
+  updatedBy: string;
+  createdAt: string;
+  updatedAt: string;
+  /** kubectl command, with placeholder values, that creates the store's credentials Secret. */
+  credentialsCommand: string | null;
+}
+
+export interface ProjectSecretStores {
+  stores: SecretStoreSummary[];
+  example: string;
+  howTo: string;
+}
+
+export const secretsApi = {
+  providers: () => request<{ providers: SecretProviderSpec[]; namespace: string; chartVersion: string }>("/api/v1/secret-providers"),
+  stores: () => request<{ stores: SecretStoreView[]; namespace: string }>("/api/v1/secret-stores"),
+  create: (input: SecretStoreInputRaw) =>
+    request<SecretStoreView>("/api/v1/secret-stores", { method: "POST", body: JSON.stringify(input) }),
+  update: (id: string, input: SecretStoreInputRaw) =>
+    request<SecretStoreView>(`/api/v1/secret-stores/${id}`, { method: "PUT", body: JSON.stringify(input) }),
+  remove: (id: string) => request<void>(`/api/v1/secret-stores/${id}`, { method: "DELETE" }),
+  forProject: (projectId: string) => request<ProjectSecretStores>(`/api/v1/projects/${projectId}/secret-stores`),
 };

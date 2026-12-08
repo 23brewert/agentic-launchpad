@@ -1776,3 +1776,35 @@ p.padded {
 .panel-attention {
   border-color: var(--lp-warn-fg);
 }
+
+/* Secret store dialog: settings in labeled sections, two columns where there is room. */
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: var(--lp-space-3) var(--lp-space-4);
+}
+
+.form-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lp-space-3);
+  min-width: 0;
+  margin: 0;
+  padding: var(--lp-space-4) 0 0;
+  border: 0;
+  border-top: 1px solid var(--lp-bd);
+}
+
+.form-section legend {
+  float: left;
+  width: 100%;
+  margin-bottom: var(--lp-space-2);
+  padding: 0;
+  font-size: var(--lp-text-small);
+  font-weight: 600;
+}
+
+.form-section ul.hint {
+  margin: 0;
+  padding-left: var(--lp-space-5);
+}

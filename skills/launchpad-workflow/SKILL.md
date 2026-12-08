@@ -53,7 +53,22 @@ dependencies:
 ```
 
 - One entry under `services` per container the app runs (web, worker, api).
-- Never put secrets in `env`. Catalog credentials are injected as environment variables (see `get_service_catalog`).
+- Never put secrets in `env`. Catalog credentials are injected as environment variables (see `get_service_catalog`). `check_compliance` and deploy reject `env` names that look like credentials (`*_PASSWORD`, `*_TOKEN`, `*_API_KEY` and similar) when they carry a value.
+- Every other secret (payment keys, third-party API tokens, signing keys) comes from the org's secret manager. Call `list_secret_stores` with the projectId, declare it under `secrets`, and read it with `secretEnv`:
+
+  ```yaml
+  secrets:
+    - name: stripe
+      store: corp-vault        # a store name from list_secret_stores
+      key: stripe              # relative to the store's key prefix for each tier
+      properties: [api_key]    # fields of a structured secret; omit for a single value
+  services:
+    - name: api
+      secretEnv:
+        STRIPE_KEY: stripe.api_key   # "<secret>" for a single value
+  ```
+
+  Then tell the user exactly where to put each value: the store, and the key prefix for the tier plus the key (for example `shop/dev/stripe` with field `api_key`). You never see, ask for or handle the value itself. If no store fits, tell the user an admin needs to connect one under Admin, Secret stores.
 - Outbound traffic is denied by default. Add `egress` rules only for external networks the app really calls.
 - Call `validate_config` with the text until it is valid.
 

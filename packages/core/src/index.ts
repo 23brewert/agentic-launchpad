@@ -10,3 +10,4 @@ export * from "./costs.js";
 export * from "./runtime.js";
 export * from "./upgrade-policy.js";
 export * from "./lifecycle.js";
+export * from "./secrets.js";
