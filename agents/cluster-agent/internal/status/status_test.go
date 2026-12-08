@@ -9,11 +9,14 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	lpruntime "github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/runtime"
 )
@@ -188,5 +191,19 @@ func TestRunningSinceAndSignals(t *testing.T) {
 	}
 	if len(asked) != 1 || asked[0] != "shop-stage" {
 		t.Fatalf("asked %v", asked)
+	}
+}
+
+func TestReportsWithoutReplicaSetAccess(t *testing.T) {
+	c := collector([]runtime.Object{ns("shop-dev", "shop", "dev"), deployment("shop-dev", "web", 1, 1, false)})
+	c.Client.(*fake.Clientset).PrependReactor("list", "replicasets", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Group: "apps", Resource: "replicasets"}, "", nil)
+	})
+	report, err := c.Collect(context.Background(), "c", "v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := report.Environments[0].Services[0]; s.RunningSince != nil || !s.Ready {
+		t.Fatalf("service %+v", s)
 	}
 }

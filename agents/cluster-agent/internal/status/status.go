@@ -162,7 +162,12 @@ func (c *Collector) environment(ctx context.Context, ns corev1.Namespace) (Envir
 	if err != nil {
 		return env, fmt.Errorf("listing deployments in %s: %w", ns.Name, err)
 	}
+	// An agent upgraded before its RBAC still reports; it just cannot say
+	// how long each version has run.
 	sets, err := c.Client.AppsV1().ReplicaSets(ns.Name).List(ctx, metav1.ListOptions{LabelSelector: ServiceLabel})
+	if apierrors.IsForbidden(err) {
+		sets, err = &appsv1.ReplicaSetList{}, nil
+	}
 	if err != nil {
 		return env, fmt.Errorf("listing replicasets in %s: %w", ns.Name, err)
 	}
