@@ -3,6 +3,7 @@ import {
   connect,
   createAuthRepository,
   createGatesRepository,
+  createOAuthRepository,
   createRbacRepository,
   createRepository,
   seedDemoData,
@@ -67,6 +68,8 @@ const app = await buildApp({
   rbac,
   gates: createGatesRepository(db),
   evidenceMaxAgeHours: Number(env.LAUNCHPAD_GATE_EVIDENCE_MAX_AGE_HOURS ?? 24),
+  oauthRepo: createOAuthRepository(db),
+  oauthMetadataDocuments: env.LAUNCHPAD_OAUTH_METADATA_DOCUMENTS !== "false",
   branding: brandingFromEnv(env),
   ...(env.LAUNCHPAD_MCP_URL ? { mcpUrl: env.LAUNCHPAD_MCP_URL } : {}),
   auth: {
