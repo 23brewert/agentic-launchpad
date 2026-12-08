@@ -215,3 +215,65 @@ describe("evaluateGate", () => {
     expect(result.blocking).toContain(GATE_KEYS.signatureRequired);
   });
 });
+
+describe("known compromised packages", () => {
+  const malicious = {
+    id: "GHSA-mal1-wxyz-0001",
+    aliases: ["MAL-2026-1234"],
+    severity: "critical" as const,
+    package: "event-streamz",
+    version: "3.3.6",
+  };
+  const withMalware = (extra: Partial<ImageEvidence> = {}) =>
+    evidence({
+      vulnerabilities: {
+        scanner: "grype",
+        counts: { critical: 1, high: 0, medium: 0, low: 0, unknown: 0 },
+        fixable: { critical: 0, high: 0, medium: 0, low: 0, unknown: 0 },
+        findings: [malicious, { id: "CVE-2026-1001", aliases: [], severity: "high", package: "openssl", version: "3.0.1" }],
+      },
+      ...extra,
+    });
+  const gate = (ev: ImageEvidence, compromised?: "block" | "warn", waivers: Waiver[] = []) =>
+    evaluateGate({ evidence: ev, tier: "dev", thresholds: {}, baseImageRules: RULES, now: NOW, waivers, ...(compromised && { compromised }) });
+
+  it("is left out unless the upgrade policy is applied", () => {
+    expect(gate(withMalware()).checks.find((c) => c.id === GATE_KEYS.knownCompromised)).toBeUndefined();
+  });
+
+  it("blocks an image with an OSV MAL- advisory when the policy blocks", () => {
+    const result = gate(withMalware(), "block");
+    const check = result.checks.find((c) => c.id === GATE_KEYS.knownCompromised)!;
+    expect(check.status).toBe("fail");
+    expect(check.actual).toBe(1);
+    expect(check.message).toContain("event-streamz@3.3.6 (MAL-2026-1234)");
+    expect(result.verdict).toBe("fail");
+    expect(result.blocking).toContain(GATE_KEYS.knownCompromised);
+  });
+
+  it("only warns when the policy says so, and the verdict still passes", () => {
+    const result = gate(withMalware(), "warn");
+    expect(result.checks.find((c) => c.id === GATE_KEYS.knownCompromised)!.status).toBe("warn");
+    expect(result.verdict).toBe("pass");
+  });
+
+  it("passes when no finding is a malicious package, and ignores ordinary CVEs", () => {
+    const result = gate(evidence(), "block");
+    expect(result.checks.find((c) => c.id === GATE_KEYS.knownCompromised)!.status).toBe("pass");
+    expect(result.verdict).toBe("pass");
+  });
+
+  it("fails closed when the scan did not run", () => {
+    const rest: Partial<ImageEvidence> = evidence();
+    delete rest.vulnerabilities;
+    const result = gate(rest as ImageEvidence, "block");
+    expect(result.checks.find((c) => c.id === GATE_KEYS.knownCompromised)!.status).toBe("fail");
+  });
+
+  it("can be waived like any other failing check", () => {
+    const waiver: Waiver = { id: "w1", checkId: GATE_KEYS.knownCompromised, tiers: ["dev"], expiresAt: "2026-12-20T00:00:00Z", status: "approved" };
+    const result = gate(withMalware(), "block", [waiver]);
+    expect(result.checks.find((c) => c.id === GATE_KEYS.knownCompromised)!.status).toBe("waived");
+    expect(result.verdict).toBe("pass");
+  });
+});

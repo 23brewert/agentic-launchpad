@@ -200,6 +200,8 @@ export const GATE_KEYS = {
   vulnsMedium: "security.vulns.medium",
   fixableCritical: "security.vulns.fixable_critical",
   fixableHigh: "security.vulns.fixable_high",
+  /** Set by the upgrade policy, not by thresholds: see compromisedPackages. */
+  knownCompromised: "security.known_compromised",
 } as const;
 
 const req = (value: number) => ({ value, direction: "min" as const, overridable: false });
@@ -379,7 +381,8 @@ function activeWaiver(
 
 // ---------------------------------------------------------------- evaluation
 
-export const CheckStatus = z.enum(["pass", "fail", "waived"]);
+/** `warn` reports a problem without blocking, for checks the org chose to only warn about. */
+export const CheckStatus = z.enum(["pass", "fail", "waived", "warn"]);
 export type CheckStatus = z.infer<typeof CheckStatus>;
 
 export interface GateCheck {
@@ -414,6 +417,43 @@ export interface GateInput {
    * threshold keys read only from here, never from CI-attested metrics.
    */
   runtime?: RuntimeEvidence;
+  /**
+   * The upgrade policy's response to known compromised packages: block fails
+   * the check, warn reports it without blocking. Absent leaves the check out.
+   */
+  compromised?: "block" | "warn";
+}
+
+/** OSV ids of malicious package advisories, from the OSSF malicious-packages feed. */
+const MALICIOUS_ID = /^MAL-\d{4}-\d+$/;
+
+/**
+ * Findings for packages known to be malicious (OSV `MAL-` advisories, matched
+ * on the finding id or any alias). These are versions published by an
+ * attacker, not ordinary vulnerabilities, so no fixed version makes them safe
+ * to keep.
+ */
+export function compromisedPackages(evidence: ImageEvidence): VulnerabilityFinding[] {
+  return (evidence.vulnerabilities?.findings ?? []).filter((f) => [f.id, ...f.aliases].some((id) => MALICIOUS_ID.test(id)));
+}
+
+function compromisedCheck(evidence: ImageEvidence, mode: "block" | "warn"): GateCheck {
+  const bad = mode === "block" ? "fail" : "warn";
+  const id = GATE_KEYS.knownCompromised;
+  if (!evidence.vulnerabilities) {
+    return { id, category: "security", status: bad, message: "vulnerability scan did not run, so known compromised packages cannot be checked" };
+  }
+  const found = compromisedPackages(evidence);
+  if (found.length === 0) {
+    return { id, category: "security", status: "pass", actual: 0, message: "no known malicious package versions in the SBOM" };
+  }
+  const list = found
+    .slice(0, 5)
+    .map((f) => `${f.package}@${f.version} (${[f.id, ...f.aliases].find((x) => MALICIOUS_ID.test(x))})`)
+    .join(", ");
+  const more = found.length > 5 ? ` and ${found.length - 5} more` : "";
+  const response = mode === "block" ? "the upgrade policy blocks promotion until it is replaced" : "the upgrade policy only warns";
+  return { id, category: "security", status: bad, actual: found.length, message: `known malicious package versions: ${list}${more}; ${response}` };
 }
 
 function meets(actual: number, threshold: EffectiveThreshold): boolean {
@@ -525,6 +565,8 @@ export function evaluateGate(input: GateInput): GateResult {
       message: rule.message ?? (rule.passed ? "policy passed" : "policy failed"),
     });
   }
+
+  if (input.compromised) checks.push(compromisedCheck(evidence, input.compromised));
 
   for (const check of checks) {
     if (check.status !== "fail") continue;

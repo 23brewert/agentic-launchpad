@@ -8,3 +8,4 @@ export * from "./settings.js";
 export * from "./gates.js";
 export * from "./costs.js";
 export * from "./runtime.js";
+export * from "./upgrade-policy.js";

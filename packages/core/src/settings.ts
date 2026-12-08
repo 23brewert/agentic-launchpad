@@ -8,6 +8,23 @@ export type Weekday = z.infer<typeof Weekday>;
 export const AutoMergeLevel = z.enum(["off", "security_patches", "all_patches", "patches_and_minors"]);
 export type AutoMergeLevel = z.infer<typeof AutoMergeLevel>;
 
+/** When routine (non-security) upgrade PRs may be opened. */
+export const UpgradeSchedule = z
+  .object({
+    days: z.array(Weekday).min(1),
+    startHour: z.number().int().min(0).max(23),
+    endHour: z.number().int().min(1).max(24),
+    timezone: z.string().min(1).max(64),
+  })
+  .refine((s) => s.endHour > s.startHour, { message: "the window must end after it starts", path: ["endHour"] });
+export type UpgradeSchedule = z.infer<typeof UpgradeSchedule>;
+
+export const UpgradeGrouping = z.enum(["none", "by_ecosystem", "all_non_major"]);
+export type UpgradeGrouping = z.infer<typeof UpgradeGrouping>;
+
+export const CompromisedResponse = z.enum(["fix_pr", "fix_pr_and_out_of_policy"]);
+export type CompromisedResponse = z.infer<typeof CompromisedResponse>;
+
 /**
  * Org policy for how hosted apps take dependency and base image upgrades.
  * Launchpad renders it into each project's Renovate config and the agent skills.
@@ -24,18 +41,11 @@ export const UpgradePolicy = z
       imageScan: z.boolean(),
     }),
     /** What happens when a version in use is found compromised or vulnerable. */
-    compromisedResponse: z.enum(["fix_pr", "fix_pr_and_out_of_policy"]),
+    compromisedResponse: CompromisedResponse,
     /** Days a deployment can stay out of policy before it is blocked. */
     graceDays: z.number().int().min(0).max(90),
-    schedule: z
-      .object({
-        days: z.array(Weekday).min(1),
-        startHour: z.number().int().min(0).max(23),
-        endHour: z.number().int().min(1).max(24),
-        timezone: z.string().min(1).max(64),
-      })
-      .refine((s) => s.endHour > s.startHour, { message: "the window must end after it starts", path: ["endHour"] }),
-    grouping: z.enum(["none", "by_ecosystem", "all_non_major"]),
+    schedule: UpgradeSchedule,
+    grouping: UpgradeGrouping,
   })
   .refine((p) => p.autoMerge === "off" || p.requiredChecks.ci, {
     message: "auto-merge needs CI to pass",
