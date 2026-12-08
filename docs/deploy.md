@@ -1,0 +1,87 @@
+# Deploying to RKE2 with Fleet
+
+Launchpad turns an app's `launchpad.yaml` into Kubernetes objects for one
+project environment, writes them to a Fleet GitOps repository, and lets Fleet
+apply them to the cluster that environment is placed on. The renderer lives in
+`packages/deploy` and is pure: the same spec and context always give the same
+output, so a deploy is a reviewable Git diff.
+
+## launchpad.yaml
+
+The agent (or a person) writes it next to the app. It is language agnostic:
+every service is a container image and a port. See
+[`packages/deploy/examples/shop.launchpad.yaml`](../packages/deploy/examples/shop.launchpad.yaml).
+
+| Field | Meaning |
+| --- | --- |
+| `services[].image` | Image repository. The platform pins the digest that passed the gates for each environment; tags are never deployed. |
+| `services[].port`, `healthCheck` | Container port and HTTP health path (probes fall back to a TCP check). |
+| `services[].replicas`, `dependencies[].replicas`, `storage` | A number, or a map by tier such as `{ dev: 1, prod: 3 }`. |
+| `services[].ingress` | Expose the service at `<service>-<project>-<tier>.<cluster base domain>` (no tier in prod). |
+| `services[].uses` | Catalog dependencies to inject as env vars. |
+| `dependencies[]` | `postgres`, `redis` or `bucket`. |
+| `egress[]` | External CIDRs and ports the app may reach. Everything else outbound is denied. |
+
+`parseSpec` returns issues with a path and a plain message, for example
+`services[0].uses[0]: "db" is not declared under dependencies`, so an agent
+can fix its own config.
+
+## What each environment gets
+
+- A namespace `<project>-<tier>` enforcing the restricted Pod Security Standard, labelled with project, tier, team and cost center for usage and cost reports.
+- A ResourceQuota (per-tier defaults, overridable by org admins) and a LimitRange with container defaults. LoadBalancer and NodePort services are blocked.
+- Network policies: deny all, then allow traffic inside the namespace, DNS, the ingress controller to exposed services, catalog operators to their instances, Kubernetes API access for PostgreSQL and MinIO pods, and the declared egress.
+- Per service: a ServiceAccount without a token, a Deployment (non-root, read-only root filesystem, all capabilities dropped, image pinned by digest), a Service, an Ingress when asked, and a PodDisruptionBudget when it runs more than one replica.
+
+## Service catalog
+
+| Kind | Operator | dev and test | stage and prod |
+| --- | --- | --- | --- |
+| `postgres` | CloudNativePG `Cluster` | 1 instance | 3 instances with a PDB |
+| `redis` | OT-Container-Kit `Redis` / `RedisReplication` | standalone | 3 replicas with Sentinel |
+| `bucket` | MinIO `Tenant` (one per environment, one bucket per dependency) | 1 server, 1 drive | 3 servers, 2 drives each |
+
+Org admins can change the tier defaults. Catalog images come from the org's
+allowed images list; PostgreSQL and MinIO fall back to the operator's default,
+Redis has none and must be allowed explicitly.
+
+Connection settings reach the app as env vars named after the dependency,
+for example `ORDERS_DB_URL`, `API_CACHE_HOST` / `_PORT` / `_PASSWORD`, and
+`UPLOADS_ENDPOINT` / `_BUCKET` / `_ACCESS_KEY_ID` / `_SECRET_ACCESS_KEY`.
+
+Secrets never go to Git. The renderer writes a `launchpad-generated-secrets`
+ConfigMap listing the secrets each environment needs; the cluster agent
+creates any that are missing with random values. CloudNativePG creates its own.
+
+## Fleet layout
+
+```
+projects/<project>/<tier>/fleet.yaml       bundle options (default namespace, labels)
+projects/<project>/<tier>/manifests.yaml   rendered objects
+fleet/gitrepos/<project>-<tier>.yaml        GitRepo pinned to one cluster
+```
+
+One GitRepo per environment targets exactly one cluster by name, with drift
+correction on, so dev and prod of one project can run on different clusters.
+Apply the GitRepo objects to the Fleet management cluster, or let a root
+GitRepo in `fleet-local` watch `fleet/gitrepos`.
+
+## Cluster prerequisites
+
+Install once per cluster: CloudNativePG, the OT-Container-Kit Redis operator,
+the MinIO operator, an ingress controller, and cert-manager if you want TLS.
+The operator namespaces default to `cnpg-system`, `redis-operator` and
+`minio-operator` and can be changed in the render context.
+
+## Try it
+
+```sh
+pnpm turbo run build --filter=@launchpad/deploy
+node packages/deploy/dist/cli.js --spec packages/deploy/examples/shop.launchpad.yaml --tier dev \
+  --image web=ghcr.io/example/shop-web@sha256:<digest> --image api=ghcr.io/example/shop-api@sha256:<digest> \
+  --catalog-image redis=<allowed redis image>
+```
+
+`packages/deploy/e2e/run.sh` deploys a fixture into a kind cluster and checks
+readiness, network isolation and every custom resource against the real CRDs.
+CI runs it on every pull request.
