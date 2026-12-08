@@ -1,0 +1,63 @@
+import { z } from "zod";
+import { Role } from "./org.js";
+
+/**
+ * What each role may do. Roles are bound at a scope (global, an org unit, or a
+ * project) and apply to everything beneath it: a binding on a department
+ * covers its teams and their projects.
+ */
+export const ACTIONS = [
+  "org.manage",
+  "cost_center.manage",
+  "project.create",
+  "project.read",
+  "project.update",
+  "project.deploy",
+  "promotion.approve",
+  "waiver.manage",
+  "role_binding.manage",
+  "audit.read",
+] as const;
+export type Action = (typeof ACTIONS)[number];
+
+export const PERMISSIONS: Record<Role, readonly Action[]> = {
+  platform_admin: ACTIONS,
+  security_admin: ["project.read", "waiver.manage", "audit.read"],
+  org_unit_admin: [
+    "org.manage",
+    "cost_center.manage",
+    "project.create",
+    "project.read",
+    "project.update",
+    "role_binding.manage",
+  ],
+  project_maintainer: ["project.read", "project.update", "project.deploy", "promotion.approve"],
+  developer: ["project.read", "project.deploy"],
+  approver: ["project.read", "promotion.approve", "waiver.manage"],
+  viewer: ["project.read", "audit.read"],
+};
+
+export function roleAllows(role: Role, action: Action): boolean {
+  return PERMISSIONS[role].includes(action);
+}
+
+export const ScopeType = z.enum(["global", "org_unit", "project"]);
+export type ScopeType = z.infer<typeof ScopeType>;
+
+export const CreateRoleBindingInput = z
+  .object({
+    subjectType: z.enum(["user", "group"]),
+    subject: z.string().min(1).max(256),
+    role: Role,
+    scopeType: ScopeType,
+    scopeId: z.string().uuid().nullish(),
+  })
+  .refine((b) => (b.scopeType === "global") === !b.scopeId, {
+    message: "global bindings take no scopeId; org_unit and project bindings need one",
+    path: ["scopeId"],
+  })
+  .refine((b) => b.scopeType === "global" || b.role !== "platform_admin", {
+    message: "platform_admin can only be bound globally",
+    path: ["role"],
+  });
+export type CreateRoleBindingInput = z.infer<typeof CreateRoleBindingInput>;

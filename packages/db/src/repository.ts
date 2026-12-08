@@ -1,5 +1,5 @@
 import { ENVIRONMENT_TIERS } from "@launchpad/core";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import type { Database } from "./client.js";
 import { auditEvents, costCenters, environments, orgUnits, projects } from "./schema.js";
 
@@ -148,8 +148,23 @@ export function createRepository(db: Database) {
       }
     },
 
-    listProjects(): Promise<ProjectRow[]> {
-      return db.select().from(projects).orderBy(asc(projects.slug));
+    listProjects(only: "all" | string[] = "all"): Promise<ProjectRow[]> {
+      if (only !== "all" && only.length === 0) return Promise.resolve([]);
+      return db
+        .select()
+        .from(projects)
+        .where(only === "all" ? undefined : inArray(projects.id, only))
+        .orderBy(asc(projects.slug));
+    },
+
+    async getOrgUnit(id: string): Promise<OrgUnit | undefined> {
+      const [row] = await db.select().from(orgUnits).where(eq(orgUnits.id, id));
+      return row;
+    },
+
+    async getCompany(): Promise<OrgUnit | undefined> {
+      const [row] = await db.select().from(orgUnits).where(eq(orgUnits.kind, "company"));
+      return row;
     },
 
     async getProject(id: string): Promise<(ProjectRow & { environments: EnvironmentRow[] }) | undefined> {

@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { type Connection, createAuthRepository, createRepository } from "@launchpad/db";
+import { type Connection, createAuthRepository, createRbacRepository, createRepository } from "@launchpad/db";
 import { createTestDatabase } from "@launchpad/db/testing";
 import type { FastifyInstance } from "fastify";
 import { type AppOptions, buildApp } from "./app.js";
-import { Sealer, totp } from "./auth/crypto.js";
+import { randomToken, Sealer, sha256, totp } from "./auth/crypto.js";
 import { ensureLocalAdmin } from "./auth/plugin.js";
 
 export const ADMIN_EMAIL = "admin@example.com";
@@ -11,6 +11,7 @@ export const ADMIN_PASSWORD = "correct-horse-battery-staple";
 
 export interface TestApp {
   app: FastifyInstance;
+  authRepo: ReturnType<typeof createAuthRepository>;
   conn: Connection;
   sealer: Sealer;
   close(): Promise<void>;
@@ -20,9 +21,12 @@ export async function createTestApp(overrides: Partial<AppOptions["auth"]> = {})
   const conn = await createTestDatabase();
   const authRepo = createAuthRepository(conn.db);
   const sealer = new Sealer(randomBytes(32).toString("base64"));
-  await ensureLocalAdmin(authRepo, ADMIN_EMAIL, ADMIN_PASSWORD);
+  const rbac = createRbacRepository(conn.db);
+  const admin = await ensureLocalAdmin(authRepo, ADMIN_EMAIL, ADMIN_PASSWORD);
+  await rbac.ensureBinding({ subjectType: "user", subject: admin.id, role: "platform_admin" });
   const app = await buildApp({
     repo: createRepository(conn.db),
+    rbac,
     auth: {
       authRepo,
       sealer,
@@ -35,6 +39,7 @@ export async function createTestApp(overrides: Partial<AppOptions["auth"]> = {})
   });
   return {
     app,
+    authRepo,
     conn,
     sealer,
     close: async () => {
@@ -68,4 +73,26 @@ export async function signInAsAdmin(app: FastifyInstance): Promise<string> {
   });
   if (mfa.statusCode !== 200) throw new Error(`MFA failed: ${mfa.body}`);
   return cookie;
+}
+
+/** Creates an OIDC-style user with a ready session and returns its cookie and id. */
+export async function signInAsOidcUser(
+  t: TestApp,
+  user: { email: string; groups?: string[] },
+): Promise<{ cookie: string; userId: string }> {
+  const created = await t.authRepo.upsertOidcUser({
+    issuer: "https://idp.example.com",
+    subject: user.email,
+    email: user.email,
+    name: user.email,
+    groups: user.groups ?? [],
+  });
+  const token = randomToken();
+  await t.authRepo.createSession({
+    tokenHash: sha256(token),
+    userId: created.id,
+    expiresAt: new Date(Date.now() + 3_600_000),
+    mfaVerified: true,
+  });
+  return { cookie: `lp_session=${token}`, userId: created.id };
 }

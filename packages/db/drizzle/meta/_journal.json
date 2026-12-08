@@ -22,6 +22,13 @@
       "when": 1796693127241,
       "tag": "0002_users_sessions",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796693373466,
+      "tag": "0003_role_bindings",
+      "breakpoints": true
     }
   ]
 }

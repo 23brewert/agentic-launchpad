@@ -41,7 +41,7 @@ pnpm -F @launchpad/web dev           # portal on :5173
 
 ## Status
 
-Phase 0 (foundations). PostgreSQL persistence and sign-in (OIDC plus a local admin with MFA) are in. RBAC with OpenFGA and OAuth for the MCP server are next.
+Phase 0 (foundations). PostgreSQL persistence, sign-in (OIDC plus a local admin with MFA) and RBAC are in. OAuth for the MCP server is next.
 
 ## Sign-in
 
@@ -56,6 +56,12 @@ The portal at `http://localhost:5173` checks the session on load and shows the s
 For local OIDC, register `http://localhost:5173/auth/callback` as the redirect URI (the Vite dev server proxies `/auth` and `/api` to the API on port 8080), and keep `LAUNCHPAD_APP_URL=http://localhost:5173`.
 
 If your IdP uses a certificate from a private CA, Node must trust it. Either put Node flags before the script (`node --use-system-ca --env-file=.env apps/api/dist/index.js`; flags after the script path are passed to the app, not to Node), or point `NODE_EXTRA_CA_CERTS` at the CA certificate in PEM format.
+
+## Access control
+
+Every API call is checked against role bindings. A role is granted to a user or an IdP group at a scope (global, an org unit, or a project) and applies to everything beneath it. Roles: platform admin, security admin, org unit admin, project maintainer, developer, approver and viewer; see [docs/rbac.md](docs/rbac.md) for each role's permissions, binding fields and an authentik group example. Denied calls return 403 and are written to the audit log.
+
+The local admin is a global platform admin. Set `LAUNCHPAD_ADMIN_GROUP` to make members of an IdP group platform admins too. Manage bindings at `/api/v1/role-bindings`.
 
 ## Branding
 

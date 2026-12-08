@@ -1,0 +1,84 @@
+# Access control reference
+
+Every API call checks role bindings. This page lists the exact values the API accepts. The source of truth is `packages/core/src/rbac.ts`; update this page when that file changes.
+
+## How a decision is made
+
+1. The request must carry a complete session (OIDC sign-in, or local sign-in that passed MFA). Otherwise the API answers 401.
+2. The API collects the caller's bindings: those bound to the user's id, plus those bound to any group in the user's IdP groups claim.
+3. The call is allowed when any of those bindings grants a role that allows the action, at the resource's scope or above it. Otherwise the API answers 403 and writes the denial to the audit log.
+
+Scopes inherit downward: global covers everything, a company covers its departments, a department covers its teams, and a team covers its projects.
+
+## Roles
+
+| Role value | Who it is for | Allowed actions |
+| --- | --- | --- |
+| `platform_admin` | Runs Launchpad. Global scope only. | All actions |
+| `security_admin` | Security team | `project.read`, `waiver.manage`, `audit.read` |
+| `org_unit_admin` | Head of a department or team | `org.manage`, `cost_center.manage`, `project.create`, `project.read`, `project.update`, `role_binding.manage` |
+| `project_maintainer` | Owns a project | `project.read`, `project.update`, `project.deploy`, `promotion.approve` |
+| `developer` | Works on a project | `project.read`, `project.deploy` |
+| `approver` | Signs off promotions | `project.read`, `promotion.approve`, `waiver.manage` |
+| `viewer` | Read only | `project.read`, `audit.read` |
+
+## Actions
+
+| Action | Checked by | Scope checked |
+| --- | --- | --- |
+| `org.manage` | `POST /api/v1/org-units` | The parent unit, or global for the company |
+| `cost_center.manage` | `POST /api/v1/cost-centers` | The owning unit |
+| `project.create` | `POST /api/v1/projects` | The team |
+| `project.read` | `GET /api/v1/projects`, `GET /api/v1/projects/:id` | The project (the list shows only readable projects) |
+| `project.update` | Project changes (coming) | The project |
+| `project.deploy` | Deployments (coming) | The project |
+| `promotion.approve` | Promotion approvals (coming) | The project |
+| `waiver.manage` | Gate waivers (coming) | The project |
+| `role_binding.manage` | `GET`, `POST`, `DELETE /api/v1/role-bindings` | The binding's scope (listing needs global) |
+| `audit.read` | `GET /api/v1/audit` | The company |
+
+Listing org units and cost centers is open to any signed-in user, so pickers can show the org tree.
+
+## Binding fields
+
+`POST /api/v1/role-bindings` takes:
+
+| Field | Values |
+| --- | --- |
+| `subjectType` | `user` or `group` |
+| `subject` | For `user`: the Launchpad user id (`userId` from `GET /api/v1/me`). For `group`: the group name exactly as the IdP sends it in the groups claim. Matching is case sensitive. |
+| `role` | One of the role values above |
+| `scopeType` | `global`, `org_unit` or `project` |
+| `scopeId` | Leave out for `global`. The org unit id or project id otherwise. |
+
+`platform_admin` can only be bound at `global` scope. The same subject, role and scope can only be bound once.
+
+## Settings
+
+| Variable | Effect |
+| --- | --- |
+| `OIDC_GROUPS_CLAIM` | Claim that holds the user's groups. Default `groups`. |
+| `LAUNCHPAD_ADMIN_GROUP` | IdP group whose members become global platform admins on startup. |
+| `LAUNCHPAD_ADMIN_EMAIL` | The built-in local admin, always a global platform admin. |
+
+Groups are read at sign-in. After changing someone's groups in the IdP, they need to sign in again.
+
+## Example: teams managed by authentik groups
+
+authentik sends group names in the `groups` claim by default. Create one group per team and role, then bind each group once:
+
+| authentik group | Binding |
+| --- | --- |
+| `launchpad-admins` | Set `LAUNCHPAD_ADMIN_GROUP=launchpad-admins` (global `platform_admin`) |
+| `launchpad-security` | `security_admin` at `global` |
+| `launchpad-eng-leads` | `org_unit_admin` on the Engineering department |
+| `launchpad-payments-devs` | `developer` on the Payments team |
+| `launchpad-payments-approvers` | `approver` on the Payments team |
+
+```sh
+curl -X POST http://localhost:5173/api/v1/role-bindings \
+  -H 'content-type: application/json' -b 'lp_session=<session cookie>' \
+  -d '{"subjectType":"group","subject":"launchpad-payments-devs","role":"developer","scopeType":"org_unit","scopeId":"<payments team id>"}'
+```
+
+After that, adding or removing someone in authentik is all it takes to change their access.

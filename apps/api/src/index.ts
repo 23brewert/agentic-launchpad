@@ -1,5 +1,5 @@
 import { brandingFromEnv } from "@launchpad/core";
-import { connect, createAuthRepository, createRepository } from "@launchpad/db";
+import { connect, createAuthRepository, createRbacRepository, createRepository } from "@launchpad/db";
 import { buildApp } from "./app.js";
 import { Sealer } from "./auth/crypto.js";
 import { OidcProvider } from "./auth/oidc.js";
@@ -16,6 +16,7 @@ const appUrl = required("LAUNCHPAD_APP_URL");
 const sealer = new Sealer(required("LAUNCHPAD_SECRET_KEY"));
 const { db, close } = await connect(required("DATABASE_URL"));
 const authRepo = createAuthRepository(db);
+const rbac = createRbacRepository(db);
 
 // OIDC is the primary sign-in: PingOne for businesses, authentik locally, or any OIDC provider.
 const oidc = env.OIDC_ISSUER
@@ -37,12 +38,19 @@ if (env.OIDC_ALLOW_INSECURE === "true") {
 // The built-in local admin is for first setup and break-glass access. MFA is enforced.
 const localLogin = env.LAUNCHPAD_LOCAL_LOGIN !== "false";
 if (localLogin && env.LAUNCHPAD_ADMIN_EMAIL && env.LAUNCHPAD_ADMIN_PASSWORD) {
-  await ensureLocalAdmin(authRepo, env.LAUNCHPAD_ADMIN_EMAIL, env.LAUNCHPAD_ADMIN_PASSWORD);
+  const admin = await ensureLocalAdmin(authRepo, env.LAUNCHPAD_ADMIN_EMAIL, env.LAUNCHPAD_ADMIN_PASSWORD);
+  await rbac.ensureBinding({ subjectType: "user", subject: admin.id, role: "platform_admin" });
+}
+
+// Members of this IdP group are platform admins (for example "launchpad-admins").
+if (env.LAUNCHPAD_ADMIN_GROUP) {
+  await rbac.ensureBinding({ subjectType: "group", subject: env.LAUNCHPAD_ADMIN_GROUP, role: "platform_admin" });
 }
 
 const app = await buildApp({
   logger: true,
   repo: createRepository(db),
+  rbac,
   branding: brandingFromEnv(env),
   auth: {
     authRepo,

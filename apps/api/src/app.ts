@@ -1,17 +1,20 @@
 import {
+  type Action,
   type Branding,
   CreateCostCenterInput,
+  CreateRoleBindingInput,
   CreateOrgUnitInput,
   CreateProjectInput,
   DEFAULT_BRANDING,
 } from "@launchpad/core";
-import { type Actor, DomainError, type Repository } from "@launchpad/db";
+import { type Actor, DomainError, type RbacRepository, type Repository, type Resource } from "@launchpad/db";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { type AuthOptions, registerAuth } from "./auth/plugin.js";
 import type { z } from "zod";
 
 export interface AppOptions {
   repo: Repository;
+  rbac: RbacRepository;
   auth: Omit<AuthOptions, "publicPaths">;
   logger?: boolean;
   branding?: Branding;
@@ -23,6 +26,8 @@ function actorOf(request: FastifyRequest): Actor {
 }
 
 const STATUS = { not_found: 404, conflict: 409, invalid: 400 } as const;
+
+class ForbiddenError extends Error {}
 
 function parse<T extends z.ZodTypeAny>(schema: T, body: unknown, reply: FastifyReply): z.infer<T> | undefined {
   const parsed = schema.safeParse(body);
@@ -36,10 +41,21 @@ function parse<T extends z.ZodTypeAny>(schema: T, body: unknown, reply: FastifyR
  * these routes.
  */
 export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
-  const { repo } = options;
+  const { repo, rbac } = options;
+
+  /** Checks the signed-in user's roles; denials are audited and return 403. */
+  async function authorize(request: FastifyRequest, action: Action, resource: Resource): Promise<void> {
+    const principal = request.principal!;
+    if (await rbac.can({ userId: principal.userId, groups: principal.groups }, action, resource)) return;
+    await rbac.auditDenied(actorOf(request), action, resource);
+    throw new ForbiddenError(action);
+  }
   const app = Fastify({ logger: options.logger ?? false });
 
   app.setErrorHandler((error, _request, reply) => {
+    if (error instanceof ForbiddenError) {
+      return reply.code(403).send({ error: "forbidden", action: error.message });
+    }
     if (error instanceof DomainError) {
       return reply.code(STATUS[error.code]).send({ error: error.code, message: error.message });
     }
@@ -59,6 +75,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   app.post("/api/v1/org-units", async (request, reply) => {
     const input = parse(CreateOrgUnitInput, request.body, reply);
     if (!input) return reply;
+    await authorize(request, "org.manage", input.parentId ? { type: "org_unit", id: input.parentId } : { type: "global" });
     return reply.code(201).send(await repo.createOrgUnit(actorOf(request), input));
   });
 
@@ -66,24 +83,62 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   app.post("/api/v1/cost-centers", async (request, reply) => {
     const input = parse(CreateCostCenterInput, request.body, reply);
     if (!input) return reply;
+    await authorize(request, "cost_center.manage", { type: "org_unit", id: input.ownerUnitId });
     return reply.code(201).send(await repo.createCostCenter(actorOf(request), input));
   });
 
-  app.get("/api/v1/projects", async () => ({ items: await repo.listProjects() }));
+  app.get("/api/v1/projects", async (request) => {
+    const principal = request.principal!;
+    const readable = await rbac.readableProjects({ userId: principal.userId, groups: principal.groups });
+    return { items: await repo.listProjects(readable) };
+  });
   app.get<{ Params: { id: string } }>("/api/v1/projects/:id", async (request, reply) => {
-    const project = /^[0-9a-f-]{36}$/i.test(request.params.id) ? await repo.getProject(request.params.id) : undefined;
+    const id = request.params.id;
+    const project = /^[0-9a-f-]{36}$/i.test(id) ? await repo.getProject(id) : undefined;
     if (!project) return reply.code(404).send({ error: "not_found" });
+    await authorize(request, "project.read", { type: "project", id });
     return project;
   });
   app.post("/api/v1/projects", async (request, reply) => {
     const input = parse(CreateProjectInput, request.body, reply);
     if (!input) return reply;
+    await authorize(request, "project.create", { type: "org_unit", id: input.teamId });
     return reply.code(201).send(await repo.createProject(actorOf(request), input));
   });
 
-  app.get<{ Querystring: { resourceType?: string; resourceId?: string } }>("/api/v1/audit", async (request) => ({
-    items: await repo.listAudit(request.query.resourceType, request.query.resourceId),
-  }));
+  app.get<{ Querystring: { resourceType?: string; resourceId?: string } }>("/api/v1/audit", async (request) => {
+    const company = await repo.getCompany();
+    await authorize(request, "audit.read", company ? { type: "org_unit", id: company.id } : { type: "global" });
+    return { items: await repo.listAudit(request.query.resourceType, request.query.resourceId) };
+  });
+
+  app.get("/api/v1/role-bindings", async (request) => {
+    await authorize(request, "role_binding.manage", { type: "global" });
+    return { items: await rbac.listBindings() };
+  });
+
+  app.post("/api/v1/role-bindings", async (request, reply) => {
+    const input = parse(CreateRoleBindingInput, request.body, reply);
+    if (!input) return reply;
+    const scope: Resource =
+      input.scopeType === "global" ? { type: "global" } : { type: input.scopeType, id: input.scopeId! };
+    await authorize(request, "role_binding.manage", scope);
+    return reply.code(201).send(await rbac.createBinding(actorOf(request), input));
+  });
+
+  app.delete<{ Params: { id: string } }>("/api/v1/role-bindings/:id", async (request, reply) => {
+    const binding = /^[0-9a-f-]{36}$/i.test(request.params.id) ? await rbac.getBinding(request.params.id) : undefined;
+    if (!binding) return reply.code(404).send({ error: "not_found" });
+    const scope: Resource =
+      binding.scopeType === "global"
+        ? { type: "global" }
+        : binding.scopeType === "org_unit"
+          ? { type: "org_unit", id: binding.orgUnitId! }
+          : { type: "project", id: binding.projectId! };
+    await authorize(request, "role_binding.manage", scope);
+    await rbac.deleteBinding(actorOf(request), binding.id);
+    return reply.code(204).send();
+  });
 
   return app;
 }
