@@ -38,6 +38,19 @@ export const EnvironmentStatus = z.object({
   urls: z.record(z.string(), z.string()),
   services: z.array(ServiceStatus),
   dependencies: z.array(DependencyStatus),
+  /**
+   * Inbound traffic, when the agent can see it (Hubble flows or ingress
+   * metrics). Absent means unknown, never "no traffic": idle teardown only
+   * acts on environments that report it.
+   */
+  traffic: z
+    .object({
+      /** Where the numbers come from, for example hubble or ingress-nginx. */
+      source: z.string().min(1),
+      lastRequestAt: z.iso.datetime({ offset: true }).optional(),
+      requests24h: z.number().int().min(0).optional(),
+    })
+    .optional(),
 });
 export type EnvironmentStatus = z.infer<typeof EnvironmentStatus>;
 
