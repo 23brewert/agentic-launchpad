@@ -1,5 +1,9 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ClusterStatusReport } from "./status.js";
+
+// Written by the Go agent's TestReportJSONFixture, so both sides share one shape.
+const agentFixture = new URL("../../../agents/cluster-agent/internal/status/testdata/report.json", import.meta.url);
 
 describe("ClusterStatusReport", () => {
   it("accepts the JSON the Go cluster agent sends", () => {
@@ -23,6 +27,23 @@ describe("ClusterStatusReport", () => {
       ],
     };
     expect(ClusterStatusReport.parse(report)).toEqual(report);
+  });
+
+  it("accepts the Go agent's report with traffic and runtime findings", () => {
+    const report = JSON.parse(readFileSync(agentFixture, "utf8"));
+    const parsed = ClusterStatusReport.parse(report);
+    expect(parsed).toEqual(report);
+    const env = parsed.environments[0]!;
+    expect(env.traffic?.requests24h).toBe(1234);
+    expect(env.runtime?.findings?.high).toBe(2);
+    expect(env.runtime?.policyDrops?.egress).toBe(3);
+    expect(env.services[0]?.runningSince).toBe("2026-12-06T10:00:00Z");
+  });
+
+  it("rejects an unknown finding severity", () => {
+    const report = JSON.parse(readFileSync(agentFixture, "utf8"));
+    report.environments[0].runtime.findings.rules[0].severity = "urgent";
+    expect(ClusterStatusReport.safeParse(report).success).toBe(false);
   });
 
   it("rejects an unknown phase", () => {

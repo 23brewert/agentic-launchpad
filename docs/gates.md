@@ -34,6 +34,7 @@ CI builds the image on every pull request and checks that each tool runs in it.
 | `security.vulns.fixable_critical`, `.fixable_high` | security | counts with a fixed version available |
 | `quality.*`, `reliability.*` | quality, reliability | numbers CI attests, for example `quality.coverage_pct` |
 | `policy:<id>` | any | results from the policy attestation |
+| `reliability.runtime_soak_hours`, `security.runtime_findings_*`, `security.runtime_egress_denied` | reliability, security | observed in the tier below by runtime monitoring, never from CI; see [runtime.md](runtime.md) |
 
 A key with an `@tier` suffix, such as `security.vulns.critical@prod`, applies only to that tier and wins over the unscoped key. A threshold with no matching evidence fails.
 

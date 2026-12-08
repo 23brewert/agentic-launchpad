@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ENVIRONMENT_TIERS, EnvironmentTier } from "./environments.js";
+import { isRuntimeGateKey, type RuntimeEvidence } from "./runtime.js";
 import { type EffectiveThreshold, type ThresholdLayer, ThresholdSetting } from "./thresholds.js";
 
 /**
@@ -408,6 +409,11 @@ export interface GateInput {
   baseImageRules: BaseImageRule[];
   waivers?: Waiver[];
   now?: Date;
+  /**
+   * Runtime metrics observed in the tier below (see runtime.ts). Runtime
+   * threshold keys read only from here, never from CI-attested metrics.
+   */
+  runtime?: RuntimeEvidence;
 }
 
 function meets(actual: number, threshold: EffectiveThreshold): boolean {
@@ -487,18 +493,27 @@ export function evaluateGate(input: GateInput): GateResult {
       });
       continue;
     }
-    const actual = key in vulnFacts ? vulnFacts[key] : evidence.metrics[key];
+    const runtimeKey = isRuntimeGateKey(key);
+    const actual = runtimeKey
+      ? input.runtime?.metrics[key]
+      : key in vulnFacts
+        ? vulnFacts[key]
+        : evidence.metrics[key];
     const ok = actual !== undefined && meets(actual, threshold);
+    let message = describe(key, actual, threshold);
+    if (actual === undefined && key in vulnFacts) message = `vulnerability scan did not run, so ${key} cannot be checked`;
+    if (actual === undefined && runtimeKey) {
+      message = `no runtime evidence for ${key}: ${input.runtime?.reason ?? "runtime monitoring was not consulted"}`;
+    } else if (runtimeKey && input.runtime?.from) {
+      message = `${message}, observed in ${input.runtime.from}`;
+    }
     checks.push({
       id: key,
       category: categoryOf(key),
       status: ok ? "pass" : "fail",
       ...(actual !== undefined && { actual }),
       threshold,
-      message:
-        actual === undefined && key in vulnFacts
-          ? `vulnerability scan did not run, so ${key} cannot be checked`
-          : describe(key, actual, threshold),
+      message,
     });
   }
 

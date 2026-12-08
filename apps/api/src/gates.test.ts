@@ -299,3 +299,83 @@ describe("thresholds", () => {
     expect(bad.status).toBe(400);
   });
 });
+
+describe("runtime soak before prod", () => {
+  async function reportStage(token: string, runningSince: string, findings: { high: number; coverageHours: number } | undefined) {
+    const res = await t.app.inject({
+      method: "POST",
+      url: "/api/v1/clusters/rke2-stage/status",
+      headers: { authorization: `Bearer ${token}` },
+      payload: {
+        cluster: "rke2-stage",
+        agentVersion: "v0.2.0",
+        observedAt: new Date().toISOString(),
+        environments: [
+          {
+            namespace: "orders-stage",
+            project: "orders",
+            tier: "stage",
+            phase: "ready",
+            urls: {},
+            services: [{ name: "api", image: REF, desiredReplicas: 1, readyReplicas: 1, ready: true, failed: false, runningSince }],
+            dependencies: [],
+            traffic: { source: "hubble", requests24h: 12 },
+            ...(findings && {
+              runtime: {
+                windowHours: 24,
+                findings: { source: "tetragon", coverageHours: findings.coverageHours, critical: 0, high: findings.high, medium: 0, low: 0, rules: [] },
+              },
+            }),
+          },
+        ],
+      },
+    });
+    expect(res.statusCode).toBe(202);
+  }
+
+  it("blocks prod until stage ran the digest for a day without high findings", async () => {
+    const layer = await call(admin, "PUT", `/api/v1/projects/${projectId}/thresholds`, {
+      layer: {
+        "reliability.runtime_soak_hours@prod": { value: 24, direction: "min", overridable: false },
+        "security.runtime_findings_high@prod": { value: 0, direction: "max", overridable: false },
+      },
+    });
+    expect(layer.status).toBe(200);
+    const cluster = await call(admin, "POST", "/api/v1/clusters", { name: "rke2-stage", baseDomain: "apps.example.internal" });
+    const token: string = cluster.body.token;
+    expect((await call(admin, "PUT", `/api/v1/projects/${projectId}/environments/stage/cluster`, { cluster: "rke2-stage" })).status).toBe(204);
+
+    // CI cannot claim runtime numbers; with no stage report the checks fail closed.
+    const imageId = await registerAndVerify(evidence({ metrics: { "quality.tests_failed": 0, "reliability.runtime_soak_hours": 500 } }));
+    const gate = async () => (await call(admin, "GET", `/api/v1/projects/${projectId}/images/${imageId}/gates/prod`)).body;
+    let preview = await gate();
+    expect(preview.blocking).toEqual(["reliability.runtime_soak_hours", "security.runtime_findings_high"]);
+    expect(preview.checks.find((c: { id: string }) => c.id === "reliability.runtime_soak_hours").message).toContain("no status report from the stage");
+
+    // Stage runs it, but without Tetragon there are no findings to trust.
+    await reportStage(token, new Date(Date.now() - 48 * 3_600_000).toISOString(), undefined);
+    preview = await gate();
+    expect(preview.checks.find((c: { id: string }) => c.id === "security.runtime_findings_high").message).toContain("enable Tetragon");
+
+    // Watched for only six hours so far.
+    await reportStage(token, new Date(Date.now() - 48 * 3_600_000).toISOString(), { high: 0, coverageHours: 6 });
+    preview = await gate();
+    expect(preview.blocking).toEqual(["reliability.runtime_soak_hours"]);
+
+    // A full clean day passes; promotion to prod goes through.
+    await reportStage(token, new Date(Date.now() - 48 * 3_600_000).toISOString(), { high: 0, coverageHours: 24 });
+    expect((await gate()).verdict).toBe("pass");
+    for (const to of ["test", "stage", "prod"]) {
+      expect((await call(admin, "POST", `/api/v1/projects/${projectId}/promotions`, { imageId, to })).status).toBe(201);
+    }
+
+    // A shell in stage blocks the next promotion attempt.
+    await reportStage(token, new Date(Date.now() - 48 * 3_600_000).toISOString(), { high: 1, coverageHours: 24 });
+    preview = await gate();
+    expect(preview.blocking).toEqual(["security.runtime_findings_high"]);
+
+    const envs = await call(admin, "GET", `/api/v1/projects/${projectId}/environments`);
+    const stage = envs.body.items.find((e: { tier: string }) => e.tier === "stage");
+    expect(stage.status).toMatchObject({ traffic: { source: "hubble", requests24h: 12 }, runtime: { findings: { high: 1 } } });
+  });
+});

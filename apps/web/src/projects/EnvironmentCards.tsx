@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { ApiError, api, type Cluster, type EnvironmentView, type ProjectDetail } from "../api.js";
+import { ApiError, api, type Cluster, type EnvironmentRuntime, type EnvironmentView, type ProjectDetail } from "../api.js";
 import { formatDateTime } from "../lib/model.js";
 import { Badge, describeError, type Tone, useLoad } from "../lib/ui.js";
 import { DeployDialog } from "./DeployDialog.js";
+import { coverageText, ruleLabel, runtimeBadge, trafficSummary } from "./runtime.js";
 
 /** Badge for an environment: phase from the cluster agent, or why there is none. */
 export function environmentBadge(env: EnvironmentView): { label: string; tone: Tone } {
@@ -65,6 +66,47 @@ function Placement(props: { project: ProjectDetail; env: EnvironmentView; cluste
   );
 }
 
+/** Traffic and runtime findings, when the cluster agent reports them. */
+function RuntimeFacts(props: { tier: string; traffic: NonNullable<EnvironmentView["status"]>["traffic"]; runtime: EnvironmentRuntime | undefined }) {
+  const { traffic, runtime } = props;
+  if (!traffic && !runtime) return null;
+  const badge = runtimeBadge(runtime);
+  const coverage = runtime && coverageText(runtime);
+  const drops = runtime?.policyDrops;
+  return (
+    <ul className="env-list" aria-label={`${props.tier} traffic and runtime`}>
+      {traffic && (
+        <li title={`Source: ${traffic.source}`}>
+          <span>Traffic</span>
+          <span className="muted">{trafficSummary(traffic)}</span>
+        </li>
+      )}
+      {runtime && (
+        <li title={coverage ? `Tetragon findings, ${coverage}` : "Tetragon is not reporting for this cluster"}>
+          <span>Runtime</span>
+          <Badge tone={badge.tone}>{badge.label}</Badge>
+        </li>
+      )}
+      {runtime?.findings?.rules.slice(0, 3).map((rule) => (
+        <li key={rule.policy} title={rule.lastSeenAt ? `Last seen ${formatDateTime(rule.lastSeenAt)}` : rule.policy}>
+          <span className="hint">{ruleLabel(rule.policy)}</span>
+          <span className={rule.severity === "critical" || rule.severity === "high" ? "error-text" : "muted"}>
+            {rule.count} {rule.severity}
+          </span>
+        </li>
+      ))}
+      {drops && (drops.ingress > 0 || drops.egress > 0) && (
+        <li title="Flows denied by network policy (Hubble)">
+          <span className="hint">Policy drops</span>
+          <span className="muted">
+            {drops.ingress} in, {drops.egress} out
+          </span>
+        </li>
+      )}
+    </ul>
+  );
+}
+
 function Card(props: { project: ProjectDetail; env: EnvironmentView; clusters: Cluster[] | undefined; onPlaced: () => void }) {
   const { env } = props;
   const [deploying, setDeploying] = useState(false);
@@ -115,6 +157,7 @@ function Card(props: { project: ProjectDetail; env: EnvironmentView; clusters: C
               ))}
             </ul>
           )}
+          <RuntimeFacts tier={env.tier} traffic={env.status.traffic} runtime={env.status.runtime} />
           {urls.map(([service, url]) => (
             <a key={service} href={url} target="_blank" rel="noreferrer" className="env-url mono">
               {url.replace(/^https:\/\//, "").replace(/\/$/, "")}

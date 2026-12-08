@@ -9,6 +9,19 @@
 //	LAUNCHPAD_AGENT_TOKEN_FILE  file holding the agent's bearer token
 //	LAUNCHPAD_SYNC_INTERVAL     time between syncs, default 30s
 //	KUBECONFIG                  only when running outside the cluster
+//
+// Runtime monitoring (all optional, see docs/runtime.md):
+//
+//	LAUNCHPAD_TRAFFIC_SOURCE              hubble, traefik or ingress-nginx; empty turns traffic off
+//	LAUNCHPAD_TRAFFIC_INGRESS_NAMESPACES  for hubble: count flows from these namespaces only, default kube-system
+//	LAUNCHPAD_RUNTIME_SOURCES             comma list of tetragon (findings) and hubble-drops (policy denials)
+//	LAUNCHPAD_RUNTIME_WINDOW              window for findings and drops, default 24h
+//	LAUNCHPAD_RUNTIME_SEVERITIES          overrides such as launchpad-shell-exec=critical
+//	LAUNCHPAD_PROMETHEUS_URL              query this Prometheus instead of scraping exporters
+//	LAUNCHPAD_PROMETHEUS_TOKEN_FILE       bearer token for it
+//	LAUNCHPAD_HUBBLE_METRICS_URL          default dns+http://hubble-metrics.kube-system.svc:9965/metrics
+//	LAUNCHPAD_TETRAGON_METRICS_URL        default dns+http://tetragon-metrics.kube-system.svc:2112/metrics
+//	LAUNCHPAD_INGRESS_METRICS_URL         ingress controller metrics, for traefik or ingress-nginx
 package main
 
 import (
@@ -30,6 +43,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/report"
+	lpruntime "github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/runtime"
 	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/secrets"
 	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/status"
 	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/version"
@@ -86,6 +100,13 @@ func run(log *slog.Logger, once, printJSON bool) error {
 		return err
 	}
 	collector := &status.Collector{Client: client, Dynamic: dyn}
+	monitor, err := runtimeMonitor(log, interval)
+	if err != nil {
+		return err
+	}
+	if monitor != nil {
+		collector.Signals = monitor.Observe
+	}
 
 	var sender *report.Client
 	if base := os.Getenv("LAUNCHPAD_API_URL"); base != "" {
@@ -100,7 +121,7 @@ func run(log *slog.Logger, once, printJSON bool) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	log.Info("cluster agent started", "version", version.Version, "cluster", cluster, "interval", interval.String(), "reporting", sender != nil)
+	log.Info("cluster agent started", "version", version.Version, "cluster", cluster, "interval", interval.String(), "reporting", sender != nil, "runtimeMonitoring", monitor != nil)
 
 	for {
 		syncErr := sync(ctx, log, client, collector, sender, cluster, printJSON)
@@ -113,6 +134,88 @@ func run(log *slog.Logger, once, printJSON bool) error {
 		case <-time.After(interval):
 		}
 	}
+}
+
+// Defaults point at the headless Services in deploy/runtime and the Cilium chart.
+const (
+	defaultHubbleMetrics   = "dns+http://hubble-metrics.kube-system.svc:9965/metrics"
+	defaultTetragonMetrics = "dns+http://tetragon-metrics.kube-system.svc:2112/metrics"
+)
+
+func envOr(name, fallback string) string {
+	if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
+// runtimeMonitor builds the optional traffic and runtime monitor from the
+// environment. It returns nil when nothing is enabled.
+func runtimeMonitor(log *slog.Logger, interval time.Duration) (*lpruntime.Monitor, error) {
+	cfg := lpruntime.Config{
+		TrafficSource:     strings.TrimSpace(os.Getenv("LAUNCHPAD_TRAFFIC_SOURCE")),
+		IngressNamespaces: splitList(envOr("LAUNCHPAD_TRAFFIC_INGRESS_NAMESPACES", "kube-system")),
+		MaxGap:            max(3*interval, time.Minute),
+	}
+	for _, src := range splitList(os.Getenv("LAUNCHPAD_RUNTIME_SOURCES")) {
+		switch src {
+		case "tetragon":
+			cfg.Findings = true
+		case "hubble-drops":
+			cfg.PolicyDrops = true
+		default:
+			return nil, fmt.Errorf("LAUNCHPAD_RUNTIME_SOURCES: unknown source %q (use tetragon, hubble-drops)", src)
+		}
+	}
+	if v := os.Getenv("LAUNCHPAD_RUNTIME_WINDOW"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < time.Hour || d > 30*24*time.Hour {
+			return nil, fmt.Errorf("LAUNCHPAD_RUNTIME_WINDOW %q must be a duration between 1h and 720h", v)
+		}
+		cfg.Window = d
+	}
+	sev, err := lpruntime.ParseSeverities(os.Getenv("LAUNCHPAD_RUNTIME_SEVERITIES"))
+	if err != nil {
+		return nil, fmt.Errorf("LAUNCHPAD_RUNTIME_SEVERITIES: %w", err)
+	}
+	cfg.Severities = sev
+	if base := os.Getenv("LAUNCHPAD_PROMETHEUS_URL"); base != "" {
+		if _, err := lpruntime.ParseTargets(base); err != nil {
+			return nil, fmt.Errorf("LAUNCHPAD_PROMETHEUS_URL: %w", err)
+		}
+		cfg.Prometheus = &lpruntime.PromAPI{BaseURL: base}
+		if file := os.Getenv("LAUNCHPAD_PROMETHEUS_TOKEN_FILE"); file != "" {
+			cfg.Prometheus.Token = func() (string, error) {
+				b, err := os.ReadFile(file)
+				return strings.TrimSpace(string(b)), err
+			}
+		}
+	}
+	for _, t := range []struct {
+		env, fallback string
+		into          *[]string
+	}{
+		{"LAUNCHPAD_HUBBLE_METRICS_URL", defaultHubbleMetrics, &cfg.HubbleTargets},
+		{"LAUNCHPAD_TETRAGON_METRICS_URL", defaultTetragonMetrics, &cfg.TetragonTargets},
+		{"LAUNCHPAD_INGRESS_METRICS_URL", "", &cfg.IngressTargets},
+	} {
+		targets, err := lpruntime.ParseTargets(envOr(t.env, t.fallback))
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", t.env, err)
+		}
+		*t.into = targets
+	}
+	return lpruntime.NewMonitor(cfg, log)
 }
 
 func sync(ctx context.Context, log *slog.Logger, client kubernetes.Interface, collector *status.Collector, sender *report.Client, cluster string, printJSON bool) error {

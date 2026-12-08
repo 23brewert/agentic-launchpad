@@ -55,7 +55,7 @@ The platform publishes the services it can run (for example PostgreSQL, Redis, b
 
 ## Runtime monitoring
 
-Cilium with Hubble for network flows, Tetragon for process and file events, OpenTelemetry and continuous profiling for performance. Promotion to prod compares the new version's behavior with the current prod version and requires review for new egress, binaries or privileges.
+Cilium with Hubble for network flows, Tetragon for process and file events, OpenTelemetry and continuous profiling for performance. Promotion to prod compares the new version's behavior with the current prod version and requires review for new egress, binaries or privileges. The first part is in place: the cluster agent reports traffic, Tetragon findings and Hubble policy drops per environment, and prod gates can require a clean runtime soak in stage ([runtime.md](runtime.md)).
 
 ## Roadmap
 

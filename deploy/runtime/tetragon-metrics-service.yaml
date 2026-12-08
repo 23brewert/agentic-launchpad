@@ -1,0 +1,19 @@
+# Headless Service over the Tetragon DaemonSet, so the cluster agent can find
+# every node's metrics endpoint by DNS without Kubernetes API access. Not
+# needed when the agent queries Prometheus instead (LAUNCHPAD_PROMETHEUS_URL).
+apiVersion: v1
+kind: Service
+metadata:
+  name: tetragon-metrics
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/part-of: agentic-launchpad
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: tetragon
+  ports:
+    - name: metrics
+      port: 2112
+      targetPort: 2112
+      protocol: TCP

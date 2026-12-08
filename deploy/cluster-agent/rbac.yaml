@@ -1,6 +1,7 @@
 # Least-privilege access for the Launchpad cluster agent. It can list what it
 # reports on and create secrets, but it cannot read, change or delete any
-# secret, and it cannot change workloads.
+# secret, and it cannot change workloads. Runtime monitoring (docs/runtime.md)
+# reads metrics over HTTP and needs no further Kubernetes access.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -28,6 +29,11 @@ rules:
   - apiGroups: [apps]
     resources: [deployments, statefulsets]
     verbs: [get, list]
+  # Creation time of each Deployment's current ReplicaSet: how long a version
+  # has run, for the runtime soak gate. List only.
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [list]
   - apiGroups: [networking.k8s.io]
     resources: [ingresses]
     verbs: [list]

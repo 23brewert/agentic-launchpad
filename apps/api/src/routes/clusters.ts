@@ -127,6 +127,8 @@ export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDe
                     urls: report.urls ?? {},
                     services: report.services ?? [],
                     dependencies: report.dependencies ?? [],
+                    ...(report.traffic && { traffic: report.traffic }),
+                    ...(report.runtime && { runtime: report.runtime }),
                   }
                 : null,
           };

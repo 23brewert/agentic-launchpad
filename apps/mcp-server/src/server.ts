@@ -348,7 +348,10 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
       title: "Get environments",
       description:
         "Shows each environment of a project: the cluster it is placed on, what is running, health and URLs reported " +
-        "by the cluster agent.",
+        "by the cluster agent. When runtime monitoring is on it also has traffic (source, lastRequestAt, requests24h) " +
+        "and runtime: Tetragon findings by severity and rule over the window, coverageHours watched, and Hubble " +
+        "policy drops. Missing traffic or runtime means unknown, not idle or clean. Prod gates can require a clean " +
+        "runtime soak in stage (reliability.runtime_soak_hours, security.runtime_findings_high).",
       inputSchema: { projectId: PROJECT },
       annotations: { readOnlyHint: true },
     },

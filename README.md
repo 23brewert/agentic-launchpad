@@ -23,7 +23,8 @@ See [docs/architecture.md](docs/architecture.md) for the design and roadmap, [do
 | `packages/ui` | Design tokens from the Launchpad UI kit: CSS variables (light and dark) and typed TS. |
 | `packages/core` | Shared types and Zod schemas: projects, environments, roles, thresholds. |
 | `packages/deploy` | `launchpad.yaml` schema, Kubernetes and service catalog rendering per environment, Fleet GitOps output. See [docs/deploy.md](docs/deploy.md). |
-| `agents/cluster-agent` | Go agent in each managed cluster: creates generated secrets and reports environment status. |
+| `agents/cluster-agent` | Go agent in each managed cluster: creates generated secrets and reports environment status, traffic and runtime findings. |
+| `deploy/runtime` | Tetragon TracingPolicies and Hubble settings for runtime monitoring. See [docs/runtime.md](docs/runtime.md). |
 | `skills/` | Org skills in `SKILL.md` format, served to agents. |
 | `deploy/helm/launchpad` | Helm chart that installs Launchpad itself on RKE2 or any Kubernetes. See [docs/install.md](docs/install.md). |
 | `docs/` | Architecture and design notes. |
