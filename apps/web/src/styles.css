@@ -1393,3 +1393,44 @@ select.input {
 .brand-preview-nav {
   font-weight: 600;
 }
+
+.approve {
+  display: flex;
+  justify-content: center;
+}
+
+.approve-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lp-space-4);
+  width: 100%;
+  max-width: 560px;
+}
+
+.approve-panel h1 {
+  margin: 0;
+  font-size: var(--lp-text-h2);
+  line-height: var(--lp-leading-h2);
+}
+
+.approve-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--lp-space-2) var(--lp-space-4);
+  margin: 0;
+}
+
+.approve-facts dt {
+  color: var(--lp-tx2);
+}
+
+.approve-facts dd {
+  margin: 0;
+  word-break: break-all;
+}
+
+.approve-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--lp-space-3);
+}

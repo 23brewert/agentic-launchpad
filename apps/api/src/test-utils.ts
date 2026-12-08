@@ -1,5 +1,12 @@
 import { randomBytes } from "node:crypto";
-import { type Connection, createAuthRepository, createRbacRepository, createRepository, createSettingsRepository } from "@launchpad/db";
+import {
+  type Connection,
+  createAuthRepository,
+  createOAuthRepository,
+  createRbacRepository,
+  createRepository,
+  createSettingsRepository,
+} from "@launchpad/db";
 import { createTestDatabase } from "@launchpad/db/testing";
 import type { FastifyInstance } from "fastify";
 import { type AppOptions, buildApp } from "./app.js";
@@ -17,7 +24,10 @@ export interface TestApp {
   close(): Promise<void>;
 }
 
-export async function createTestApp(overrides: Partial<AppOptions["auth"]> = {}): Promise<TestApp> {
+export async function createTestApp(
+  overrides: Partial<AppOptions["auth"]> = {},
+  extra: Partial<Omit<AppOptions, "auth">> = {},
+): Promise<TestApp> {
   const conn = await createTestDatabase();
   const authRepo = createAuthRepository(conn.db);
   const sealer = new Sealer(randomBytes(32).toString("base64"));
@@ -28,6 +38,8 @@ export async function createTestApp(overrides: Partial<AppOptions["auth"]> = {})
     repo: createRepository(conn.db),
     rbac,
     settings: createSettingsRepository(conn.db),
+    oauthRepo: createOAuthRepository(conn.db),
+    ...extra,
     auth: {
       authRepo,
       sealer,

@@ -1,0 +1,108 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { describe, expect, it } from "vitest";
+import type { ApiClient, ApiResult } from "./api-client.js";
+import { createMcpServer } from "./server.js";
+
+const TEAM = "6f1c1c55-1c6b-4c39-9d3e-0f0d2a2b8a11";
+
+function fakeApi(routes: Record<string, ApiResult>) {
+  const calls: Array<{ method: string; path: string; body?: unknown }> = [];
+  const api: ApiClient = {
+    get: async (path) => {
+      calls.push({ method: "GET", path });
+      return routes[`GET ${path}`] ?? { status: 404, body: { error: "not_found" } };
+    },
+    post: async (path, body) => {
+      calls.push({ method: "POST", path, body });
+      return routes[`POST ${path}`] ?? { status: 404, body: { error: "not_found" } };
+    },
+  };
+  return { api, calls };
+}
+
+async function connect(api: ApiClient) {
+  const server = createMcpServer([], api);
+  const client = new Client({ name: "test", version: "0.0.0" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  return client;
+}
+
+const text = (result: unknown) => ((result as { content: Array<{ text: string }> }).content)[0]!.text;
+
+describe("project tools", () => {
+  it("advertises the project tools and workflow instructions", async () => {
+    const client = await connect(fakeApi({}).api);
+    const { tools } = await client.listTools();
+    expect(tools.map((t) => t.name)).toEqual(
+      expect.arrayContaining(["whoami", "list_org_units", "list_cost_centers", "list_projects", "get_project", "create_project", "create_org_unit", "create_cost_center"]),
+    );
+    expect(client.getInstructions()).toContain("any language or runtime");
+  });
+
+  it("filters org units by kind", async () => {
+    const { api } = fakeApi({
+      "GET /api/v1/org-units": {
+        status: 200,
+        body: { items: [{ id: "c", kind: "company" }, { id: TEAM, kind: "team" }] },
+      },
+    });
+    const client = await connect(api);
+    const result = await client.callTool({ name: "list_org_units", arguments: { kind: "team" } });
+    expect(JSON.parse(text(result))).toEqual([{ id: TEAM, kind: "team" }]);
+  });
+
+  it("creates a project through the API with the given fields", async () => {
+    const input = {
+      slug: "orders-api",
+      name: "Orders API",
+      teamId: TEAM,
+      costCenter: "CC-1042",
+      repoUrl: "https://github.com/example/orders-api",
+    };
+    const { api, calls } = fakeApi({ "POST /api/v1/projects": { status: 201, body: { id: "p1", ...input } } });
+    const client = await connect(api);
+    const result = await client.callTool({ name: "create_project", arguments: input });
+    expect(result.isError).toBeFalsy();
+    expect(calls).toEqual([{ method: "POST", path: "/api/v1/projects", body: input }]);
+  });
+
+  it("lets an org admin set up a team and cost center on a new install", async () => {
+    const unit = { kind: "team", slug: "payments", name: "Payments", parentId: TEAM };
+    const cc = { code: "CC-1042", name: "Payments", ownerUnitId: TEAM };
+    const { api, calls } = fakeApi({
+      "POST /api/v1/org-units": { status: 201, body: { id: "u1", ...unit } },
+      "POST /api/v1/cost-centers": { status: 201, body: { id: "c1", ...cc } },
+    });
+    const client = await connect(api);
+    expect((await client.callTool({ name: "create_org_unit", arguments: unit })).isError).toBeFalsy();
+    expect((await client.callTool({ name: "create_cost_center", arguments: cc })).isError).toBeFalsy();
+    expect(calls).toEqual([
+      { method: "POST", path: "/api/v1/org-units", body: unit },
+      { method: "POST", path: "/api/v1/cost-centers", body: cc },
+    ]);
+  });
+
+  it("explains a permission denial instead of failing silently", async () => {
+    const { api } = fakeApi({ "POST /api/v1/projects": { status: 403, body: { error: "forbidden", action: "project.create" } } });
+    const client = await connect(api);
+    const result = await client.callTool({
+      name: "create_project",
+      arguments: { slug: "x-api", name: "X", teamId: TEAM, costCenter: "CC", repoUrl: "https://github.com/example/x" },
+    });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain("project.create");
+  });
+
+  it("rejects invalid input before calling the API", async () => {
+    const { api, calls } = fakeApi({});
+    const client = await connect(api);
+    const result = await client.callTool({
+      name: "create_project",
+      arguments: { slug: "Bad Slug", name: "X", teamId: "nope", costCenter: "CC", repoUrl: "not a url" },
+    });
+    expect(result.isError).toBe(true);
+    expect(calls).toEqual([]);
+  });
+});

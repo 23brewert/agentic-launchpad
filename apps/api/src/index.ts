@@ -1,5 +1,13 @@
 import { brandingFromEnv } from "@launchpad/core";
-import { connect, createAuthRepository, createRbacRepository, createRepository, createSettingsRepository, seedDemoData } from "@launchpad/db";
+import {
+  connect,
+  createAuthRepository,
+  createOAuthRepository,
+  createRbacRepository,
+  createRepository,
+  createSettingsRepository,
+  seedDemoData,
+} from "@launchpad/db";
 import { buildApp } from "./app.js";
 import { Sealer } from "./auth/crypto.js";
 import { OidcProvider } from "./auth/oidc.js";
@@ -60,6 +68,8 @@ const app = await buildApp({
   repo,
   rbac,
   settings,
+  oauthRepo: createOAuthRepository(db),
+  oauthMetadataDocuments: env.LAUNCHPAD_OAUTH_METADATA_DOCUMENTS !== "false",
   branding: brandingFromEnv(env),
   ...(env.LAUNCHPAD_MCP_URL ? { mcpUrl: env.LAUNCHPAD_MCP_URL } : {}),
   auth: {
