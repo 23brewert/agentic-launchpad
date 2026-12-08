@@ -33,6 +33,7 @@ CI builds the image on every pull request and checks that each tool runs in it.
 | `security.vulns.critical`, `.high`, `.medium` | security | vulnerability counts |
 | `security.vulns.fixable_critical`, `.fixable_high` | security | counts with a fixed version available |
 | `quality.*`, `reliability.*` | quality, reliability | numbers CI attests, for example `quality.coverage_pct` |
+| `security.known_compromised` | security | no SBOM component matches an OSV `MAL-` malicious package advisory; blocks or only warns as the project's upgrade policy says ([upgrade-policy.md](upgrade-policy.md)) |
 | `policy:<id>` | any | results from the policy attestation |
 | `reliability.runtime_soak_hours`, `security.runtime_findings_*`, `security.runtime_egress_denied` | reliability, security | observed in the tier below by runtime monitoring, never from CI; see [runtime.md](runtime.md) |
 

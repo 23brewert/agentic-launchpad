@@ -66,7 +66,7 @@ Every API call is checked against role bindings. A role is granted to a user or 
 
 The local admin is a global platform admin. Set `LAUNCHPAD_ADMIN_GROUP` to make members of an IdP group platform admins too. Manage bindings on the portal's Access page, or at `/api/v1/role-bindings`.
 
-The portal has screens for the organization tree (departments, teams, cost centers), projects with their four environments, and access. On an empty install, `LAUNCHPAD_DEMO_DATA=true` (the default in `.env.example`) adds an example company, teams, projects and group bindings so every screen has content. The Spend page shows month-to-date cost from OpenCost by department, team, cost center and project, with budgets and a month-end forecast; see [docs/costs.md](docs/costs.md). Admin pages cover branding (saved overrides sit on top of `LAUNCHPAD_BRAND_*`), approved images and registry mirrors, and the company upgrade policy. It does nothing once a company exists; set it to `false` for real installs.
+The portal has screens for the organization tree (departments, teams, cost centers), projects with their four environments, and access. On an empty install, `LAUNCHPAD_DEMO_DATA=true` (the default in `.env.example`) adds an example company, teams, projects and group bindings so every screen has content. The Spend page shows month-to-date cost from OpenCost by department, team, cost center and project, with budgets and a month-end forecast; see [docs/costs.md](docs/costs.md). Admin pages cover branding (saved overrides sit on top of `LAUNCHPAD_BRAND_*`), approved images and registry mirrors, and the upgrade policy, which teams and projects can tighten and which Launchpad renders into each project's renovate.json ([docs/upgrade-policy.md](docs/upgrade-policy.md)). It does nothing once a company exists; set it to `false` for real installs.
 
 ## Connecting agents
 
@@ -93,7 +93,8 @@ MCP tools today:
 | `get_policy` | Build and runtime rules, allowed base images, and a project's gate thresholds |
 | `get_service_catalog` | PostgreSQL, Redis and buckets an app can declare, with the variables they inject |
 | `validate_config` | Validates launchpad.yaml and lists each problem by path |
-| `check_compliance` | Checks Dockerfiles, .dockerignore and launchpad.yaml against policy, with a fix for each finding |
+| `check_compliance` | Checks Dockerfiles, .dockerignore and launchpad.yaml against policy, and with a project id renovate.json against the upgrade policy, with a fix for each finding |
+| `get_renovate_config` | The renovate.json a project's repository must carry, rendered from its upgrade policy |
 | `register_image`, `list_images`, `get_image` | Register a built, digest-pinned image for verification and see its evidence and history |
 | `get_gate_status` | The gate verdict for an image and environment, with each check and the blocking ones |
 | `promote` | Move an image to the next environment if its gate passes |

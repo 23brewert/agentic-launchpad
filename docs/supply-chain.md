@@ -1,6 +1,6 @@
 # Supply chain protection for this repository
 
-How Agentic Launchpad protects its own build. Protection for apps hosted on Launchpad is described in the architecture doc.
+How Agentic Launchpad protects its own build. Apps hosted on Launchpad get the same controls through the org's upgrade policy, described in [upgrade-policy.md](upgrade-policy.md).
 
 ## What runs automatically
 

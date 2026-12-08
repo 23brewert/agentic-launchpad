@@ -39,6 +39,10 @@ Thresholds are set at three levels: company, team and project. A lower level may
 
 Image verification, gate checks, promotion and waivers are described in [gates.md](gates.md).
 
+## Upgrade policy
+
+Hosted apps take dependency and base image upgrades through Renovate, under an upgrade policy set at the same three levels as thresholds: release-age hold, auto-merge level, required checks, the response to compromised versions, schedule and grouping. Launchpad renders the effective policy into each project's renovate.json, the compliance check compares the repository's file with it, and promotion gates block (or warn about) images that contain known malicious package versions. See [upgrade-policy.md](upgrade-policy.md).
+
 ## Builds, images and mirrors
 
 - Builds run on developer machines or in CI (GitHub Actions, GitLab CI, Bitbucket Pipelines, Harness CI), chosen in org settings. Dev-machine builds reach dev and test only by default.
