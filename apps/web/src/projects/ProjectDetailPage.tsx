@@ -5,7 +5,8 @@ import { RevokeDialog, SubjectCell } from "../access/AccessPage.js";
 import { formatDate, formatDateTime, ROLE_LABELS, scopeLabel, unitPath, unitsManagedBy } from "../lib/model.js";
 import { Link } from "../lib/router.js";
 import { useSession } from "../lib/session.js";
-import { Badge, LoadError, Loading, PageHeader, useLoad } from "../lib/ui.js";
+import { LoadError, Loading, PageHeader, useLoad } from "../lib/ui.js";
+import { EnvironmentCards } from "./EnvironmentCards.js";
 import { repoLabel } from "./ProjectsPage.js";
 
 interface DetailData {
@@ -22,37 +23,6 @@ const ACTION_TEXT: Record<string, string> = {
   "role_binding.create": "granted a role",
   "role_binding.delete": "revoked a role",
 };
-
-function Environments({ project }: { project: ProjectDetail }) {
-  return (
-    <section className="panel stack-tight" aria-labelledby="env-title">
-      <div className="section-head">
-        <h2 id="env-title">Environments</h2>
-        <span className="hint">Images promote dev, test, stage, prod with the same digest</span>
-      </div>
-      <div className="env-grid">
-        {project.environments.map((env) => (
-          <div className="env-card" key={env.id}>
-            <div className="env-card-head">
-              <span className="mono env-name">{env.tier}</span>
-              <Badge tone="neutral">No deployments</Badge>
-            </div>
-            <dl className="env-facts">
-              <div>
-                <dt>Namespace</dt>
-                <dd className="mono">{env.namespace}</dd>
-              </div>
-              <div>
-                <dt>Cluster</dt>
-                <dd>{env.clusterId ? <span className="mono">{env.clusterId}</span> : <span className="muted">Not placed yet</span>}</dd>
-              </div>
-            </dl>
-          </div>
-        ))}
-      </div>
-    </section>
-  );
-}
 
 function describeEvent(event: AuditEvent): string {
   const base = ACTION_TEXT[event.action] ?? event.action;
@@ -143,7 +113,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
         }
       />
 
-      <Environments project={project} />
+      <EnvironmentCards project={project} canPlace={session.isPlatformAdmin} />
 
       <div className="split split-wide">
         <section className="panel flush" aria-labelledby="access-title">

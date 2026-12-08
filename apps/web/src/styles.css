@@ -1434,3 +1434,46 @@ select.input {
   justify-content: flex-end;
   gap: var(--lp-space-3);
 }
+
+/* ---- Environment status and clusters ---- */
+
+.env-list {
+  margin: 0;
+  padding: var(--lp-space-2) 0 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--lp-space-1);
+  border-top: 1px solid var(--lp-bd);
+  font-size: var(--lp-text-small);
+}
+
+.env-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--lp-space-2);
+}
+
+.env-url {
+  color: var(--lp-ac);
+  font-size: var(--lp-text-label);
+  word-break: break-all;
+}
+
+.ok-text {
+  color: var(--lp-ok-fg);
+}
+
+.error-text {
+  color: var(--lp-error-fg);
+}
+
+.strong {
+  font-weight: 600;
+}
+
+.secret.token {
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-size: var(--lp-text-small);
+}
