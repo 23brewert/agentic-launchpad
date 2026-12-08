@@ -68,7 +68,26 @@ The portal has screens for the organization tree (departments, teams, cost cente
 
 ## Connecting agents
 
-Signed-in users find setup steps for Claude Code, the Claude app, ChatGPT, Codex CLI, VS Code, Cursor and Gemini CLI under Connect an agent in the portal. The page shows the MCP server URL from `LAUNCHPAD_MCP_URL`, which defaults to `/mcp` on `LAUNCHPAD_APP_URL` (the Vite dev server proxies `/mcp` to the MCP server on port 8081). Clients that connect from the vendor's cloud, such as the Claude app and ChatGPT, need a public https URL.
+Agents sign in with OAuth. Launchpad has a built-in OAuth 2.1 authorization server for MCP clients, following the [MCP authorization spec](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization):
+
+1. The client calls the MCP server, gets a 401 that points to the protected resource metadata, and from there finds Launchpad's authorization server metadata.
+2. The client identifies itself with a Client ID Metadata Document URL, or registers dynamically.
+3. A browser opens. The person signs in to the portal as usual (through the org's IdP, or the local admin) and approves the agent on a consent screen.
+4. The client exchanges the code with PKCE (S256) for an access token bound to the MCP server URL, plus a refresh token that rotates on every use.
+
+Tokens act as the person who approved them, with exactly their roles, and every call is checked and audited like theirs. People see and revoke their agents under Connect an agent. A reused authorization code or refresh token revokes the whole grant. The MCP server only accepts tokens Launchpad issued for it; it forwards them to the API, which treats the API and MCP server as one protected resource.
+
+The same page has setup steps for Claude Code, the Claude app, ChatGPT, Codex CLI, VS Code, Cursor and Gemini CLI. It shows the MCP server URL from `LAUNCHPAD_MCP_URL`, which defaults to `/mcp` on `LAUNCHPAD_APP_URL`. In development the Vite server proxies `/mcp`, `/oauth` and the `/.well-known` OAuth documents, so agents only need `http://localhost:5173/mcp`. In production, route the same paths on the portal host: `/mcp` and `/.well-known/oauth-protected-resource` to the MCP server, `/oauth` and `/.well-known/oauth-authorization-server` to the API. Clients that connect from the vendor's cloud, such as the Claude app and ChatGPT, need a public https URL.
+
+MCP tools today:
+
+| Tool | What it does |
+| --- | --- |
+| `whoami` | The developer the agent acts for |
+| `list_org_units`, `list_cost_centers` | Teams, departments and cost centers to pick from |
+| `list_projects`, `get_project` | Projects the developer can read, with their environments |
+| `create_project` | A project in a team with dev, test, stage and prod environments |
+| `list_skills`, `get_skill` | Org skills, also served as `skill://` resources |
 
 ## Security
 

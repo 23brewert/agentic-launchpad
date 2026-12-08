@@ -3,6 +3,7 @@ import {
   type Connection,
   createAuthRepository,
   createClusterRepository,
+  createOAuthRepository,
   createRbacRepository,
   createRepository,
 } from "@launchpad/db";
@@ -23,7 +24,10 @@ export interface TestApp {
   close(): Promise<void>;
 }
 
-export async function createTestApp(overrides: Partial<AppOptions["auth"]> = {}): Promise<TestApp> {
+export async function createTestApp(
+  overrides: Partial<AppOptions["auth"]> = {},
+  extra: Partial<Omit<AppOptions, "auth">> = {},
+): Promise<TestApp> {
   const conn = await createTestDatabase();
   const authRepo = createAuthRepository(conn.db);
   const sealer = new Sealer(randomBytes(32).toString("base64"));
@@ -34,6 +38,8 @@ export async function createTestApp(overrides: Partial<AppOptions["auth"]> = {})
     repo: createRepository(conn.db),
     rbac,
     clusters: createClusterRepository(conn.db),
+    oauthRepo: createOAuthRepository(conn.db),
+    ...extra,
     auth: {
       authRepo,
       sealer,

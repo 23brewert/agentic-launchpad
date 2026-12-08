@@ -4,6 +4,7 @@ import { AccessPage } from "./access/AccessPage.js";
 import { ApiError, ApiUnreachableError, api } from "./api.js";
 import { applyBranding, loadBranding } from "./branding.js";
 import { ConnectPage } from "./connect/ConnectPage.js";
+import { ApprovePage } from "./oauth/ApprovePage.js";
 import { ROLE_LABELS } from "./lib/model.js";
 import { Link, usePath } from "./lib/router.js";
 import { makeSession, type PortalSession, SessionContext } from "./lib/session.js";
@@ -73,6 +74,7 @@ function Page({ path, session }: { path: string; session: PortalSession }) {
   const project = /^\/projects\/([0-9a-f-]{36})$/i.exec(path);
   if (project) return <ProjectDetailPage key={project[1]} id={project[1]!} />;
   if (path === "/connect") return <ConnectPage />;
+  if (path === "/approve-agent") return <ApprovePage me={session.me} />;
   if (path === "/organization") return <OrgPage />;
   if (path === "/access" && session.isPlatformAdmin) return <AccessPage />;
   return (

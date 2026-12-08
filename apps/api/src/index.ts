@@ -3,6 +3,7 @@ import {
   connect,
   createAuthRepository,
   createClusterRepository,
+  createOAuthRepository,
   createRbacRepository,
   createRepository,
   seedDemoData,
@@ -66,6 +67,8 @@ const app = await buildApp({
   repo,
   rbac,
   clusters: createClusterRepository(db),
+  oauthRepo: createOAuthRepository(db),
+  oauthMetadataDocuments: env.LAUNCHPAD_OAUTH_METADATA_DOCUMENTS !== "false",
   branding: brandingFromEnv(env),
   ...(env.LAUNCHPAD_MCP_URL ? { mcpUrl: env.LAUNCHPAD_MCP_URL } : {}),
   auth: {
