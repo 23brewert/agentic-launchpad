@@ -3,6 +3,7 @@ import {
   connect,
   createAuthRepository,
   createClusterRepository,
+  createCostRepository,
   createDeployRepository,
   createGatesRepository,
   createOAuthRepository,
@@ -16,6 +17,7 @@ import { gitopsFromEnv, catalogImagesFromEnv } from "./deploy/config.js";
 import { Sealer } from "./auth/crypto.js";
 import { OidcProvider } from "./auth/oidc.js";
 import { ensureLocalAdmin } from "./auth/plugin.js";
+import { startCostCollector } from "./costs/collector.js";
 
 function required(name: string): string {
   const value = process.env[name];
@@ -62,6 +64,9 @@ if (env.LAUNCHPAD_ADMIN_GROUP) {
 const repo = createRepository(db);
 const settings = createSettingsRepository(db);
 const gates = createGatesRepository(db);
+const costs = createCostRepository(db);
+const costCurrency = env.LAUNCHPAD_COST_CURRENCY ?? "USD";
+const costShareIdle = env.LAUNCHPAD_COST_SHARE_IDLE === "true";
 
 // Example org, projects and group bindings for an empty install. Skipped once a company exists.
 if (env.LAUNCHPAD_DEMO_DATA === "true" && (await seedDemoData(repo, rbac, settings, gates))) {
@@ -79,6 +84,7 @@ const app = await buildApp({
   settings,
   gates,
   evidenceMaxAgeHours: Number(env.LAUNCHPAD_GATE_EVIDENCE_MAX_AGE_HOURS ?? 24),
+  costs: { repo: costs, currency: costCurrency, shareIdle: costShareIdle },
   oauthRepo: createOAuthRepository(db),
   oauthMetadataDocuments: env.LAUNCHPAD_OAUTH_METADATA_DOCUMENTS !== "false",
   branding: brandingFromEnv(env),
@@ -95,6 +101,17 @@ const app = await buildApp({
   },
 });
 app.addHook("onClose", close);
+
+// Reads each cluster's OpenCost on an interval; one replica at a time holds the lease. 0 turns it off.
+const costMinutes = Number(env.LAUNCHPAD_COST_COLLECT_MINUTES ?? 60);
+if (costMinutes > 0) {
+  const stopCollector = startCostCollector(costs, {
+    intervalMs: costMinutes * 60_000,
+    shareIdle: costShareIdle,
+    log: (message, detail) => app.log.info({ detail }, message),
+  });
+  app.addHook("onClose", async () => stopCollector());
+}
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => void app.close());

@@ -13,6 +13,9 @@ data:
   LAUNCHPAD_LOCAL_LOGIN: {{ .Values.auth.localLogin | quote }}
   LAUNCHPAD_OAUTH_METADATA_DOCUMENTS: {{ .Values.auth.oauthMetadataDocuments | quote }}
   LAUNCHPAD_DEMO_DATA: {{ .Values.demoData | quote }}
+  LAUNCHPAD_COST_COLLECT_MINUTES: {{ .Values.costs.collectMinutes | quote }}
+  LAUNCHPAD_COST_CURRENCY: {{ .Values.costs.currency | quote }}
+  LAUNCHPAD_COST_SHARE_IDLE: {{ .Values.costs.shareIdle | quote }}
   {{- with .Values.api.trustProxy }}
   LAUNCHPAD_TRUST_PROXY: {{ . | quote }}
   {{- end }}

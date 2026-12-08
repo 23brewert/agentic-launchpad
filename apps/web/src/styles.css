@@ -1622,3 +1622,94 @@ p.padded {
 .break {
   overflow-wrap: anywhere;
 }
+
+/* ---- Spend and budgets ---- */
+
+.month-picker select {
+  min-width: 11rem;
+}
+
+.spend-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--lp-space-4);
+}
+
+.spend-stats > div {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lp-space-1);
+}
+
+.stat-value {
+  font-size: 1.5rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.spend-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--lp-space-3) var(--lp-space-6);
+  margin: 0;
+}
+
+.spend-facts dt {
+  color: var(--lp-tx3);
+  font-size: var(--lp-text-label);
+  text-transform: capitalize;
+}
+
+.spend-facts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.budget-cell {
+  min-width: 220px;
+}
+
+.budget {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lp-space-1);
+}
+
+.budget-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--lp-space-2);
+}
+
+.meter {
+  position: relative;
+  height: 6px;
+  overflow: hidden;
+  border-radius: var(--lp-radius-badge);
+  background: var(--lp-sf2);
+  border: 1px solid var(--lp-bd);
+}
+
+.meter-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--lp-ok-fg);
+}
+
+.meter-at_risk .meter-fill {
+  background: var(--lp-warn-fg);
+}
+
+.meter-over .meter-fill {
+  background: var(--lp-error-fg);
+}
+
+.meter-forecast {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--lp-tx3);
+}

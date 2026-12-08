@@ -3,9 +3,12 @@ import {
   type AnyPgColumn,
   bigserial,
   check,
+  date,
+  doublePrecision,
   index,
   integer,
   jsonb,
+  numeric,
   pgEnum,
   pgTable,
   text,
@@ -259,6 +262,8 @@ export const clusters = pgTable("clusters", {
   tokenHash: text("token_hash").notNull().unique(),
   agentVersion: text("agent_version"),
   lastReportAt: timestamp("last_report_at", { withTimezone: true }),
+  /** OpenCost API base URL the cost collector queries, for example http://opencost.opencost.svc:9003. */
+  opencostUrl: text("opencost_url"),
   createdBy: text("created_by").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -437,3 +442,69 @@ export const registryMirrors = pgTable("registry_mirrors", {
   createdBy: text("created_by").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+// ------------------------------------------------------------------- costs
+
+/**
+ * Daily cost of one project environment on one cluster, from OpenCost. The
+ * collector rewrites a day until it is complete, so rows are upserted.
+ */
+export const costDaily = pgTable(
+  "cost_daily",
+  {
+    day: date("day", { mode: "string" }).notNull(),
+    clusterName: text("cluster_name")
+      .notNull()
+      .references(() => clusters.name, { onDelete: "cascade" }),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    tier: environmentTier("tier").notNull(),
+    namespace: text("namespace").notNull(),
+    cpuCost: doublePrecision("cpu_cost").notNull().default(0),
+    ramCost: doublePrecision("ram_cost").notNull().default(0),
+    gpuCost: doublePrecision("gpu_cost").notNull().default(0),
+    pvCost: doublePrecision("pv_cost").notNull().default(0),
+    networkCost: doublePrecision("network_cost").notNull().default(0),
+    otherCost: doublePrecision("other_cost").notNull().default(0),
+    totalCost: doublePrecision("total_cost").notNull(),
+    collectedAt: timestamp("collected_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("cost_daily_key_idx").on(t.day, t.clusterName, t.projectId, t.tier),
+    index("cost_daily_project_idx").on(t.projectId, t.day),
+  ],
+);
+
+export const budgetScope = pgEnum("budget_scope", ["org_unit", "cost_center", "project"]);
+
+/** A monthly budget on one org unit, cost center or project. */
+export const budgets = pgTable(
+  "budgets",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    scopeType: budgetScope("scope_type").notNull(),
+    orgUnitId: uuid("org_unit_id").references(() => orgUnits.id, { onDelete: "cascade" }),
+    costCenterId: uuid("cost_center_id").references(() => costCenters.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
+    amount: numeric("amount", { precision: 14, scale: 2, mode: "number" }).notNull(),
+    currency: text("currency").notNull(),
+    /** Alert thresholds in percent, ascending. */
+    thresholds: jsonb("thresholds").$type<number[]>().notNull().default([80, 100]),
+    createdBy: text("created_by").notNull(),
+    updatedBy: text("updated_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("budgets_unit_idx").on(t.orgUnitId).where(sql`${t.orgUnitId} is not null`),
+    uniqueIndex("budgets_cost_center_idx").on(t.costCenterId).where(sql`${t.costCenterId} is not null`),
+    uniqueIndex("budgets_project_idx").on(t.projectId).where(sql`${t.projectId} is not null`),
+    check(
+      "budgets_scope_check",
+      sql`(${t.scopeType} = 'org_unit' and ${t.orgUnitId} is not null and ${t.costCenterId} is null and ${t.projectId} is null)
+        or (${t.scopeType} = 'cost_center' and ${t.costCenterId} is not null and ${t.orgUnitId} is null and ${t.projectId} is null)
+        or (${t.scopeType} = 'project' and ${t.projectId} is not null and ${t.orgUnitId} is null and ${t.costCenterId} is null)`,
+    ),
+  ],
+);

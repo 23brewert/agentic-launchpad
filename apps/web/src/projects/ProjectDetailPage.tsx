@@ -8,6 +8,7 @@ import { useSession } from "../lib/session.js";
 import { LoadError, Loading, PageHeader, useLoad } from "../lib/ui.js";
 import { EnvironmentCards } from "./EnvironmentCards.js";
 import { ReleasesPanel } from "./ReleasesPanel.js";
+import { ProjectSpendPanel } from "../spend/ProjectSpendPanel.js";
 import { repoLabel } from "./ProjectsPage.js";
 
 interface DetailData {
@@ -117,6 +118,8 @@ export function ProjectDetailPage({ id }: { id: string }) {
       <EnvironmentCards project={project} canPlace={session.isPlatformAdmin} />
 
       <ReleasesPanel projectId={project.id} />
+
+      <ProjectSpendPanel projectId={project.id} />
 
       <div className="split split-wide">
         <section className="panel flush" aria-labelledby="access-title">

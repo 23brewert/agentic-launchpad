@@ -167,6 +167,8 @@ export interface Cluster {
   ingressClassName: string | null;
   agentVersion: string | null;
   lastReportAt: string | null;
+  /** OpenCost API base URL the cost collector reads. */
+  opencostUrl?: string | null;
   createdBy: string;
   createdAt: string;
 }
@@ -439,3 +441,77 @@ export const api = {
 export function oidcLoginUrl(returnTo: string): string {
   return `/auth/login?returnTo=${encodeURIComponent(returnTo)}`;
 }
+
+// ---- Spend and budgets (OpenCost) ----
+
+export type BudgetScope = "org_unit" | "cost_center" | "project";
+export type BudgetState = "ok" | "at_risk" | "over";
+
+export interface Budget {
+  id: string;
+  scopeType: BudgetScope;
+  scopeId: string;
+  amount: number;
+  currency: string;
+  thresholds: number[];
+  spent: number;
+  forecast: number;
+  percentUsed: number;
+  forecastPercent: number;
+  crossed: number[];
+  state: BudgetState;
+}
+
+interface SpendHeader {
+  month: string;
+  currency: string;
+  asOf: string | null;
+  daysInMonth: number;
+  daysElapsed: number;
+}
+
+export interface SpendLine {
+  id: string;
+  name: string;
+  spent: number;
+  forecast: number;
+  budget: Budget | null;
+}
+
+export interface SpendSummary extends SpendHeader {
+  total: { spent: number; forecast: number } | null;
+  units: (SpendLine & { kind: OrgUnitKind; parentId: string | null })[];
+  costCenters: (SpendLine & { code: string; ownerUnitId: string })[];
+  projects: (SpendLine & { slug: string; teamId: string; costCenterId: string; byTier: Partial<Record<EnvironmentTier, number>> })[];
+}
+
+/** A budget that governs a project. Budgets above the caller's reach carry only the state and percentages. */
+export type GoverningBudget = { name: string; kind: string; scopeType: BudgetScope; scopeId: string; state: BudgetState; percentUsed: number; forecastPercent: number; crossed: number[] } & Partial<Budget>;
+
+export interface ProjectSpend extends SpendHeader {
+  spent: number;
+  forecast: number;
+  byTier: Partial<Record<EnvironmentTier, number>>;
+  daily: { day: string; tier: EnvironmentTier; totalCost: number }[];
+  budgets: GoverningBudget[];
+  overBudget: boolean;
+  atRisk: boolean;
+}
+
+export const costApi = {
+  summary: (month?: string) => request<SpendSummary>(`/api/v1/costs/summary${month ? `?month=${month}` : ""}`),
+  project: (projectId: string, month?: string) =>
+    request<ProjectSpend>(`/api/v1/projects/${projectId}/costs${month ? `?month=${month}` : ""}`),
+  createBudget: (input: { scopeType: BudgetScope; scopeId: string; amount: number; thresholds: number[] }) =>
+    request<Budget>("/api/v1/budgets", { method: "POST", body: JSON.stringify(input) }),
+  updateBudget: (id: string, input: { amount: number; thresholds: number[] }) =>
+    request<Budget>(`/api/v1/budgets/${id}`, { method: "PATCH", body: JSON.stringify(input) }),
+  deleteBudget: (id: string) => request<void>(`/api/v1/budgets/${id}`, { method: "DELETE" }),
+  setOpencostUrl: (cluster: string, url: string | null) =>
+    request<void>(`/api/v1/clusters/${encodeURIComponent(cluster)}/opencost`, { method: "PUT", body: JSON.stringify({ url }) }),
+  collect: () =>
+    request<{ items: { cluster: string; ok: boolean; stored?: number; error?: string }[] }>("/api/v1/costs/collect", {
+      method: "POST",
+      body: "{}",
+    }),
+};

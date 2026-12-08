@@ -32,6 +32,7 @@ import { registerDeployRoutes } from "./deploy/routes.js";
 import type { RenderContext } from "@launchpad/deploy";
 import { effectiveBranding, registerSettingsRoutes } from "./settings-routes.js";
 import type { z } from "zod";
+import { type CostOptions, registerCostRoutes } from "./costs/routes.js";
 
 export interface AppOptions {
   repo: Repository;
@@ -59,6 +60,8 @@ export interface AppOptions {
   gates?: GatesRepository;
   /** Evidence older than this is collected again before a promotion. Default 24 hours. */
   evidenceMaxAgeHours?: number;
+  /** Spend and budgets from OpenCost. The routes are left out when unset. */
+  costs?: CostOptions;
 }
 
 function actorOf(request: FastifyRequest): Actor {
@@ -227,6 +230,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     actorOf,
   });
   registerSettingsRoutes(app, { repo, settings: options.settings, envBranding: branding, authorize, actorOf });
+  if (options.costs) registerCostRoutes(app, { repo, rbac, costs: options.costs, authorize, actorOf });
 
   return app;
 }

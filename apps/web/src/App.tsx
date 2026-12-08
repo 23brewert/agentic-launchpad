@@ -18,6 +18,7 @@ import { ClustersPage } from "./settings/ClustersPage.js";
 import { ImagesPage } from "./settings/ImagesPage.js";
 import { UpgradePolicyPage } from "./settings/UpgradePolicyPage.js";
 import { SignIn } from "./SignIn.js";
+import { SpendPage } from "./spend/SpendPage.js";
 import { ErrorMessage } from "./StatusMessage.js";
 
 type Session = { kind: "loading" } | { kind: "signed-out" } | { kind: "unreachable" } | { kind: "signed-in"; session: PortalSession };
@@ -56,6 +57,7 @@ const NAV: { head: string; items: NavItem[] }[] = [
     head: "Govern",
     items: [
       { path: "/organization", label: "Organization" },
+      { path: "/spend", label: "Spend" },
       { path: "/access", label: "Access", adminOnly: true },
     ],
   },
@@ -90,6 +92,7 @@ function Page({ path, session, onBrandingChanged }: { path: string; session: Por
   if (path === "/connect") return <ConnectPage />;
   if (path === "/approve-agent") return <ApprovePage me={session.me} />;
   if (path === "/organization") return <OrgPage />;
+  if (path === "/spend") return <SpendPage />;
   if (path === "/access" && session.isPlatformAdmin) return <AccessPage />;
   if (path === "/admin/clusters" && session.isPlatformAdmin) return <ClustersPage />;
   if (path === "/admin/clusters/new" && session.isPlatformAdmin) return <ClusterWizard />;

@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { ApiError, api, type Cluster } from "../api.js";
+import { ApiError, api, type Cluster, costApi } from "../api.js";
 import { formatDateTime } from "../lib/model.js";
 import { navigate } from "../lib/router.js";
-import { Badge, EmptyState, FormDialog, LoadError, Loading, PageHeader, type Tone, useLoad } from "../lib/ui.js";
+import { Badge, EmptyState, Field, FormDialog, LoadError, Loading, PageHeader, type Tone, useLoad } from "../lib/ui.js";
 
 import { CommandBlock } from "./ClusterWizard.js";
 import { rotateCommands } from "./clusterInstall.js";
@@ -31,7 +31,31 @@ function TokenNotice({ cluster, token, onClose }: { cluster: string; token: stri
   );
 }
 
-type Dialog = { kind: "token"; cluster: string; token: string } | { kind: "rotate"; cluster: string };
+type Dialog =
+  | { kind: "token"; cluster: string; token: string }
+  | { kind: "rotate"; cluster: string }
+  | { kind: "opencost"; cluster: string; url: string };
+
+/** Where the API reads this cluster's costs. Empty clears it. */
+function OpencostDialog(props: { cluster: string; url: string; onClose: () => void; onDone: () => void }) {
+  const [url, setUrl] = useState(props.url);
+  return (
+    <FormDialog
+      title={`OpenCost for ${props.cluster}`}
+      description="The API reads daily cost per namespace from this OpenCost API and attributes it to project environments placed on this cluster. See docs/costs.md for installing OpenCost."
+      submitLabel="Save"
+      onClose={props.onClose}
+      onSubmit={async () => {
+        await costApi.setOpencostUrl(props.cluster, url.trim() || null);
+        props.onDone();
+      }}
+    >
+      <Field label="OpenCost API URL" htmlFor="opencost-url" hint="Reachable from the Launchpad API, for example http://opencost.example.internal:9003. Leave empty to stop collecting.">
+        <input id="opencost-url" type="url" className="mono" value={url} onChange={(e) => setUrl(e.target.value)} />
+      </Field>
+    </FormDialog>
+  );
+}
 
 export function ClustersPage() {
   const [load, reload] = useLoad(() =>
@@ -90,6 +114,7 @@ export function ClustersPage() {
                     <th>Agent</th>
                     <th>Last report</th>
                     <th>Status</th>
+                    <th>Costs</th>
                     <th>
                       <span className="visually-hidden">Actions</span>
                     </th>
@@ -110,7 +135,15 @@ export function ClustersPage() {
                         <td>
                           <Badge tone={state.tone}>{state.label}</Badge>
                         </td>
+                        <td className="muted">{c.opencostUrl ? <span className="mono">{c.opencostUrl}</span> : "Not collected"}</td>
                         <td className="actions">
+                          <button
+                            type="button"
+                            className="button button-small"
+                            onClick={() => setDialog({ kind: "opencost", cluster: c.name, url: c.opencostUrl ?? "" })}
+                          >
+                            OpenCost
+                          </button>{" "}
                           <button type="button" className="button button-small" onClick={() => setDialog({ kind: "rotate", cluster: c.name })}>
                             Rotate token
                           </button>
@@ -139,6 +172,17 @@ export function ClustersPage() {
         >
           {null}
         </FormDialog>
+      )}
+      {dialog?.kind === "opencost" && (
+        <OpencostDialog
+          cluster={dialog.cluster}
+          url={dialog.url}
+          onClose={() => setDialog(undefined)}
+          onDone={() => {
+            setDialog(undefined);
+            reload();
+          }}
+        />
       )}
       {dialog?.kind === "token" && <TokenNotice cluster={dialog.cluster} token={dialog.token} onClose={() => setDialog(undefined)} />}
     </main>

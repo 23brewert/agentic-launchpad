@@ -65,7 +65,7 @@ Every API call is checked against role bindings. A role is granted to a user or 
 
 The local admin is a global platform admin. Set `LAUNCHPAD_ADMIN_GROUP` to make members of an IdP group platform admins too. Manage bindings on the portal's Access page, or at `/api/v1/role-bindings`.
 
-The portal has screens for the organization tree (departments, teams, cost centers), projects with their four environments, and access. On an empty install, `LAUNCHPAD_DEMO_DATA=true` (the default in `.env.example`) adds an example company, teams, projects and group bindings so every screen has content. Admin pages cover branding (saved overrides sit on top of `LAUNCHPAD_BRAND_*`), approved images and registry mirrors, and the company upgrade policy. It does nothing once a company exists; set it to `false` for real installs.
+The portal has screens for the organization tree (departments, teams, cost centers), projects with their four environments, and access. On an empty install, `LAUNCHPAD_DEMO_DATA=true` (the default in `.env.example`) adds an example company, teams, projects and group bindings so every screen has content. The Spend page shows month-to-date cost from OpenCost by department, team, cost center and project, with budgets and a month-end forecast; see [docs/costs.md](docs/costs.md). Admin pages cover branding (saved overrides sit on top of `LAUNCHPAD_BRAND_*`), approved images and registry mirrors, and the company upgrade policy. It does nothing once a company exists; set it to `false` for real installs.
 
 ## Connecting agents
 

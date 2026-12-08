@@ -21,6 +21,8 @@ Typical flow:
    requires and keep the app's behavior.
 6. Ship: the developer or CI builds, signs and pushes the image. Then register_image, check get_gate_status,
    promote one environment at a time, and deploy. Load the "ship-a-release" skill for details.
+7. Before deploying to a new environment or scaling up, call get_budget_status. If a budget is over or at risk,
+   tell the user and let them decide.
 
 Never guess ids. Read them from the list tools. If a call is not allowed, tell the user which role they need instead of retrying.`;
 
@@ -370,6 +372,47 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
     },
     async ({ projectId, tier, spec }) =>
       fromApi(await api.post(`/api/v1/projects/${projectId}/environments/${tier}/deploy`, { spec })),
+  );
+
+  const MONTH = z
+    .string()
+    .regex(/^\d{4}-(0[1-9]|1[0-2])$/)
+    .optional()
+    .describe("Month as YYYY-MM (UTC). Defaults to the current month");
+
+  server.registerTool(
+    "get_costs",
+    {
+      title: "Get spend",
+      description:
+        "Month-to-date spend from OpenCost with a linear forecast to month end. With projectId: that project's spend by " +
+        "environment and day, and every budget that governs it. Without: spend by department, team, cost center and " +
+        "project, limited to what the token owner may see.",
+      inputSchema: { projectId: PROJECT.optional(), month: MONTH },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ projectId, month }) => {
+      const query = month ? `?month=${month}` : "";
+      return fromApi(await api.get(projectId ? `/api/v1/projects/${projectId}/costs${query}` : `/api/v1/costs/summary${query}`));
+    },
+  );
+
+  server.registerTool(
+    "get_budget_status",
+    {
+      title: "Get budget status",
+      description:
+        "Whether a project is within budget this month: the state (ok, at_risk, over) of its own budget, its team, " +
+        "department and company budgets, and its cost center budget. Call before deploying or scaling up. If a budget " +
+        "is over, tell the user before adding cost.",
+      inputSchema: { projectId: PROJECT },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ projectId }) =>
+      fromApi(await api.get(`/api/v1/projects/${projectId}/costs`), (body) => {
+        const b = body as { month: string; currency: string; spent: number; forecast: number; budgets: unknown[]; overBudget: boolean; atRisk: boolean };
+        return { month: b.month, currency: b.currency, spent: b.spent, forecast: b.forecast, overBudget: b.overBudget, atRisk: b.atRisk, budgets: b.budgets };
+      }),
   );
 
   return server;

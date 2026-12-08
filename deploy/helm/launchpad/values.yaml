@@ -86,6 +86,16 @@ gates:
   # Evidence older than this is collected again before a promotion.
   evidenceMaxAgeHours: 24
 
+# Spend and budgets from OpenCost (see docs/costs.md). Each cluster's OpenCost URL is set
+# on the cluster in the portal. The API needs network access to those URLs.
+costs:
+  # How often the API reads OpenCost, in minutes. 0 turns collection off.
+  collectMinutes: 60
+  # ISO 4217 currency OpenCost reports in.
+  currency: USD
+  # Spread idle cluster capacity over workloads (OpenCost shareIdle).
+  shareIdle: false
+
 # Example organization and projects for a demo install. Keep false for real installs.
 demoData: false
 

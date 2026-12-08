@@ -36,7 +36,7 @@ describe("project tools", () => {
     const client = await connect(fakeApi({}).api);
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name)).toEqual(
-      expect.arrayContaining(["whoami", "list_org_units", "list_cost_centers", "list_projects", "get_project", "create_project", "create_org_unit", "create_cost_center", "get_policy", "get_service_catalog", "validate_config", "check_compliance", "register_image", "list_images", "get_image", "get_gate_status", "promote", "get_environments", "deploy"]),
+      expect.arrayContaining(["whoami", "list_org_units", "list_cost_centers", "list_projects", "get_project", "create_project", "create_org_unit", "create_cost_center", "get_policy", "get_service_catalog", "validate_config", "check_compliance", "register_image", "list_images", "get_image", "get_gate_status", "promote", "get_environments", "deploy", "get_costs", "get_budget_status"]),
     );
     expect(client.getInstructions()).toContain("any language or runtime");
   });
@@ -145,5 +145,42 @@ describe("project tools", () => {
     });
     expect(result.isError).toBe(true);
     expect(calls).toEqual([]);
+  });
+
+  it("reads spend and budget status for a project", async () => {
+    const costs = {
+      month: "2026-11",
+      currency: "USD",
+      spent: 100,
+      forecast: 300,
+      byTier: { prod: 100 },
+      daily: [],
+      overBudget: true,
+      atRisk: false,
+      budgets: [{ scopeType: "project", state: "over", percentUsed: 111.1 }],
+    };
+    const { api, calls } = fakeApi({
+      [`GET /api/v1/projects/${TEAM}/costs`]: { status: 200, body: costs },
+      [`GET /api/v1/projects/${TEAM}/costs?month=2026-10`]: { status: 200, body: costs },
+      "GET /api/v1/costs/summary": { status: 200, body: { units: [] } },
+    });
+    const client = await connect(api);
+    const status = await client.callTool({ name: "get_budget_status", arguments: { projectId: TEAM } });
+    expect(JSON.parse(text(status))).toEqual({
+      month: "2026-11",
+      currency: "USD",
+      spent: 100,
+      forecast: 300,
+      overBudget: true,
+      atRisk: false,
+      budgets: costs.budgets,
+    });
+    expect((await client.callTool({ name: "get_costs", arguments: { projectId: TEAM, month: "2026-10" } })).isError).toBeFalsy();
+    expect((await client.callTool({ name: "get_costs", arguments: {} })).isError).toBeFalsy();
+    expect(calls.map((c) => c.path)).toEqual([
+      `/api/v1/projects/${TEAM}/costs`,
+      `/api/v1/projects/${TEAM}/costs?month=2026-10`,
+      "/api/v1/costs/summary",
+    ]);
   });
 });

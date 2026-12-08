@@ -65,7 +65,7 @@ Cilium with Hubble for network flows, Tetragon for process and file events, Open
 | 1. Golden path to dev | Org tree, CI build templates, image verification, allowlist, `launchpad.yaml`, RKE2 deploy via Fleet, first portal views | One MCP call takes a sample app from repo to a running dev URL |
 | 2. Gates and promotion | Test, stage, prod; three-level thresholds; waivers; approvals; canaries | A sample app reaches prod only through passing gates |
 | 3. Runtime security | Flows, process events, profiling, behavior diff, AI triage | The behavior diff blocks a seeded malicious build |
-| 4. Cloud and cost placement | EKS, AKS, GKE; Crossplane; OpenCost scoring | Placement picks the cheapest compliant cluster and explains why |
+| 4. Cloud and cost placement | EKS, AKS, GKE; Crossplane; OpenCost scoring. Spend reporting and budgets from OpenCost are in place ([costs.md](costs.md)). | Placement picks the cheapest compliant cluster and explains why |
 
 ## Licensing
 
