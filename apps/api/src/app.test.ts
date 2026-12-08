@@ -42,7 +42,7 @@ describe("REST API", () => {
     expect((await get("/api/v1/connect")).json()).toEqual({
       mcpUrl: "http://localhost:5173/mcp",
       serverName: "launchpad",
-      oauth: false,
+      oauth: true,
     });
   });
 

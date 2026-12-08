@@ -29,6 +29,13 @@
       "when": 1796693373466,
       "tag": "0003_role_bindings",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796702765548,
+      "tag": "0004_oauth",
+      "breakpoints": true
     }
   ]
 }
