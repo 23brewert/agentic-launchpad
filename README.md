@@ -19,6 +19,7 @@ See [docs/architecture.md](docs/architecture.md) for the design and roadmap, and
 | `apps/api` | REST API (Fastify). The single entry point to the core. |
 | `apps/mcp-server` | MCP server over Streamable HTTP. Serves org skills today. |
 | `apps/web` | Developer portal shell on the UI kit tokens, with light and dark themes. |
+| `packages/db` | PostgreSQL schema, migrations (Drizzle) and repository: org tree, cost centers, projects, environments, audit log. |
 | `packages/ui` | Design tokens from the Launchpad UI kit: CSS variables (light and dark) and typed TS. |
 | `packages/core` | Shared types and Zod schemas: projects, environments, roles, thresholds. |
 | `agents/cluster-agent` | Go agent that will run in each managed cluster. |
@@ -31,14 +32,17 @@ See [docs/architecture.md](docs/architecture.md) for the design and roadmap, and
 corepack enable
 pnpm install
 pnpm build
-node apps/api/dist/index.js          # REST API on :8080
+docker compose up -d                 # PostgreSQL 19 on 127.0.0.1:5432
+cp .env.example .env
+DATABASE_URL=postgres://launchpad:launchpad-dev-only@127.0.0.1:5432/launchpad \
+  node apps/api/dist/index.js        # REST API on :8080, applies migrations on start
 node apps/mcp-server/dist/index.js   # MCP server on :8081/mcp
 pnpm -F @launchpad/web dev           # portal on :5173
 ```
 
 ## Status
 
-Phase 0 (foundations). Authentication (OIDC with PingOne or authentik), persistence and the policy engine are next.
+Phase 0 (foundations). PostgreSQL persistence is in. Sign-in (OIDC with PingOne or authentik, plus a local admin), RBAC and OAuth for the MCP server are next.
 
 ## Branding
 

@@ -1,19 +1,47 @@
-import { randomUUID } from "node:crypto";
-import Fastify, { type FastifyInstance } from "fastify";
-import { type Branding, CreateProjectInput, DEFAULT_BRANDING, type Project } from "@launchpad/core";
+import {
+  type Branding,
+  CreateCostCenterInput,
+  CreateOrgUnitInput,
+  CreateProjectInput,
+  DEFAULT_BRANDING,
+} from "@launchpad/core";
+import { type Actor, DomainError, type Repository } from "@launchpad/db";
+import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
+import type { z } from "zod";
 
 export interface AppOptions {
+  repo: Repository;
   logger?: boolean;
   branding?: Branding;
 }
 
+// Until sign-in lands every request is anonymous; the audit log records it as such.
+const ANONYMOUS: Actor = { type: "anonymous", id: "anonymous" };
+
+const STATUS = { not_found: 404, conflict: 409, invalid: 400 } as const;
+
+function parse<T extends z.ZodTypeAny>(schema: T, body: unknown, reply: FastifyReply): z.infer<T> | undefined {
+  const parsed = schema.safeParse(body);
+  if (parsed.success) return parsed.data;
+  void reply.code(400).send({ error: "invalid_request", issues: parsed.error.issues });
+  return undefined;
+}
+
 /**
  * Builds the REST API. Every client (web UI, CLI, MCP server) goes through
- * these routes. Storage is in memory until the PostgreSQL layer lands.
+ * these routes.
  */
-export function buildApp(options: AppOptions = {}): FastifyInstance {
+export function buildApp(options: AppOptions): FastifyInstance {
+  const { repo } = options;
   const app = Fastify({ logger: options.logger ?? false });
-  const projects = new Map<string, Project>();
+
+  app.setErrorHandler((error, _request, reply) => {
+    if (error instanceof DomainError) {
+      return reply.code(STATUS[error.code]).send({ error: error.code, message: error.message });
+    }
+    app.log.error(error);
+    return reply.code(500).send({ error: "internal" });
+  });
 
   app.get("/healthz", async () => ({ status: "ok" }));
 
@@ -21,27 +49,35 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   const branding = options.branding ?? DEFAULT_BRANDING;
   app.get("/api/v1/branding", async () => branding);
 
-  app.get("/api/v1/projects", async () => ({ items: [...projects.values()] }));
+  app.get("/api/v1/org-units", async () => ({ items: await repo.listOrgUnits() }));
+  app.post("/api/v1/org-units", async (request, reply) => {
+    const input = parse(CreateOrgUnitInput, request.body, reply);
+    if (!input) return reply;
+    return reply.code(201).send(await repo.createOrgUnit(ANONYMOUS, input));
+  });
 
+  app.get("/api/v1/cost-centers", async () => ({ items: await repo.listCostCenters() }));
+  app.post("/api/v1/cost-centers", async (request, reply) => {
+    const input = parse(CreateCostCenterInput, request.body, reply);
+    if (!input) return reply;
+    return reply.code(201).send(await repo.createCostCenter(ANONYMOUS, input));
+  });
+
+  app.get("/api/v1/projects", async () => ({ items: await repo.listProjects() }));
   app.get<{ Params: { id: string } }>("/api/v1/projects/:id", async (request, reply) => {
-    const project = projects.get(request.params.id);
+    const project = /^[0-9a-f-]{36}$/i.test(request.params.id) ? await repo.getProject(request.params.id) : undefined;
     if (!project) return reply.code(404).send({ error: "not_found" });
     return project;
   });
-
   app.post("/api/v1/projects", async (request, reply) => {
-    const parsed = CreateProjectInput.safeParse(request.body);
-    if (!parsed.success) {
-      return reply.code(400).send({ error: "invalid_request", issues: parsed.error.issues });
-    }
-    const project: Project = {
-      id: randomUUID(),
-      createdAt: new Date().toISOString(),
-      ...parsed.data,
-    };
-    projects.set(project.id, project);
-    return reply.code(201).send(project);
+    const input = parse(CreateProjectInput, request.body, reply);
+    if (!input) return reply;
+    return reply.code(201).send(await repo.createProject(ANONYMOUS, input));
   });
+
+  app.get<{ Querystring: { resourceType?: string; resourceId?: string } }>("/api/v1/audit", async (request) => ({
+    items: await repo.listAudit(request.query.resourceType, request.query.resourceId),
+  }));
 
   return app;
 }

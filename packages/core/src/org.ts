@@ -41,3 +41,21 @@ export const CreateProjectInput = Project.pick({
   repoUrl: true,
 });
 export type CreateProjectInput = z.infer<typeof CreateProjectInput>;
+
+export const OrgUnitKind = z.enum(["company", "department", "team"]);
+export type OrgUnitKind = z.infer<typeof OrgUnitKind>;
+
+export const CreateOrgUnitInput = z.object({
+  kind: OrgUnitKind,
+  slug: Slug,
+  name: z.string().min(1).max(120),
+  parentId: z.string().uuid().nullish(),
+});
+export type CreateOrgUnitInput = z.infer<typeof CreateOrgUnitInput>;
+
+export const CreateCostCenterInput = z.object({
+  code: z.string().min(1).max(64).regex(/^[A-Za-z0-9._-]+$/, "letters, digits, dot, dash, underscore"),
+  name: z.string().min(1).max(120),
+  ownerUnitId: z.string().uuid(),
+});
+export type CreateCostCenterInput = z.infer<typeof CreateCostCenterInput>;
