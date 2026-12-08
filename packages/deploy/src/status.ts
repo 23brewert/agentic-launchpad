@@ -34,6 +34,8 @@ export const EnvironmentStatus = z.object({
   project: z.string(),
   tier: EnvironmentTier,
   phase: EnvironmentPhase,
+  /** Public URL of each exposed service, read from its Ingress. */
+  urls: z.record(z.string(), z.string()),
   services: z.array(ServiceStatus),
   dependencies: z.array(DependencyStatus),
 });

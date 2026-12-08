@@ -14,6 +14,7 @@ describe("ClusterStatusReport", () => {
           project: "shop",
           tier: "dev",
           phase: "ready",
+          urls: { web: "https://web-shop-dev.apps.example.internal/" },
           services: [
             { name: "web", image: "ghcr.io/example/web@sha256:abc", desiredReplicas: 1, readyReplicas: 1, ready: true, failed: false },
           ],
@@ -25,7 +26,7 @@ describe("ClusterStatusReport", () => {
   });
 
   it("rejects an unknown phase", () => {
-    const bad = { cluster: "c", agentVersion: "v", observedAt: "2026-12-08T04:00:00Z", environments: [{ namespace: "a", project: "a", tier: "dev", phase: "great", services: [], dependencies: [] }] };
+    const bad = { cluster: "c", agentVersion: "v", observedAt: "2026-12-08T04:00:00Z", environments: [{ namespace: "a", project: "a", tier: "dev", phase: "great", urls: {}, services: [], dependencies: [] }] };
     expect(ClusterStatusReport.safeParse(bad).success).toBe(false);
   });
 });

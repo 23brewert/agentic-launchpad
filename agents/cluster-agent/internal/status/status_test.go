@@ -8,6 +8,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -78,6 +79,13 @@ func TestCollectReportsEachEnvironment(t *testing.T) {
 			ns("shop-prod", "shop", "prod"),
 			&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "kube-system"}},
 			deployment("shop-dev", "web", 1, 1, false),
+			&networkingv1.Ingress{
+				ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "shop-dev", Labels: map[string]string{ServiceLabel: "web"}},
+				Spec: networkingv1.IngressSpec{
+					TLS:   []networkingv1.IngressTLS{{Hosts: []string{"web-shop-dev.apps.example.internal"}}},
+					Rules: []networkingv1.IngressRule{{Host: "web-shop-dev.apps.example.internal"}},
+				},
+			},
 			deployment("shop-prod", "web", 3, 1, true),
 			&appsv1.StatefulSet{
 				ObjectMeta: metav1.ObjectMeta{Name: "cache", Namespace: "shop-dev"},
@@ -104,6 +112,9 @@ func TestCollectReportsEachEnvironment(t *testing.T) {
 	dev := report.Environments[0]
 	if dev.Namespace != "shop-dev" || dev.Phase != PhaseReady {
 		t.Fatalf("dev = %+v", dev)
+	}
+	if got := dev.URLs["web"]; got != "https://web-shop-dev.apps.example.internal/" {
+		t.Fatalf("url %q", got)
 	}
 	var names []string
 	for _, d := range dev.Dependencies {

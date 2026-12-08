@@ -108,6 +108,8 @@ KUBE
   kubectl -n e2e-dev get secret e2e-generated -o jsonpath='{.data.password}' | base64 -d | grep -Eq '^[A-Za-z0-9_-]{40,}$'
   phase="$(jq -r '.environments[] | select(.namespace=="e2e-dev") | .phase' "$work/report.json")"
   db="$(jq -r '.environments[] | select(.namespace=="e2e-dev") | .dependencies[] | select(.name=="db") | .ready' "$work/report.json")"
+  url="$(jq -r '.environments[] | select(.namespace=="e2e-dev") | .urls.web' "$work/report.json")"
+  [[ "$url" == "http://web-e2e-dev.apps.example.internal/" ]] || { echo "unexpected web url: $url"; exit 1; }
   [[ "$phase" == ready && "$db" == true ]] || { echo "expected e2e-dev ready with db ready, got phase=$phase db=$db"; exit 1; }
   # The agent must not be able to read secrets.
   if KUBECONFIG="$work/agent.kubeconfig" kubectl -n e2e-dev get secret db-app >/dev/null 2>&1; then

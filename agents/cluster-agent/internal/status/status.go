@@ -11,6 +11,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -46,12 +47,14 @@ type Report struct {
 
 // Environment is one project environment (one namespace).
 type Environment struct {
-	Namespace    string       `json:"namespace"`
-	Project      string       `json:"project"`
-	Tier         string       `json:"tier"`
-	Phase        string       `json:"phase"`
-	Services     []Service    `json:"services"`
-	Dependencies []Dependency `json:"dependencies"`
+	Namespace string `json:"namespace"`
+	Project   string `json:"project"`
+	Tier      string `json:"tier"`
+	Phase     string `json:"phase"`
+	// URLs maps each exposed service to its public URL, read from its Ingress.
+	URLs         map[string]string `json:"urls"`
+	Services     []Service         `json:"services"`
+	Dependencies []Dependency      `json:"dependencies"`
 }
 
 // Service is one Deployment rendered from launchpad.yaml.
@@ -120,8 +123,18 @@ func (c *Collector) environment(ctx context.Context, ns corev1.Namespace) (Envir
 		Namespace:    ns.Name,
 		Project:      ns.Labels[ProjectLabel],
 		Tier:         ns.Labels[TierLabel],
+		URLs:         map[string]string{},
 		Services:     []Service{},
 		Dependencies: []Dependency{},
+	}
+	ingresses, err := c.Client.NetworkingV1().Ingresses(ns.Name).List(ctx, metav1.ListOptions{LabelSelector: ServiceLabel})
+	if err != nil {
+		return env, fmt.Errorf("listing ingresses in %s: %w", ns.Name, err)
+	}
+	for _, ing := range ingresses.Items {
+		if url := ingressURL(&ing); url != "" {
+			env.URLs[ing.Labels[ServiceLabel]] = url
+		}
 	}
 	deps, err := c.Client.AppsV1().Deployments(ns.Name).List(ctx, metav1.ListOptions{LabelSelector: ServiceLabel})
 	if err != nil {
@@ -177,6 +190,26 @@ func service(d *appsv1.Deployment) Service {
 		}
 	}
 	return s
+}
+
+func ingressURL(ing *networkingv1.Ingress) string {
+	if len(ing.Spec.Rules) == 0 || ing.Spec.Rules[0].Host == "" {
+		return ""
+	}
+	rule := ing.Spec.Rules[0]
+	scheme := "http"
+	for _, tls := range ing.Spec.TLS {
+		for _, h := range tls.Hosts {
+			if h == rule.Host {
+				scheme = "https"
+			}
+		}
+	}
+	path := "/"
+	if rule.HTTP != nil && len(rule.HTTP.Paths) > 0 && rule.HTTP.Paths[0].Path != "" {
+		path = rule.HTTP.Paths[0].Path
+	}
+	return scheme + "://" + rule.Host + path
 }
 
 func phase(env Environment) string {
