@@ -21,6 +21,12 @@ cd agents/cluster-agent && go test ./...
 
 Edit `packages/db/src/schema.ts`, then run `pnpm -F @launchpad/db db:generate` and commit the new migration in `packages/db/drizzle`. Never edit a migration that has been merged.
 
+Migrations must keep the previous minor release working: add, never drop, rename or reshape in one step. `packages/db/src/migrations.test.ts` enforces it. See [Database migrations](docs/upgrading.md#database-migrations).
+
+## Upgrades and releases
+
+Every change follows the [change and release procedure](docs/upgrading.md#change-and-release-procedure): backward-compatible migrations, APIs and agent reports, upgrade notes for anything an operator must do, and versions bumped together. The pull request template lists the checks.
+
 ## Rules
 
 - Every contribution is covered by the [Contributor License Agreement](CLA.md).

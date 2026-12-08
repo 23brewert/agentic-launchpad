@@ -29,22 +29,34 @@ func Path(cluster string) string {
 	return "/api/v1/clusters/" + url.PathEscape(cluster) + "/status"
 }
 
+// Answer is what the control plane says about a report it accepted.
+type Answer struct {
+	Agent struct {
+		// Compatibility of this agent with the control plane: supported,
+		// outdated, ahead or unknown (docs/upgrading.md#version-compatibility).
+		Compatibility string `json:"compatibility"`
+		// ControlPlaneVersion is the version of Launchpad that answered.
+		ControlPlaneVersion string `json:"controlPlaneVersion"`
+	} `json:"agent"`
+}
+
 // Send posts one report. Any non-2xx answer is an error.
-func (c *Client) Send(ctx context.Context, body any) error {
+func (c *Client) Send(ctx context.Context, body any) (Answer, error) {
+	var answer Answer
 	payload, err := json.Marshal(body)
 	if err != nil {
-		return err
+		return answer, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(c.BaseURL, "/")+Path(c.Cluster), bytes.NewReader(payload))
 	if err != nil {
-		return err
+		return answer, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "launchpad-cluster-agent")
 	if c.Token != nil {
 		token, err := c.Token()
 		if err != nil {
-			return fmt.Errorf("reading agent token: %w", err)
+			return answer, fmt.Errorf("reading agent token: %w", err)
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -54,12 +66,14 @@ func (c *Client) Send(ctx context.Context, body any) error {
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return err
+		return answer, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("control plane answered %s: %s", resp.Status, strings.TrimSpace(string(msg)))
+		return answer, fmt.Errorf("control plane answered %s: %s", resp.Status, strings.TrimSpace(string(msg)))
 	}
-	return nil
+	// Older control planes answer without the agent block; that is not an error.
+	_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&answer)
+	return answer, nil
 }

@@ -58,9 +58,13 @@ function OpencostDialog(props: { cluster: string; url: string; onClose: () => vo
 }
 
 export function ClustersPage() {
+  const [version, setVersion] = useState<string | undefined>();
   const [load, reload] = useLoad(() =>
     api.clusters().then(
-      (r) => r.items,
+      (r) => {
+        setVersion(r.controlPlaneVersion);
+        return r.items;
+      },
       (error: unknown) => {
         if (error instanceof ApiError && error.status === 404) return "unavailable" as const;
         throw error;
@@ -74,7 +78,7 @@ export function ClustersPage() {
       <PageHeader
         eyebrow="Admin"
         title="Clusters"
-        lead="Kubernetes clusters that run project environments. Each one runs the Launchpad cluster agent, which reports what is deployed and whether it is healthy."
+        lead={`Kubernetes clusters that run project environments. Each one runs the Launchpad cluster agent, which reports what is deployed and whether it is healthy.${version ? ` This is Launchpad ${version}; agents should run the same minor version or one behind.` : ""}`}
         actions={
           load.state === "ready" &&
           load.data !== "unavailable" && (
@@ -130,7 +134,19 @@ export function ClustersPage() {
                           {c.ingressClassName && <div className="hint">Ingress class {c.ingressClassName}</div>}
                         </td>
                         <td className="mono muted">{c.baseDomain}</td>
-                        <td className="mono muted">{c.agentVersion ?? "None yet"}</td>
+                        <td>
+                          <span className="mono muted">{c.agentVersion ?? "None yet"}</span>
+                          {c.agentCompatibility === "outdated" && (
+                            <div>
+                              <Badge tone="warn">Upgrade the agent</Badge>
+                            </div>
+                          )}
+                          {c.agentCompatibility === "ahead" && (
+                            <div>
+                              <Badge tone="warn">Newer than Launchpad</Badge>
+                            </div>
+                          )}
+                        </td>
                         <td className="muted nowrap">{c.lastReportAt ? formatDateTime(c.lastReportAt) : "Never"}</td>
                         <td>
                           <Badge tone={state.tone}>{state.label}</Badge>

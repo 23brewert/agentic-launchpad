@@ -1,4 +1,4 @@
-import { type Action, buildConnectionMap, EnvironmentTier } from "@launchpad/core";
+import { type Action, agentCompatibility, buildConnectionMap, EnvironmentTier, LAUNCHPAD_VERSION } from "@launchpad/core";
 import type { Actor, ClusterRepository, Repository, Resource } from "@launchpad/db";
 import { ClusterStatusReport, type EnvironmentStatus } from "@launchpad/deploy";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -42,7 +42,11 @@ export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDe
 
   app.get("/api/v1/clusters", async (request) => {
     await authorize(request, "cluster.manage", { type: "global" });
-    return { items: await clusters.listClusters() };
+    const items = await clusters.listClusters();
+    return {
+      controlPlaneVersion: LAUNCHPAD_VERSION,
+      items: items.map((c) => ({ ...c, agentCompatibility: agentCompatibility(c.agentVersion) })),
+    };
   });
 
   // Registers a cluster and returns its agent token. The token is shown once and only its hash is kept.
@@ -79,7 +83,12 @@ export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDe
       observedAt: new Date(parsed.data.observedAt),
       environments: parsed.data.environments,
     });
-    return reply.code(202).send(result);
+    // Reports are always stored, so an agent that needs an upgrade keeps
+    // reporting; the answer tells it, and the Clusters page shows it.
+    return reply.code(202).send({
+      ...result,
+      agent: { compatibility: agentCompatibility(parsed.data.agentVersion), controlPlaneVersion: LAUNCHPAD_VERSION },
+    });
   });
 
   // Places one environment of a project on a cluster (or clears it with null).

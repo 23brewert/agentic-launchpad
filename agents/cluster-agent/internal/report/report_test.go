@@ -22,7 +22,7 @@ func TestSendPostsWithBearerToken(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := &Client{BaseURL: srv.URL + "/", Cluster: "rke2-dev", Token: func() (string, error) { return "secret-token", nil }}
-	if err := c.Send(context.Background(), map[string]string{"cluster": "rke2-dev"}); err != nil {
+	if _, err := c.Send(context.Background(), map[string]string{"cluster": "rke2-dev"}); err != nil {
 		t.Fatal(err)
 	}
 	if got["cluster"] != "rke2-dev" {
@@ -36,7 +36,23 @@ func TestSendReportsErrors(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := &Client{BaseURL: srv.URL, Cluster: "x"}
-	if err := c.Send(context.Background(), struct{}{}); err == nil {
+	if _, err := c.Send(context.Background(), struct{}{}); err == nil {
 		t.Fatal("expected an error")
+	}
+}
+
+func TestSendReadsCompatibility(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(`{"stored":1,"agent":{"compatibility":"outdated","controlPlaneVersion":"1.4.0"}}`))
+	}))
+	defer srv.Close()
+	c := &Client{BaseURL: srv.URL, Cluster: "x"}
+	answer, err := c.Send(context.Background(), struct{}{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answer.Agent.Compatibility != "outdated" || answer.Agent.ControlPlaneVersion != "1.4.0" {
+		t.Fatalf("answer %+v", answer)
 	}
 }

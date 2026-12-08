@@ -277,9 +277,16 @@ func sync(ctx context.Context, log *slog.Logger, client kubernetes.Interface, co
 		}
 	}
 	if sender != nil {
-		if err := sender.Send(ctx, rep); err != nil {
+		answer, err := sender.Send(ctx, rep)
+		if err != nil {
 			log.Warn("sending status", "error", err)
 			return err
+		}
+		switch answer.Agent.Compatibility {
+		case "outdated":
+			log.Warn("this agent is older than the control plane supports; upgrade it (docs/upgrading.md)", "agentVersion", version.Version, "controlPlaneVersion", answer.Agent.ControlPlaneVersion)
+		case "ahead":
+			log.Warn("this agent is newer than the control plane; upgrade the control plane first (docs/upgrading.md)", "agentVersion", version.Version, "controlPlaneVersion", answer.Agent.ControlPlaneVersion)
 		}
 	}
 	log.Info("sync complete", "environments", len(rep.Environments), "secretsCreated", len(res.Created))

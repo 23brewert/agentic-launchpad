@@ -17,3 +17,8 @@ minimumReleaseAgeExclude:
 # already installs through optional dependencies. Keep scripts off.
 allowBuilds:
   esbuild: false
+# drizzle-kit pulls esbuild 0.18 through the deprecated @esbuild-kit loader
+# (GHSA-67mh-4wv8-2f99, fixed in 0.25.0). Dev tooling only; remove when
+# drizzle-kit drops @esbuild-kit.
+overrides:
+  "@esbuild-kit/core-utils>esbuild": ^0.25.12

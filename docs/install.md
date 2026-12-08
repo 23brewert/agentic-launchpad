@@ -222,14 +222,7 @@ allowed. Set `networkPolicy.enabled: false` to manage policies yourself.
 
 ## Upgrading
 
-```sh
-git checkout v0.2.0   # the release you are moving to
-helm upgrade launchpad ./deploy/helm/launchpad --namespace launchpad -f launchpad-values.yaml
-```
-
-The API applies database migrations when it starts. Replicas and workers that
-start together wait on a PostgreSQL advisory lock, so only one of them
-migrates. Take a database backup before upgrading across a minor version.
+See [upgrading.md](upgrading.md): backups, verifying the release, `helm upgrade`, cluster agents and rollback.
 
 ## Gate worker caches
 
