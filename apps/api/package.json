@@ -20,6 +20,7 @@
   "dependencies": {
     "@fastify/cookie": "^11.1.5",
     "@fastify/rate-limit": "^11.3.0",
+    "@launchpad/compliance": "workspace:*",
     "@launchpad/core": "workspace:*",
     "@launchpad/db": "workspace:*",
     "@launchpad/deploy": "workspace:*",

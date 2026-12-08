@@ -31,7 +31,7 @@
       "allowedVersions": "<6.1"
     },
     {
-      "description": "Security fixes at patch level merge on their own once required checks pass (Tyler, 2026-12-08). Everything else waits for review.",
+      "description": "Security fixes at patch level merge on their own once required checks pass (owner decision, 2026-12-08). Everything else waits for review.",
       "matchJsonata": ["isVulnerabilityAlert = true"],
       "matchUpdateTypes": ["patch"],
       "automerge": true,

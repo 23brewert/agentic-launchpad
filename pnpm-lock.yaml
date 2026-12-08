@@ -212,6 +212,9 @@ importers:
       '@fastify/rate-limit':
         specifier: ^11.3.0
         version: 11.3.0
+      '@launchpad/compliance':
+        specifier: workspace:*
+        version: link:../../packages/compliance
       '@launchpad/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -293,6 +296,19 @@ importers:
       vite:
         specifier: ^8.4.1
         version: 8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)
+
+  packages/compliance:
+    dependencies:
+      '@launchpad/core':
+        specifier: workspace:*
+        version: link:../core
+      '@launchpad/deploy':
+        specifier: workspace:*
+        version: link:../deploy
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.11
+        version: 26.6.11
 
   packages/core:
     dependencies:

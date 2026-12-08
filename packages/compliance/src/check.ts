@@ -1,0 +1,230 @@
+import { type BaseImageRule, ENVIRONMENT_TIERS, type EnvironmentTier, matchBaseImage, parseImageRef } from "@launchpad/core";
+import { type LaunchpadSpec, parseSpec } from "@launchpad/deploy";
+import { exposedPorts, finalUser, keyValues, parseDockerfile, type Stage } from "./dockerfile.js";
+
+export type Severity = "error" | "warning";
+
+export interface PolicyRule {
+  id: string;
+  severity: Severity;
+  title: string;
+  /** Why the platform needs it, in a sentence an agent can repeat to a developer. */
+  why: string;
+}
+
+/**
+ * The platform's build and run rules. Errors block deployment or promotion;
+ * warnings are strong recommendations. Every rule applies to any language.
+ */
+export const POLICY_RULES: PolicyRule[] = [
+  { id: "container.present", severity: "error", title: "The app has a Dockerfile or Containerfile", why: "Launchpad runs every app as a container image, whatever the language." },
+  { id: "config.present", severity: "error", title: "The repository has a launchpad.yaml", why: "It tells the platform which containers to run and which catalog services they need." },
+  { id: "config.valid", severity: "error", title: "launchpad.yaml matches the schema", why: "The platform renders Kubernetes objects from it and rejects invalid files." },
+  { id: "image.tag_pinned", severity: "error", title: "Base images use an explicit version, never latest", why: "Builds must be reproducible and reviewable." },
+  { id: "image.digest_pinned", severity: "warning", title: "Base images are pinned by digest", why: "A digest cannot change under you; Renovate keeps digests up to date." },
+  { id: "image.allowlisted", severity: "error", title: "The final base image is on the org's allowed list", why: "The security gate refuses images built on bases the org has not approved." },
+  { id: "image.base_label", severity: "warning", title: "The image records its base image", why: "The gate reads org.opencontainers.image.base.name to check the allowlist." },
+  { id: "runtime.non_root", severity: "error", title: "The final stage runs as a numeric non-root USER", why: "Pods run with runAsNonRoot, which needs a numeric UID other than 0." },
+  { id: "runtime.writable_tmp_only", severity: "warning", title: "The app writes only to /tmp at runtime", why: "The root filesystem is read only; /tmp is a small writable volume. Use catalog buckets or databases for data." },
+  { id: "secrets.not_in_image", severity: "error", title: "No secrets in the image or in launchpad.yaml", why: "Secrets come from the platform at runtime; anything in an image or Git is exposed." },
+  { id: "build.dockerignore", severity: "warning", title: "A .dockerignore keeps .git and .env files out of the build", why: "It keeps secrets and history out of images and speeds up builds." },
+  { id: "build.no_remote_add", severity: "warning", title: "No ADD from URLs", why: "Remote downloads are not verified; fetch with checksums in a build stage instead." },
+  { id: "config.port_matches", severity: "warning", title: "Service ports match what the image EXPOSEs", why: "A mismatch usually means the health check and traffic go to the wrong port." },
+  { id: "config.health_check", severity: "warning", title: "Each service answers its health check", why: "Readiness and liveness probes default to GET /healthz on the service port." },
+  { id: "config.prod_replicas", severity: "warning", title: "Production runs at least 2 replicas", why: "One replica means downtime on every deploy and node drain." },
+];
+
+export interface Finding {
+  rule: string;
+  severity: Severity;
+  file?: string;
+  line?: number;
+  message: string;
+  /** What to change, specific enough for an agent to apply. */
+  fix: string;
+}
+
+export interface ComplianceInput {
+  /** Repository-relative path to file text. Send Dockerfiles, launchpad.yaml and .dockerignore. */
+  files: Record<string, string>;
+  baseImageRules: BaseImageRule[];
+  now?: Date;
+}
+
+export interface ComplianceReport {
+  compliant: boolean;
+  errors: number;
+  warnings: number;
+  findings: Finding[];
+  /** Tiers the final base image of each Dockerfile is allowed in. */
+  baseImages: Array<{ file: string; ref: string; allowedTiers: EnvironmentTier[] }>;
+}
+
+const SECRET_NAME = /(PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|CREDENTIALS?)/i;
+const BASENAME = (path: string) => path.split("/").at(-1) ?? path;
+const isDockerfile = (path: string) => /^(Dockerfile|Containerfile)(\..+)?$|\.(dockerfile|containerfile)$/i.test(BASENAME(path));
+const isSpec = (path: string) => /^launchpad\.ya?ml$/.test(BASENAME(path));
+
+function finalStage(stages: Stage[]): Stage | undefined {
+  return stages.at(-1);
+}
+
+/** Follows `FROM <stage>` back to the external image a stage is built on. */
+function externalBase(stage: Stage, stages: Stage[]): Stage {
+  let current = stage;
+  for (let hops = 0; hops < stages.length; hops++) {
+    const parent = stages.find((s) => s.name && s.name === current.from);
+    if (!parent) return current;
+    current = parent;
+  }
+  return current;
+}
+
+function checkDockerfile(file: string, text: string, rules: BaseImageRule[], now: Date, report: ComplianceReport) {
+  const add = (f: Omit<Finding, "file">) => report.findings.push({ file, ...f });
+  const { stages } = parseDockerfile(text);
+  if (stages.length === 0) {
+    add({ rule: "container.present", severity: "error", message: "No FROM instruction found.", fix: "Write a multi-stage Dockerfile starting FROM an allowed base image." });
+    return { ports: [] as number[] };
+  }
+
+  const stageNames = new Set(stages.flatMap((s) => (s.name ? [s.name] : [])));
+  for (const stage of stages) {
+    if (stageNames.has(stage.from) || stage.from === "scratch") continue;
+    if (stage.from.includes("$")) {
+      add({ rule: "image.tag_pinned", severity: "warning", line: stage.line, message: `FROM ${stage.from} uses a build argument without a default, so the policy cannot check it.`, fix: "Give the ARG a default value before the first FROM." });
+      continue;
+    }
+    let ref;
+    try {
+      ref = parseImageRef(stage.from);
+    } catch {
+      add({ rule: "image.tag_pinned", severity: "error", line: stage.line, message: `FROM ${stage.from} is not a valid image reference.`, fix: "Use registry/repository:tag@sha256:digest." });
+      continue;
+    }
+    if (!ref.digest && (!ref.tag || ref.tag === "latest")) {
+      add({ rule: "image.tag_pinned", severity: "error", line: stage.line, message: `FROM ${stage.from} has no version or uses latest.`, fix: "Use an explicit version tag, for example :26-slim, and pin its digest." });
+    } else if (!ref.digest) {
+      add({ rule: "image.digest_pinned", severity: "warning", line: stage.line, message: `FROM ${stage.from} is not pinned by digest.`, fix: `Append @sha256:<digest> (run: docker buildx imagetools inspect ${stage.from}).` });
+    }
+    for (const ins of stage.instructions) {
+      if (ins.keyword === "ADD" && /\bhttps?:\/\//.test(ins.args)) {
+        add({ rule: "build.no_remote_add", severity: "warning", line: ins.line, message: "ADD downloads from a URL without verifying it.", fix: "Download in a build stage with curl and check a SHA-256 checksum, then COPY --from that stage." });
+      }
+    }
+  }
+
+  // Secrets baked into any stage end up in layers or history.
+  for (const stage of stages) {
+    for (const ins of stage.instructions) {
+      if (ins.keyword === "ENV" || ins.keyword === "ARG") {
+        for (const { key, value } of keyValues(ins)) {
+          if (!SECRET_NAME.test(key)) continue;
+          if (ins.keyword === "ENV" && value) {
+            add({ rule: "secrets.not_in_image", severity: "error", line: ins.line, message: `ENV ${key} puts a secret into the image.`, fix: `Remove it. The platform injects secrets as environment variables at runtime; read ${key} from the environment.` });
+          } else if (ins.keyword === "ARG") {
+            add({ rule: "secrets.not_in_image", severity: "warning", line: ins.line, message: `ARG ${key} looks like a secret; build arguments are saved in the image history.`, fix: "Use a BuildKit secret mount: RUN --mount=type=secret,id=... instead." });
+          }
+        }
+      }
+      if ((ins.keyword === "COPY" || ins.keyword === "ADD") && /(^|\s|\/)\.env(\.[\w-]+)?(\s|$)/.test(ins.args)) {
+        add({ rule: "secrets.not_in_image", severity: "error", line: ins.line, message: "A .env file is copied into the image.", fix: "Do not copy .env files; add them to .dockerignore and let the platform provide settings." });
+      }
+    }
+  }
+
+  const last = finalStage(stages)!;
+  const user = finalUser(last);
+  if (!user) {
+    add({ rule: "runtime.non_root", severity: "error", line: last.line, message: "The final stage has no USER, so it runs as root.", fix: "Add USER 10001 (or the base image's non-root UID, such as 65532 for distroless) at the end of the final stage." });
+  } else if (!/^\d+$/.test(user.user)) {
+    add({ rule: "runtime.non_root", severity: "error", line: user.line, message: `USER ${user.user} is a name; Kubernetes can only prove a numeric UID is non-root.`, fix: "Use the numeric UID, for example USER 10001 or USER 65532 for distroless." });
+  } else if (user.user === "0") {
+    add({ rule: "runtime.non_root", severity: "error", line: user.line, message: "USER 0 is root.", fix: "Run as a numeric non-root UID such as 10001." });
+  }
+
+  const base = externalBase(last, stages);
+  if (base.from !== "scratch" && !base.from.includes("$")) {
+    const allowedTiers = ENVIRONMENT_TIERS.filter((tier) => matchBaseImage({ ref: base.from }, rules, tier, now).allowed);
+    report.baseImages.push({ file, ref: base.from, allowedTiers });
+    if (rules.length === 0) {
+      add({ rule: "image.allowlisted", severity: "error", line: base.line, message: "The org has no allowed base images yet, so the security gate will refuse every image.", fix: "Ask an org admin to add base images under Admin, Allowed images, then use one of them." });
+    } else if (allowedTiers.length === 0) {
+      const reason = matchBaseImage({ ref: base.from }, rules, "dev", now).reason;
+      add({ rule: "image.allowlisted", severity: "error", line: base.line, message: `${base.from} is not an allowed base image (${reason}).`, fix: "Switch the final stage to an allowed base image; call get_policy for the list." });
+    } else if (allowedTiers.length < ENVIRONMENT_TIERS.length) {
+      add({ rule: "image.allowlisted", severity: "warning", line: base.line, message: `${base.from} is allowed only in ${allowedTiers.join(", ")}.`, fix: "Use a base image allowed in every tier, or it cannot be promoted to production." });
+    }
+  }
+  if (!last.instructions.some((i) => i.keyword === "LABEL" && i.args.includes("org.opencontainers.image.base.name"))) {
+    add({ rule: "image.base_label", severity: "warning", line: last.line, message: "The image does not record its base image.", fix: `Add LABEL org.opencontainers.image.base.name="${base.from}" to the final stage, or build with docker buildx so it is set for you.` });
+  }
+  return { ports: exposedPorts(last) };
+}
+
+function checkSpec(file: string, spec: LaunchpadSpec, ports: number[], report: ComplianceReport) {
+  const add = (f: Omit<Finding, "file">) => report.findings.push({ file, ...f });
+  spec.services.forEach((svc, i) => {
+    if (ports.length > 0 && !ports.includes(svc.port)) {
+      add({ rule: "config.port_matches", severity: "warning", message: `services[${i}] "${svc.name}" listens on ${svc.port}, but the image EXPOSEs ${ports.join(", ")}.`, fix: "Make the service port and EXPOSE agree with the port the app actually listens on." });
+    }
+    if (!svc.healthCheck) {
+      add({ rule: "config.health_check", severity: "warning", message: `services[${i}] "${svc.name}" uses the default health check, GET /healthz on port ${svc.port}.`, fix: "Make the app answer GET /healthz with 200 when ready, or set healthCheck.path to an existing endpoint." });
+    }
+    for (const [key, value] of Object.entries(svc.env)) {
+      if (SECRET_NAME.test(key) && value) {
+        add({ rule: "secrets.not_in_image", severity: "error", message: `services[${i}].env.${key} is a secret in a file that lives in Git.`, fix: `Remove it. Use a catalog dependency (its credentials are injected) or ask an admin to add ${key} as a platform secret.` });
+      }
+    }
+    const prod = typeof svc.replicas === "number" ? svc.replicas : svc.replicas?.prod;
+    if (prod !== undefined && prod < 2) {
+      add({ rule: "config.prod_replicas", severity: "warning", message: `services[${i}] "${svc.name}" runs ${prod} replica in prod.`, fix: "Set replicas.prod to 2 or more, and make sure the app keeps no state in memory between requests." });
+    }
+  });
+}
+
+/**
+ * Checks an app's container build and launchpad.yaml against platform policy
+ * and the org's allowed base images. Works for any language: it reads the
+ * Dockerfile and config, never the source code.
+ */
+export function checkCompliance(input: ComplianceInput): ComplianceReport {
+  const now = input.now ?? new Date();
+  const report: ComplianceReport = { compliant: true, errors: 0, warnings: 0, findings: [], baseImages: [] };
+  const paths = Object.keys(input.files);
+  const dockerfiles = paths.filter(isDockerfile);
+  const specs = paths.filter(isSpec);
+
+  if (dockerfiles.length === 0) {
+    report.findings.push({ rule: "container.present", severity: "error", message: "No Dockerfile or Containerfile was provided.", fix: "Containerize the app (see the containerize-app skill), then check again with the file included." });
+  }
+  const ports = dockerfiles.flatMap((file) => checkDockerfile(file, input.files[file]!, input.baseImageRules, now, report).ports);
+
+  const dockerignore = paths.find((p) => BASENAME(p) === ".dockerignore");
+  if (dockerfiles.length > 0) {
+    const text = dockerignore ? input.files[dockerignore]! : undefined;
+    const missing = [".git", ".env"].filter((entry) => !text?.split("\n").some((l) => l.trim().replace(/^\/|\*+$/g, "").startsWith(entry)));
+    if (missing.length) {
+      report.findings.push({ rule: "build.dockerignore", severity: "warning", ...(dockerignore ? { file: dockerignore } : {}), message: dockerignore ? `.dockerignore does not exclude ${missing.join(" and ")}.` : "No .dockerignore was provided.", fix: "Add a .dockerignore with at least .git, .env and .env.* (and build output such as node_modules, target or bin)." });
+    }
+  }
+
+  if (specs.length === 0) {
+    report.findings.push({ rule: "config.present", severity: "error", message: "No launchpad.yaml was provided.", fix: "Write launchpad.yaml at the repository root (see get_service_catalog and the launchpad-workflow skill), then check again." });
+  }
+  for (const file of specs) {
+    const parsed = parseSpec(input.files[file]!);
+    if (!parsed.ok) {
+      for (const issue of parsed.issues) {
+        report.findings.push({ rule: "config.valid", severity: "error", file, message: `${issue.path}: ${issue.message}`, fix: "Correct this field; validate_config shows the remaining issues." });
+      }
+      continue;
+    }
+    checkSpec(file, parsed.spec, ports, report);
+  }
+
+  report.errors = report.findings.filter((f) => f.severity === "error").length;
+  report.warnings = report.findings.length - report.errors;
+  report.compliant = report.errors === 0;
+  return report;
+}

@@ -25,6 +25,7 @@ import { registerGateRoutes } from "./gates/routes.js";
 import { createGateService } from "./gates/service.js";
 import { canonicalResource, registerOAuthServer } from "./oauth/server.js";
 import { registerPortalRoutes } from "./portal-routes.js";
+import { registerComplianceRoutes } from "./compliance-routes.js";
 import { AGENT_STATUS_PATH, registerClusterRoutes } from "./routes/clusters.js";
 import type { GitOpsWriter } from "./deploy/gitops.js";
 import { registerDeployRoutes } from "./deploy/routes.js";
@@ -207,6 +208,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     registerGateRoutes(app, { repo, gates: options.gates, service, authorize, actorOf });
   }
   registerPortalRoutes(app, { repo, rbac, authorize, actorOf });
+  registerComplianceRoutes(app, { ...(options.gates ? { gates: options.gates } : {}) });
   registerClusterRoutes(app, { repo, clusters: options.clusters, authorize, actorOf });
   registerDeployRoutes(app, {
     repo,
