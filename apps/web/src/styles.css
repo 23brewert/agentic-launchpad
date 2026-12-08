@@ -87,3 +87,19 @@ code,
   outline: 2px solid var(--lp-ac);
   outline-offset: 2px;
 }
+
+.shell-logo {
+  display: block;
+  height: 28px;
+  max-width: 200px;
+  object-fit: contain;
+}
+
+.shell-footer {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: var(--lp-space-4) var(--lp-space-6) var(--lp-space-8);
+  color: var(--lp-tx3);
+  font-size: var(--lp-text-small);
+  line-height: var(--lp-leading-small);
+}

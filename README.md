@@ -40,6 +40,22 @@ pnpm -F @launchpad/web dev           # portal on :5173
 
 Phase 0 (foundations). Authentication (OIDC with PingOne or authentik), persistence and the policy engine are next.
 
+## Branding
+
+The portal is white-label. It shows "Agentic Launchpad" by default; set these on the API to rebrand it:
+
+| Variable | Example |
+| --- | --- |
+| `LAUNCHPAD_BRAND_NAME` | `Acme Deploy` |
+| `LAUNCHPAD_BRAND_SHORT_NAME` | `Acme` |
+| `LAUNCHPAD_BRAND_LOGO_URL` / `LAUNCHPAD_BRAND_LOGO_DARK_URL` | `https://cdn.example.com/logo.svg` |
+| `LAUNCHPAD_BRAND_FAVICON_URL` | `/brand/favicon.svg` |
+| `LAUNCHPAD_BRAND_ACCENT` / `LAUNCHPAD_BRAND_ACCENT_DARK` | `#0F766E` |
+| `LAUNCHPAD_BRAND_SUPPORT_URL` | `https://help.example.com` |
+| `LAUNCHPAD_BRAND_POWERED_BY` | `false` hides "Powered by Agentic Launchpad" |
+
+URLs must be https or a path on the same host, and colors must be six-digit hex. An admin page for branding will store the same settings in the database later.
+
 ## License
 
 [Apache License 2.0](LICENSE). Contributions are covered by the [CLA](CLA.md).

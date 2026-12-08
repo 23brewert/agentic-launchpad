@@ -43,6 +43,10 @@ Thresholds are set at three levels: company, team and project. A lower level may
 - Images go to the source host's registry or to a purpose-built one such as JFrog Artifactory, per org settings.
 - Admins manage approved images and versions, and registry mirrors (existing on the cluster, or new ones the platform configures in RKE2 `registries.yaml`).
 
+## Branding
+
+The product is white-label. It is branded "Agentic Launchpad" by default; an org can set its own product name, logos for light and dark themes, favicon, accent colors and support link. Settings come from `LAUNCHPAD_BRAND_*` environment variables today and from an admin page later, are validated (https or same-host URLs, hex colors), and are served publicly at `/api/v1/branding` so the sign-in page can use them. A custom name shows "Powered by Agentic Launchpad" unless the admin turns it off.
+
 ## Service catalog
 
 The platform publishes the services it can run (for example PostgreSQL, Redis, buckets, ingress). The agent writes `launchpad.yaml` naming what the app needs; the platform validates it against policy and provisions each service with in-cluster operators.

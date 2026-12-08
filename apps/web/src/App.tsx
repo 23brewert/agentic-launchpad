@@ -1,4 +1,6 @@
+import { type Branding, DEFAULT_BRANDING } from "@launchpad/core";
 import { useEffect, useState } from "react";
+import { applyBranding, loadBranding } from "./branding.js";
 
 type Theme = "light" | "dark";
 
@@ -8,9 +10,22 @@ function initialTheme(): Theme {
   return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
+function BrandMark({ branding, theme }: { branding: Branding; theme: Theme }) {
+  const logo = theme === "dark" ? (branding.logoDarkUrl ?? branding.logoUrl) : branding.logoUrl;
+  if (logo) return <img className="shell-logo" src={logo} alt={branding.productName} />;
+  return <span className="shell-brand">{branding.productName}</span>;
+}
+
 // Portal shell on the Launchpad UI kit tokens. Screens and components come next.
 export function App() {
   const [theme, setTheme] = useState<Theme>(initialTheme);
+  const [branding, setBranding] = useState<Branding>(DEFAULT_BRANDING);
+
+  useEffect(() => {
+    void loadBranding().then(setBranding);
+  }, []);
+
+  useEffect(() => applyBranding(branding), [branding]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
@@ -20,7 +35,7 @@ export function App() {
   return (
     <>
       <header className="shell-header">
-        <span className="shell-brand">Agentic Launchpad</span>
+        <BrandMark branding={branding} theme={theme} />
         <button
           type="button"
           className="button"
@@ -34,6 +49,9 @@ export function App() {
         <p className="shell-lead">Projects and deployments you can access will appear here.</p>
         <section className="panel">No projects yet.</section>
       </main>
+      {branding.poweredBy && (
+        <footer className="shell-footer">Powered by {DEFAULT_BRANDING.productName}</footer>
+      )}
     </>
   );
 }

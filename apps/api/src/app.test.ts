@@ -9,6 +9,17 @@ describe("REST API", () => {
     expect(res.json()).toEqual({ status: "ok" });
   });
 
+  it("serves default and custom branding", async () => {
+    const res = await buildApp().inject({ method: "GET", url: "/api/v1/branding" });
+    expect(res.json()).toMatchObject({ productName: "Agentic Launchpad" });
+
+    const custom = buildApp({
+      branding: { productName: "Acme Deploy", shortName: "Acme", accent: {}, poweredBy: true },
+    });
+    const branded = await custom.inject({ method: "GET", url: "/api/v1/branding" });
+    expect(branded.json()).toMatchObject({ productName: "Acme Deploy", poweredBy: true });
+  });
+
   it("creates and fetches a project", async () => {
     const app = buildApp();
     const created = await app.inject({

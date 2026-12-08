@@ -244,6 +244,9 @@ importers:
       '@fontsource/jetbrains-mono':
         specifier: ^5.3.1
         version: 5.3.1
+      '@launchpad/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       '@launchpad/ui':
         specifier: workspace:*
         version: link:../../packages/ui

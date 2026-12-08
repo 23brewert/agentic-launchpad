@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import Fastify, { type FastifyInstance } from "fastify";
-import { CreateProjectInput, type Project } from "@launchpad/core";
+import { type Branding, CreateProjectInput, DEFAULT_BRANDING, type Project } from "@launchpad/core";
 
 export interface AppOptions {
   logger?: boolean;
+  branding?: Branding;
 }
 
 /**
@@ -15,6 +16,10 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   const projects = new Map<string, Project>();
 
   app.get("/healthz", async () => ({ status: "ok" }));
+
+  // Public: the sign-in page needs the product name and logo before login.
+  const branding = options.branding ?? DEFAULT_BRANDING;
+  app.get("/api/v1/branding", async () => branding);
 
   app.get("/api/v1/projects", async () => ({ items: [...projects.values()] }));
 
