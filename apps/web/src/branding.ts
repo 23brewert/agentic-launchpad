@@ -1,4 +1,4 @@
-import { Branding, DEFAULT_BRANDING } from "@launchpad/core";
+import { Branding, DEFAULT_BRANDING, accentForeground } from "@launchpad/core";
 
 /** Loads white-label branding from the API, falling back to the defaults. */
 export async function loadBranding(): Promise<Branding> {
@@ -26,11 +26,18 @@ export function applyBranding(branding: Branding): void {
     link.href = branding.faviconUrl;
   }
 
-  // Colors are validated as six-digit hex by the schema before they reach CSS.
+  // Colors are validated as six-digit hex with 4.5:1 contrast before they reach CSS.
+  // Only the accent family follows the brand; every other token stays locked.
   const rules: string[] = [];
-  const derived = "--lp-ac-hover: color-mix(in srgb, var(--lp-ac) 85%, black); --lp-ac-soft: color-mix(in srgb, var(--lp-ac) 14%, var(--lp-sf));";
-  if (branding.accent.light) rules.push(`:root { --lp-ac: ${branding.accent.light}; ${derived} }`);
-  if (branding.accent.dark) rules.push(`.dark { --lp-ac: ${branding.accent.dark}; ${derived} }`);
+  const hover = "--lp-ac-hover: color-mix(in srgb, var(--lp-ac) 85%, black);";
+  if (branding.accent.light) {
+    const ac = branding.accent.light;
+    rules.push(`:root { --lp-ac: ${ac}; --lp-ac-fg: ${accentForeground(ac)}; ${hover} --lp-ac-soft: color-mix(in srgb, var(--lp-ac) 10%, white); }`);
+  }
+  if (branding.accent.dark) {
+    const ac = branding.accent.dark;
+    rules.push(`.dark { --lp-ac: ${ac}; --lp-ac-fg: ${accentForeground(ac)}; ${hover} --lp-ac-soft: color-mix(in srgb, var(--lp-ac) 25%, var(--lp-bg)); }`);
+  }
   let style = document.getElementById("lp-brand");
   if (rules.length === 0) {
     style?.remove();

@@ -25,6 +25,15 @@ describe("branding", () => {
     expect(branding.poweredBy).toBe(false);
   });
 
+  it("refuses accents under 4.5:1 in either theme", () => {
+    expect(() => resolveBranding({ accent: { light: "#7DD3FC" } })).toThrow(/light accent/);
+    expect(() => resolveBranding({ accent: { dark: "#1E3A8A" } })).toThrow(/dark accent/);
+    expect(resolveBranding({ accent: { light: "#2952CC", dark: "#7C9CFF" } }).accent).toEqual({
+      light: "#2952CC",
+      dark: "#7C9CFF",
+    });
+  });
+
   it("rejects unsafe colors and URLs", () => {
     expect(() => resolveBranding({ accent: { light: "red;}body{display:none" } })).toThrow();
     expect(() => resolveBranding({ logoUrl: "javascript:alert(1)" })).toThrow();

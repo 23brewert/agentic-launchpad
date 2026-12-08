@@ -54,7 +54,7 @@ The portal is white-label. It shows "Agentic Launchpad" by default; set these on
 | `LAUNCHPAD_BRAND_SUPPORT_URL` | `https://help.example.com` |
 | `LAUNCHPAD_BRAND_POWERED_BY` | `false` hides "Powered by Agentic Launchpad" |
 
-URLs must be https or a path on the same host, and colors must be six-digit hex. An admin page for branding will store the same settings in the database later.
+URLs must be https or a path on the same host. Colors must be six-digit hex with at least 4.5:1 contrast against the surface and for button text, in each theme. Only the accent family follows the brand; status, neutral, type and chart colors stay fixed. An admin page for branding will store the same settings in the database later.
 
 ## License
 

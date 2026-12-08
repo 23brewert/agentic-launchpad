@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { accentProblem } from "./contrast.js";
 
 const HexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, "six-digit hex color like #2952CC");
 const SafeUrl = z
@@ -17,10 +18,19 @@ export const Branding = z.object({
   logoDarkUrl: SafeUrl.optional(),
   faviconUrl: SafeUrl.optional(),
   supportUrl: SafeUrl.optional(),
+  // Only the accent family follows the brand. Status, neutral, type and chart
+  // tokens stay locked so gate states read the same in every install.
   accent: z
     .object({
       light: HexColor.optional(),
       dark: HexColor.optional(),
+    })
+    .superRefine((accent, ctx) => {
+      for (const theme of ["light", "dark"] as const) {
+        const value = accent[theme];
+        const problem = value && /^#[0-9a-fA-F]{6}$/.test(value) ? accentProblem(value, theme) : undefined;
+        if (problem) ctx.addIssue({ code: "custom", path: [theme], message: problem });
+      }
     })
     .default({}),
   poweredBy: z.boolean(),
