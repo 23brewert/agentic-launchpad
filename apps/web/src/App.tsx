@@ -1,6 +1,12 @@
 import { type Branding, DEFAULT_BRANDING } from "@launchpad/core";
-import { useEffect, useState } from "react";
+import type { Project } from "@launchpad/core";
+import { useCallback, useEffect, useState } from "react";
+import { ApiError, ApiUnreachableError, api, type Me } from "./api.js";
 import { applyBranding, loadBranding } from "./branding.js";
+import { SignIn } from "./SignIn.js";
+import { ErrorMessage } from "./StatusMessage.js";
+
+type Session = { kind: "loading" } | { kind: "signed-out" } | { kind: "unreachable" } | { kind: "signed-in"; me: Me };
 
 type Theme = "light" | "dark";
 
@@ -16,7 +22,40 @@ function BrandMark({ branding, theme }: { branding: Branding; theme: Theme }) {
   return <span className="shell-brand">{branding.productName}</span>;
 }
 
-// Portal shell on the Launchpad UI kit tokens. Screens and components come next.
+function Projects() {
+  const [projects, setProjects] = useState<Project[] | undefined>();
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    api.projects().then(
+      (result) => setProjects(result.items),
+      () => setFailed(true),
+    );
+  }, []);
+
+  return (
+    <main className="shell-main">
+      <h1>Projects</h1>
+      <p className="shell-lead">Projects and deployments you can access will appear here.</p>
+      {failed && <ErrorMessage title="Projects could not be loaded." />}
+      {!failed && projects === undefined && <section className="panel">Loading projects.</section>}
+      {projects?.length === 0 && <section className="panel">No projects yet.</section>}
+      {projects && projects.length > 0 && (
+        <section className="panel">
+          <ul className="list">
+            {projects.map((project) => (
+              <li key={project.id}>
+                <strong>{project.name}</strong> <span className="mono muted">{project.slug}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </main>
+  );
+}
+
+// Portal shell on the Launchpad UI kit tokens: checks the session, then shows sign-in or the portal.
 export function App() {
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [branding, setBranding] = useState<Branding>(DEFAULT_BRANDING);
@@ -27,6 +66,23 @@ export function App() {
 
   useEffect(() => applyBranding(branding), [branding]);
 
+  const [session, setSession] = useState<Session>({ kind: "loading" });
+  const refresh = useCallback(() => {
+    api.me().then(
+      (me) => setSession({ kind: "signed-in", me }),
+      (error: unknown) => {
+        if (error instanceof ApiError && error.status === 401) setSession({ kind: "signed-out" });
+        else if (error instanceof ApiUnreachableError) setSession({ kind: "unreachable" });
+        else setSession({ kind: "signed-out" });
+      },
+    );
+  }, []);
+  useEffect(refresh, [refresh]);
+
+  function signOut() {
+    void api.logout().finally(() => setSession({ kind: "signed-out" }));
+  }
+
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
     localStorage.setItem("lp-theme", theme);
@@ -36,19 +92,33 @@ export function App() {
     <>
       <header className="shell-header">
         <BrandMark branding={branding} theme={theme} />
-        <button
+        <div className="shell-actions">
+          {session.kind === "signed-in" && (
+            <>
+              <span className="muted">{session.me.name || session.me.email}</span>
+              <button type="button" className="button" onClick={signOut}>
+                Sign out
+              </button>
+            </>
+          )}
+          <button
           type="button"
           className="button"
           onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
         >
           {theme === "dark" ? "Light theme" : "Dark theme"}
-        </button>
+          </button>
+        </div>
       </header>
-      <main className="shell-main">
-        <h1>Projects</h1>
-        <p className="shell-lead">Projects and deployments you can access will appear here.</p>
-        <section className="panel">No projects yet.</section>
-      </main>
+      {session.kind === "signed-in" && <Projects />}
+      {session.kind === "signed-out" && <SignIn productName={branding.productName} onSignedIn={refresh} />}
+      {session.kind === "unreachable" && (
+        <main className="shell-main">
+          <ErrorMessage title="Cannot reach the Launchpad API.">
+            Check that the API is running on port 8080, then reload this page.
+          </ErrorMessage>
+        </main>
+      )}
       {branding.poweredBy && (
         <footer className="shell-footer">Powered by {DEFAULT_BRANDING.productName}</footer>
       )}

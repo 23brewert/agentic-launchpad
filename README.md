@@ -51,6 +51,12 @@ A built-in local admin (`LAUNCHPAD_ADMIN_EMAIL`, `LAUNCHPAD_ADMIN_PASSWORD`, at 
 
 Sessions are server-side, stored as SHA-256 hashes, and sent in an HttpOnly, SameSite=Lax cookie. Every sign-in attempt, allowed or denied, is written to the audit log.
 
+The portal at `http://localhost:5173` checks the session on load and shows the sign-in page when there is none: a single sign-on button when OIDC is configured, and the local admin form when local login is on.
+
+For local OIDC, register `http://localhost:5173/auth/callback` as the redirect URI (the Vite dev server proxies `/auth` and `/api` to the API on port 8080), and keep `LAUNCHPAD_APP_URL=http://localhost:5173`.
+
+If your IdP uses a certificate from a private CA, Node must trust it. Either put Node flags before the script (`node --use-system-ca --env-file=.env apps/api/dist/index.js`; flags after the script path are passed to the app, not to Node), or point `NODE_EXTRA_CA_CERTS` at the CA certificate in PEM format.
+
 ## Branding
 
 The portal is white-label. It shows "Agentic Launchpad" by default; set these on the API to rebrand it:
