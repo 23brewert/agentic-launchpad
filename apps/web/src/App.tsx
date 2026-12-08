@@ -1,13 +1,20 @@
 import { type Branding, DEFAULT_BRANDING } from "@launchpad/core";
-import type { Project } from "@launchpad/core";
 import { useCallback, useEffect, useState } from "react";
-import { ApiError, ApiUnreachableError, api, type Me } from "./api.js";
+import { AccessPage } from "./access/AccessPage.js";
+import { ApiError, ApiUnreachableError, api } from "./api.js";
 import { applyBranding, loadBranding } from "./branding.js";
 import { ConnectPage } from "./connect/ConnectPage.js";
+import { ROLE_LABELS } from "./lib/model.js";
+import { Link, usePath } from "./lib/router.js";
+import { makeSession, type PortalSession, SessionContext } from "./lib/session.js";
+import { OrgPage } from "./org/OrgPage.js";
+import { NewProjectPage } from "./projects/NewProjectPage.js";
+import { ProjectDetailPage } from "./projects/ProjectDetailPage.js";
+import { ProjectsPage } from "./projects/ProjectsPage.js";
 import { SignIn } from "./SignIn.js";
 import { ErrorMessage } from "./StatusMessage.js";
 
-type Session = { kind: "loading" } | { kind: "signed-out" } | { kind: "unreachable" } | { kind: "signed-in"; me: Me };
+type Session = { kind: "loading" } | { kind: "signed-out" } | { kind: "unreachable" } | { kind: "signed-in"; session: PortalSession };
 
 type Theme = "light" | "dark";
 
@@ -23,53 +30,106 @@ function BrandMark({ branding, theme }: { branding: Branding; theme: Theme }) {
   return <span className="shell-brand">{branding.productName}</span>;
 }
 
-function Projects() {
-  const [projects, setProjects] = useState<Project[] | undefined>();
-  const [failed, setFailed] = useState(false);
+interface NavItem {
+  path: string;
+  label: string;
+  /** Paths below this one also mark it active. */
+  prefix?: boolean;
+  adminOnly?: boolean;
+}
 
-  useEffect(() => {
-    api.projects().then(
-      (result) => setProjects(result.items),
-      () => setFailed(true),
-    );
-  }, []);
+const NAV: { head: string; items: NavItem[] }[] = [
+  {
+    head: "Build and run",
+    items: [
+      { path: "/projects", label: "Projects", prefix: true },
+      { path: "/connect", label: "Connect an agent" },
+    ],
+  },
+  {
+    head: "Govern",
+    items: [
+      { path: "/organization", label: "Organization" },
+      { path: "/access", label: "Access", adminOnly: true },
+    ],
+  },
+];
 
+function isActive(item: NavItem, path: string): boolean {
+  return path === item.path || (!!item.prefix && path.startsWith(`${item.path}/`));
+}
+
+/** Short summary of the user's strongest roles for the sidebar footer. */
+function roleSummary(session: PortalSession): string {
+  if (session.isPlatformAdmin) return ROLE_LABELS.platform_admin;
+  const roles = [...new Set(session.bindings.map((b) => ROLE_LABELS[b.role]))];
+  if (roles.length === 0) return "No roles yet";
+  return roles.slice(0, 2).join(", ") + (roles.length > 2 ? ` and ${roles.length - 2} more` : "");
+}
+
+function Page({ path, session }: { path: string; session: PortalSession }) {
+  if (path === "/" || path === "/projects") return <ProjectsPage />;
+  if (path === "/projects/new") return <NewProjectPage />;
+  const project = /^\/projects\/([0-9a-f-]{36})$/i.exec(path);
+  if (project) return <ProjectDetailPage key={project[1]} id={project[1]!} />;
+  if (path === "/connect") return <ConnectPage />;
+  if (path === "/organization") return <OrgPage />;
+  if (path === "/access" && session.isPlatformAdmin) return <AccessPage />;
   return (
     <main className="shell-main">
-      <h1>Projects</h1>
-      <p className="shell-lead">Projects and deployments you can access will appear here.</p>
-      {failed && <ErrorMessage title="Projects could not be loaded." />}
-      {!failed && projects === undefined && <section className="panel">Loading projects.</section>}
-      {projects?.length === 0 && <section className="panel">No projects yet.</section>}
-      {projects && projects.length > 0 && (
-        <section className="panel">
-          <ul className="list">
-            {projects.map((project) => (
-              <li key={project.id}>
-                <strong>{project.name}</strong> <span className="mono muted">{project.slug}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      <ErrorMessage title="Page not found.">
+        <Link to="/projects">Go to projects</Link>
+      </ErrorMessage>
     </main>
   );
 }
 
-const PAGES = [
-  { path: "/", label: "Projects" },
-  { path: "/connect", label: "Connect an agent" },
-] as const;
-type PagePath = (typeof PAGES)[number]["path"];
-
-function currentPage(): PagePath {
-  return PAGES.find((p) => p.path === window.location.pathname)?.path ?? "/";
+function Sidebar(props: { branding: Branding; theme: Theme; session: PortalSession; path: string }) {
+  const { session, path } = props;
+  const [showId, setShowId] = useState(false);
+  return (
+    <div className="sidebar-col">
+    <nav className="sidebar" aria-label="Main">
+      <div className="sidebar-brand">
+        <BrandMark branding={props.branding} theme={props.theme} />
+      </div>
+      {NAV.map((section) => {
+        const items = section.items.filter((item) => !item.adminOnly || session.isPlatformAdmin);
+        if (items.length === 0) return null;
+        return (
+          <div className="sidebar-section" key={section.head}>
+            <span className="eyebrow">{section.head}</span>
+            {items.map((item) => (
+              <Link key={item.path} to={item.path} className="sidebar-link" aria-current={isActive(item, path) ? "page" : undefined}>
+                {item.label}
+              </Link>
+            ))}
+          </div>
+        );
+      })}
+      <div className="sidebar-user">
+        <span className="avatar" aria-hidden="true">
+          {(session.me.name || session.me.email).slice(0, 2).toUpperCase()}
+        </span>
+        <div className="sidebar-user-text">
+          <span className="sidebar-user-name">{session.me.name || session.me.email}</span>
+          <span className="hint">{roleSummary(session)}</span>
+          <button type="button" className="link-button hint" aria-expanded={showId} onClick={() => setShowId(!showId)}>
+            {showId ? "Hide user id" : "Show user id"}
+          </button>
+          {showId && <code className="user-id">{session.me.userId}</code>}
+        </div>
+      </div>
+    </nav>
+    </div>
+  );
 }
 
 // Portal shell on the Launchpad UI kit tokens: checks the session, then shows sign-in or the portal.
 export function App() {
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [branding, setBranding] = useState<Branding>(DEFAULT_BRANDING);
+  const path = usePath();
 
   useEffect(() => {
     void loadBranding().then(setBranding);
@@ -77,23 +137,10 @@ export function App() {
 
   useEffect(() => applyBranding(branding), [branding]);
 
-  const [page, setPage] = useState<PagePath>(currentPage);
-  useEffect(() => {
-    const onPop = () => setPage(currentPage());
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
-  }, []);
-  function navigate(event: React.MouseEvent, path: PagePath) {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
-    event.preventDefault();
-    window.history.pushState(null, "", path);
-    setPage(path);
-  }
-
   const [session, setSession] = useState<Session>({ kind: "loading" });
   const refresh = useCallback(() => {
-    api.me().then(
-      (me) => setSession({ kind: "signed-in", me }),
+    Promise.all([api.me(), api.myBindings()]).then(
+      ([me, bindings]) => setSession({ kind: "signed-in", session: makeSession(me, bindings.items) }),
       (error: unknown) => {
         if (error instanceof ApiError && error.status === 401) setSession({ kind: "signed-out" });
         else if (error instanceof ApiUnreachableError) setSession({ kind: "unreachable" });
@@ -112,45 +159,52 @@ export function App() {
     localStorage.setItem("lp-theme", theme);
   }, [theme]);
 
+  const themeButton = (
+    <button type="button" className="button button-small" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
+      {theme === "dark" ? "Light theme" : "Dark theme"}
+    </button>
+  );
+  const footer = branding.poweredBy && <footer className="shell-footer">Powered by {DEFAULT_BRANDING.productName}</footer>;
+
+  if (session.kind === "signed-in") {
+    return (
+      <SessionContext.Provider value={session.session}>
+        <div className="portal">
+          <Sidebar branding={branding} theme={theme} session={session.session} path={path} />
+          <div className="portal-body">
+            <header className="topbar">
+              {session.session.bindings.length === 0 && (
+                <span className="hint no-roles" role="status">
+                  You have no roles yet.{" "}
+                  {session.session.me.groups.length
+                    ? `Your sign-in carried these groups: ${session.session.me.groups.join(", ")}. `
+                    : "Your sign-in carried no groups, so check the IdP groups claim. "}
+                  A platform admin can grant one, or set LAUNCHPAD_ADMIN_GROUP to one of these groups.
+                </span>
+              )}
+              <div className="shell-actions">
+                {themeButton}
+                <button type="button" className="button button-small" onClick={signOut}>
+                  Sign out
+                </button>
+              </div>
+            </header>
+            <Page path={path} session={session.session} />
+            {footer}
+          </div>
+        </div>
+      </SessionContext.Provider>
+    );
+  }
+
   return (
     <>
       <header className="shell-header">
         <div className="shell-left">
           <BrandMark branding={branding} theme={theme} />
-          {session.kind === "signed-in" && (
-            <nav className="shell-nav" aria-label="Main">
-              {PAGES.map((p) => (
-                <a
-                  key={p.path}
-                  href={p.path}
-                  aria-current={page === p.path ? "page" : undefined}
-                  onClick={(event) => navigate(event, p.path)}
-                >
-                  {p.label}
-                </a>
-              ))}
-            </nav>
-          )}
         </div>
-        <div className="shell-actions">
-          {session.kind === "signed-in" && (
-            <>
-              <span className="muted">{session.me.name || session.me.email}</span>
-              <button type="button" className="button" onClick={signOut}>
-                Sign out
-              </button>
-            </>
-          )}
-          <button
-          type="button"
-          className="button"
-          onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-        >
-          {theme === "dark" ? "Light theme" : "Dark theme"}
-          </button>
-        </div>
+        <div className="shell-actions">{themeButton}</div>
       </header>
-      {session.kind === "signed-in" && (page === "/connect" ? <ConnectPage /> : <Projects />)}
       {session.kind === "signed-out" && <SignIn productName={branding.productName} onSignedIn={refresh} />}
       {session.kind === "unreachable" && (
         <main className="shell-main">
@@ -159,9 +213,7 @@ export function App() {
           </ErrorMessage>
         </main>
       )}
-      {branding.poweredBy && (
-        <footer className="shell-footer">Powered by {DEFAULT_BRANDING.productName}</footer>
-      )}
+      {footer}
     </>
   );
 }

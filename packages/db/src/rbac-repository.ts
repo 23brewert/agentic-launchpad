@@ -143,6 +143,14 @@ export function createRbacRepository(db: Database) {
       return row;
     },
 
+    /** Bindings that grant something on the resource: global ones, ones on a unit above it, and its own. */
+    async bindingsOn(resource: Resource): Promise<RoleBinding[]> {
+      const scope = await scopeOf(resource);
+      if (!scope) return [];
+      const all = await db.select().from(roleBindings).orderBy(asc(roleBindings.createdAt));
+      return all.filter((b) => applies(b, scope));
+    },
+
     listBindings(): Promise<RoleBinding[]> {
       return db.select().from(roleBindings).orderBy(asc(roleBindings.createdAt));
     },

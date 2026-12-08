@@ -61,7 +61,9 @@ If your IdP uses a certificate from a private CA, Node must trust it. Either put
 
 Every API call is checked against role bindings. A role is granted to a user or an IdP group at a scope (global, an org unit, or a project) and applies to everything beneath it. Roles: platform admin, security admin, org unit admin, project maintainer, developer, approver and viewer; see [docs/rbac.md](docs/rbac.md) for each role's permissions, binding fields and an authentik group example. Denied calls return 403 and are written to the audit log.
 
-The local admin is a global platform admin. Set `LAUNCHPAD_ADMIN_GROUP` to make members of an IdP group platform admins too. Manage bindings at `/api/v1/role-bindings`.
+The local admin is a global platform admin. Set `LAUNCHPAD_ADMIN_GROUP` to make members of an IdP group platform admins too. Manage bindings on the portal's Access page, or at `/api/v1/role-bindings`.
+
+The portal has screens for the organization tree (departments, teams, cost centers), projects with their four environments, and access. On an empty install, `LAUNCHPAD_DEMO_DATA=true` (the default in `.env.example`) adds an example company, teams, projects and group bindings so every screen has content. It does nothing once a company exists; set it to `false` for real installs.
 
 ## Connecting agents
 
