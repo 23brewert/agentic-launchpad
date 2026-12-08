@@ -6,7 +6,9 @@ import { formatDateTime } from "../lib/model.js";
 import { Badge, describeError, Field, PageHeader } from "../lib/ui.js";
 import { clusterState } from "./ClustersPage.js";
 import {
+  AGENT_IMAGE,
   agentManifest,
+  DEFAULT_AGENT_IMAGE,
   CLUSTER_NAME,
   type Command,
   installCommands,
@@ -74,6 +76,7 @@ export function ClusterWizard() {
   const [baseDomain, setBaseDomain] = useState("");
   const [ingressClass, setIngressClass] = useState(providerById("rke2").ingressClass);
   const [apiUrl, setApiUrl] = useState(window.location.origin);
+  const [agentImage, setAgentImage] = useState(DEFAULT_AGENT_IMAGE);
   const [values, setValues] = useState<Record<string, string>>({});
   const [registered, setRegistered] = useState<{ cluster: string; manifest: string } | undefined>();
   const [busy, setBusy] = useState(false);
@@ -118,7 +121,7 @@ export function ClusterWizard() {
       });
       setRegistered({
         cluster: result.cluster.name,
-        manifest: agentManifest({ cluster: result.cluster.name, apiUrl: apiUrl.trim(), token: result.token }),
+        manifest: agentManifest({ cluster: result.cluster.name, apiUrl: apiUrl.trim(), token: result.token, image: agentImage }),
       });
     } catch (e) {
       setError(describeError(e));
@@ -127,7 +130,7 @@ export function ClusterWizard() {
     }
   }
 
-  const detailsValid = CLUSTER_NAME.test(name.trim()) && baseDomain.trim().length > 0 && /^https?:\/\/\S+$/.test(apiUrl.trim());
+  const detailsValid = CLUSTER_NAME.test(name.trim()) && baseDomain.trim().length > 0 && /^https?:\/\/\S+$/.test(apiUrl.trim()) && AGENT_IMAGE.test(agentImage.trim());
   const state = status ? clusterState(status) : undefined;
 
   return (
@@ -202,6 +205,14 @@ export function ClusterWizard() {
           ))}
           <Field label="Launchpad URL the agent calls" htmlFor="w-url" hint="The address of this Launchpad as seen from inside the cluster.">
             <input id="w-url" className="mono" required value={apiUrl} onChange={(e) => setApiUrl(e.target.value)} />
+          </Field>
+          <Field
+            label="Agent image"
+            htmlFor="w-image"
+            hint="Change it when the cluster pulls through a mirror or a private registry, for example registry.example.internal/launchpad/cluster-agent:main."
+          >
+            <input id="w-image" className="mono" required value={agentImage} onChange={(e) => setAgentImage(e.target.value)} />
+            {!AGENT_IMAGE.test(agentImage.trim()) && <span className="field-hint error-text">Use a full image reference: registry/path:tag.</span>}
           </Field>
           <Actions
             back={() => setStep(0)}

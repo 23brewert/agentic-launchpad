@@ -185,9 +185,17 @@ const quote = (value: string) => JSON.stringify(value);
  * its token secret, and its Deployment pointed at this cluster and Launchpad.
  * Built from deploy/cluster-agent so the wizard and the docs never drift.
  */
-export function agentManifest(input: { cluster: string; apiUrl: string; token: string }): string {
+/** The agent image in deploy/cluster-agent/agent.yaml, used when the wizard's image field is left as is. */
+export const DEFAULT_AGENT_IMAGE = /^\s+image: (\S+)$/m.exec(agentYaml)![1]!;
+
+/** An image reference the wizard accepts: registry/path[:tag][@sha256:digest], no spaces or quotes. */
+export const AGENT_IMAGE = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]+)?(\/[a-z0-9._-]+)+(:[\w][\w.-]{0,127})?(@sha256:[a-f0-9]{64})?$/;
+
+export function agentManifest(input: { cluster: string; apiUrl: string; token: string; image?: string }): string {
+  const image = input.image?.trim() || DEFAULT_AGENT_IMAGE;
   const deployment = agentYaml
     .replace(/^#.*\n/gm, "")
+    .replace(/^(\s+image: )\S+$/m, `$1${image}`)
     .replace(/(name: LAUNCHPAD_CLUSTER_NAME\n\s+value: ).*/, `$1${quote(input.cluster)}`)
     .replace(/(name: LAUNCHPAD_API_URL\n\s+value: ).*/, `$1${quote(input.apiUrl.replace(/\/+$/, ""))}`);
   const secret = [

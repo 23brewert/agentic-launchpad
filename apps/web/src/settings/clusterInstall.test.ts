@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentManifest, CLUSTER_NAME, installCommands, manifestFileName, PROVIDERS, provider, rotateCommands } from "./clusterInstall.js";
+import { AGENT_IMAGE, agentManifest, CLUSTER_NAME, DEFAULT_AGENT_IMAGE, installCommands, manifestFileName, PROVIDERS, provider, rotateCommands } from "./clusterInstall.js";
 
 const manifest = agentManifest({ cluster: "gke-prod", apiUrl: "https://launchpad.example.com/", token: "lp_ca_secret123" });
 
@@ -20,6 +20,17 @@ describe("cluster agent install manifest", () => {
     expect(manifest).toMatch(/name: cluster-agent-token\n\s+namespace: launchpad-system\ntype: Opaque\nstringData:\n\s+token: "lp_ca_secret123"/);
     expect(manifest).toContain("secretName: cluster-agent-token");
     expect(manifest.match(/lp_ca_secret123/g)).toHaveLength(1);
+  });
+
+  it("uses the agent image from the wizard", () => {
+    expect(manifest).toContain(`image: ${DEFAULT_AGENT_IMAGE}`);
+    const mirrored = agentManifest({ cluster: "home", apiUrl: "https://lp.example.com", token: "t", image: "registry.example.internal:5000/launchpad/cluster-agent:v0.4.0" });
+    expect(mirrored).toMatch(/^\s+image: registry\.example\.internal:5000\/launchpad\/cluster-agent:v0\.4\.0$/m);
+    expect(mirrored).not.toContain(DEFAULT_AGENT_IMAGE);
+    expect(AGENT_IMAGE.test(DEFAULT_AGENT_IMAGE)).toBe(true);
+    expect(AGENT_IMAGE.test("ghcr.io/acme/agent@sha256:" + "a".repeat(64))).toBe(true);
+    expect(AGENT_IMAGE.test("agent:latest")).toBe(false);
+    expect(AGENT_IMAGE.test("ghcr.io/acme/agent:main\n  evil: x")).toBe(false);
   });
 
   it("drops the manual-install comments from the agent manifest", () => {
