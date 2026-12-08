@@ -1,0 +1,77 @@
+---
+title: Agentic Launchpad
+description: Open source control plane that lets AI coding agents ship apps to Kubernetes inside the guardrails your organization sets.
+template: splash
+hero:
+  tagline: An open source control plane that lets AI coding agents take an app from source to a running, monitored Kubernetes deployment, inside the guardrails your organization sets.
+  actions:
+    - text: Read the prerequisites
+      link: guides/prerequisites/
+      variant: primary
+    - text: View on GitHub
+      link: https://github.com/23brewert/agentic-launchpad
+      variant: minimal
+---
+
+## Why it exists
+
+Coding agents can write and containerize an application in minutes. Getting
+it onto shared infrastructure safely still takes tickets, reviews and tribal
+knowledge: which base images are allowed, which registry, which cluster, what
+the security team needs to see before prod, who pays for it.
+
+Launchpad turns those rules into something an agent can read and a platform
+can enforce. Agents connect over MCP, read the organization's policy, write
+the deployment config and ask for a deploy. Launchpad verifies every image,
+deploys through GitOps, and only promotes what passes the gates set by the
+company, the team and the project.
+
+## How it works
+
+<div class="lp-grid">
+<div>
+<h3>Agents and people</h3>
+<p>An MCP server with OAuth and an org skill library for agents; a REST API and web portal for people. Both go through the same RBAC.</p>
+</div>
+<div>
+<h3>Images are verified, not built</h3>
+<p>Teams build on their machines or in CI. Launchpad checks signatures, provenance, SBOMs, scans and base images before an image may deploy.</p>
+</div>
+<div>
+<h3>Gates between environments</h3>
+<p>Dev, test, stage and prod, with thresholds at company, team and project level. Lower levels tighten; waivers expire and need a second person.</p>
+</div>
+<div>
+<h3>GitOps deploys</h3>
+<p>Each environment is rendered from a small launchpad.yaml and committed to the repository Fleet watches, with databases, caches and storage from a service catalog.</p>
+</div>
+<div>
+<h3>Runtime watching</h3>
+<p>Cilium, Hubble and Tetragon report traffic, connections, policy drops and suspicious behavior. Prod promotions can require a clean soak in stage.</p>
+</div>
+<div>
+<h3>Cost and lifecycle</h3>
+<p>Spend per project and budgets from OpenCost, and idle environments hibernated after a warning instead of running forever.</p>
+</div>
+</div>
+
+## Where it is going
+
+| Phase | Scope |
+| --- | --- |
+| Foundations | Sign-in, RBAC, REST API, MCP server with OAuth, skills |
+| Golden path to dev | Image verification, allowlists, launchpad.yaml, deploys to RKE2 through Fleet, portal |
+| Gates and promotion | Test, stage and prod, three-level thresholds, waivers, approvals |
+| Runtime security | Flows, process events, connection maps, behavior checks before prod |
+| Cloud and cost placement | EKS, AKS and GKE, cost-aware placement that explains its choice |
+
+<p class="lp-status">Launchpad is in early development and has no stable release yet. Most of the first three phases are built; runtime and cost features are in progress. See the <a href="guides/architecture/">architecture</a> for the full design.</p>
+
+## Get started
+
+- [Prerequisites](guides/prerequisites/): what infrastructure Launchpad needs and in what order.
+- [Install on Kubernetes](guides/install/) with the Helm chart, or [with Terraform](guides/terraform/) on AWS, Azure or Google Cloud.
+- [Deploy your first app](guides/deploy/) with launchpad.yaml.
+- Connect an agent: the MCP server and skills are described in the [README](https://github.com/23brewert/agentic-launchpad#connecting-agents).
+
+Launchpad is Apache 2.0 licensed. Contributions are welcome under the project's CLA.

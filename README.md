@@ -19,6 +19,7 @@ See [docs/architecture.md](docs/architecture.md) for the design and roadmap, [do
 | `apps/api` | REST API (Fastify). The single entry point to the core. |
 | `apps/mcp-server` | MCP server over Streamable HTTP. Serves org skills today. |
 | `apps/web` | Developer portal shell on the UI kit tokens, with light and dark themes. |
+| `apps/docs` | Documentation site (Astro Starlight) for GitHub Pages: landing page and the guides in `docs/`. |
 | `packages/db` | PostgreSQL schema, migrations (Drizzle) and repository: org tree, cost centers, projects, environments, audit log. |
 | `packages/ui` | Design tokens from the Launchpad UI kit: CSS variables (light and dark) and typed TS. |
 | `packages/core` | Shared types and Zod schemas: projects, environments, roles, thresholds. |
@@ -27,13 +28,21 @@ See [docs/architecture.md](docs/architecture.md) for the design and roadmap, [do
 | `deploy/runtime` | Tetragon TracingPolicies and Hubble settings for runtime monitoring. See [docs/runtime.md](docs/runtime.md). |
 | `skills/` | Org skills in `SKILL.md` format, served to agents. |
 | `deploy/helm/launchpad` | Helm chart that installs Launchpad itself on RKE2 or any Kubernetes. See [docs/install.md](docs/install.md). |
+| `deploy/terraform` | Easy install on AWS, Azure and Google Cloud, plus a module for any cluster. See [docs/terraform.md](docs/terraform.md). |
+| `deploy/harness` | Harness CD pipeline that deploys Launchpad itself from its signed releases. See [docs/harness.md](docs/harness.md). |
 | `docs/` | Architecture and design notes. |
+
+## Documentation
+
+The documentation site, https://23brewert.github.io/agentic-launchpad/, has an
+overview of the project and every guide in [docs/](docs). It is built from this
+repository by `apps/docs` and published from `main`.
 
 ## Installing
 
 Start with [docs/prerequisites.md](docs/prerequisites.md): what infrastructure
 Launchpad needs, what is optional, sizing, network access and setup order.
-Then follow [docs/install.md](docs/install.md) to install the Helm chart.
+Then follow [docs/install.md](docs/install.md) to install the Helm chart, or [docs/terraform.md](docs/terraform.md) to create everything on AWS, Azure or Google Cloud with Terraform.
 
 ## Quick start
 
