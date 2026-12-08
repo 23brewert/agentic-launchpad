@@ -126,7 +126,7 @@ verifier config.
 
 ## Upgrading and removing
 
-Check out the new release and run `terraform apply`; the API migrates the
+Follow [upgrading.md](upgrading.md) (backup, verify, upgrade notes). Then check out the new release and run `terraform apply`; the API migrates the
 database on start. To remove everything, set `database.deletion_protection`
 (or `deletion_protection` on Google Cloud) to `false`, apply, then
 `terraform destroy`. RDS keeps a final snapshot.

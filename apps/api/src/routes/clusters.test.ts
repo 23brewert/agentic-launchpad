@@ -1,3 +1,4 @@
+import { LAUNCHPAD_VERSION } from "@launchpad/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createTestApp, signInAsAdmin, signInAsOidcUser, type TestApp } from "../test-utils.js";
 
@@ -73,7 +74,17 @@ describe("clusters and environment status", () => {
 
     const agent = { authorization: `Bearer ${token}` };
     const sent = await call("POST", "/api/v1/clusters/rke2-dev/status", report("rke2-dev"), agent);
-    expect(sent).toEqual({ status: 202, body: { stored: 1, ignored: ["other-dev"] } });
+    expect(sent).toEqual({
+      status: 202,
+      body: { stored: 1, ignored: ["other-dev"], agent: { compatibility: "supported", controlPlaneVersion: LAUNCHPAD_VERSION } },
+    });
+    expect((await call("GET", "/api/v1/clusters")).body.items[0]).toMatchObject({ agentVersion: "v0.1.0", agentCompatibility: "supported" });
+
+    // An agent newer than the control plane still reports, and is told to wait for the control plane.
+    const ahead = await call("POST", "/api/v1/clusters/rke2-dev/status", { ...report("rke2-dev"), agentVersion: "v99.0.0" }, agent);
+    expect(ahead.body.agent.compatibility).toBe("ahead");
+    expect((await call("GET", "/api/v1/clusters")).body.items[0].agentCompatibility).toBe("ahead");
+    await call("POST", "/api/v1/clusters/rke2-dev/status", report("rke2-dev"), agent);
 
     const envs = await call("GET", `/api/v1/projects/${projectId}/environments`);
     expect(envs.status).toBe(200);

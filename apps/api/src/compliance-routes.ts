@@ -22,6 +22,7 @@ export const RUNTIME_CONTRACT = {
   configuration: "environment variables; catalog credentials are injected, never written in files",
   health: "HTTP GET on services[].healthCheck.path (default /healthz) must return 2xx when ready",
   network: "outbound traffic denied except catalog services, DNS and egress rules in launchpad.yaml",
+  trust: "public CA roots; set services[].trustCA to also trust the organization's private CA (NODE_EXTRA_CA_CERTS, SSL_CERT_DIR)",
   logs: "write to stdout and stderr",
   shutdown: "exit cleanly within 30 seconds of SIGTERM",
 };

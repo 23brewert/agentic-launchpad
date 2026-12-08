@@ -1,0 +1,312 @@
+# Homelab quickstart
+
+This guide takes a small lab from nothing to an AI agent shipping an app to a
+dev environment: Launchpad on an RKE2 cluster managed by Rancher, PostgreSQL in
+a separate VM, authentik for sign-in, Fleet for deploys and an internal CA for
+TLS. It trades some of the production defaults for a shorter path; each place
+it does is called out, with what to change before real use.
+
+Names used below, replace them with yours:
+
+| Example | What it is |
+| --- | --- |
+| `launchpad.example.internal` | Portal, API and MCP server |
+| `auth.example.internal` | authentik |
+| `pg.example.internal` | PostgreSQL VM |
+| `*.apps.example.internal` | Wildcard DNS for hosted apps, pointing at the cluster's ingress |
+| `example-org/deployments` | Private GitHub repository Fleet watches |
+
+## What you need
+
+- An RKE2 cluster imported into (or running) Rancher Manager, with Fleet. One
+  cluster can host both Launchpad and the apps.
+- cert-manager on the cluster, and your internal CA certificate (`ca.crt`).
+  Optionally trust-manager to hand the CA to hosted apps.
+- A VM for PostgreSQL 19 (18 also works).
+- authentik, reachable from the cluster.
+- A GitHub account for the GitOps repository and, ideally, for building app images.
+- On your workstation: `kubectl`, Helm 4, `cosign`, Docker with buildx, and
+  Claude Code (or another MCP client).
+
+Until the first release is published there is no chart in the OCI registry.
+Install from a checkout of `main` and run the `main` images, as shown below.
+
+## 1. PostgreSQL in a VM
+
+Install PostgreSQL from the [PostgreSQL apt or yum repository](https://www.postgresql.org/download/),
+then create a role and database. No extensions are needed.
+
+```sh
+sudo -u postgres psql <<'SQL'
+CREATE ROLE launchpad LOGIN PASSWORD '<a long random password>';
+CREATE DATABASE launchpad OWNER launchpad;
+SQL
+```
+
+Serve TLS with a certificate from your CA for `pg.example.internal`
+(`ssl = on`, `ssl_cert_file`, `ssl_key_file` in `postgresql.conf`), listen on
+the VM's address (`listen_addresses`), and allow only TLS connections from the
+cluster's node network in `pg_hba.conf`:
+
+```
+# TYPE    DATABASE   USER       ADDRESS          METHOD
+hostssl   launchpad  launchpad  10.0.0.0/24      scram-sha-256
+```
+
+Back it up. A nightly `pg_dump -Fc launchpad` copied off the VM is enough for
+a lab; take one before every Launchpad upgrade (see [upgrading.md](upgrading.md)).
+
+## 2. Namespace, CA and secrets
+
+```sh
+kubectl create namespace launchpad
+kubectl label namespace launchpad pod-security.kubernetes.io/enforce=restricted
+
+# Your internal CA, trusted by the API, MCP server and gate worker.
+kubectl -n launchpad create secret generic launchpad-ca --from-file=ca.crt=./ca.crt
+
+kubectl -n launchpad create secret generic launchpad-database \
+  --from-literal=uri='postgresql://launchpad:<password>@pg.example.internal:5432/launchpad?sslmode=verify-full'
+
+kubectl -n launchpad create secret generic launchpad-secret-key \
+  --from-literal=LAUNCHPAD_SECRET_KEY="$(openssl rand -base64 32)"
+
+kubectl -n launchpad create secret generic launchpad-admin \
+  --from-literal=LAUNCHPAD_ADMIN_PASSWORD='<14 or more characters>'
+```
+
+`sslmode=verify-full` checks the database certificate against the CA you just
+stored, so nothing on the path can impersonate the database.
+
+## 3. authentik
+
+In authentik, create an **OAuth2/OpenID Provider** and an **Application** for it:
+
+- Client type: confidential. Note the client ID and secret.
+- Redirect URI (strict): `https://launchpad.example.internal/auth/callback`.
+- Scopes: `openid`, `email`, `profile`. authentik's default `profile` mapping
+  includes a `groups` claim, which Launchpad reads.
+- Signing key: any certificate, so tokens are signed with RS256.
+
+Create a group `launchpad-admins` and add yourself. Then:
+
+```sh
+kubectl -n launchpad create secret generic launchpad-oidc \
+  --from-literal=OIDC_CLIENT_SECRET='<client secret>'
+```
+
+The issuer is `https://auth.example.internal/application/o/<application slug>/`.
+
+## 4. GitOps repository
+
+Create a private repository such as `example-org/deployments` with one commit
+on `main` (a README is enough). Launchpad writes to it; Fleet reads it.
+
+- **Launchpad's token:** a fine-grained token with *Contents: read and write*
+  on that repository only.
+
+  ```sh
+  kubectl -n launchpad create secret generic launchpad-gitops --from-literal=token='<token>'
+  ```
+
+- **Fleet's credentials:** a second fine-grained token with *Contents: read*,
+  stored where Fleet looks for it. With Launchpad and the apps on Rancher's own
+  cluster, that is the `fleet-local` workspace:
+
+  ```sh
+  kubectl -n fleet-local create secret generic gitops-read --type kubernetes.io/basic-auth \
+    --from-literal=username=git --from-literal=password='<read-only token>'
+  ```
+
+- **The root GitRepo**, which applies the per-environment GitRepos Launchpad
+  commits under `fleet/gitrepos`:
+
+  ```yaml
+  # root-gitrepo.yaml
+  apiVersion: fleet.cattle.io/v1alpha1
+  kind: GitRepo
+  metadata:
+    name: launchpad-environments
+    namespace: fleet-local
+  spec:
+    repo: https://github.com/example-org/deployments.git
+    branch: main
+    paths: [fleet/gitrepos]
+    clientSecretName: gitops-read
+  ```
+
+  ```sh
+  kubectl apply -f root-gitrepo.yaml
+  ```
+
+Rancher registers its own cluster in Fleet as `local` in `fleet-local`, and
+downstream clusters in `fleet-default`. If your apps run on a downstream
+cluster instead, put the Secret and root GitRepo in `fleet-default` and leave
+`gitops.fleetWorkspace` empty below.
+
+## 5. Values and install
+
+```yaml
+# homelab-values.yaml
+appUrl: https://launchpad.example.internal
+
+image:
+  tag: main            # until the first release; then remove both lines
+  pullPolicy: Always
+
+trustedCA:
+  secret: { name: launchpad-ca, key: ca.crt }
+
+secrets:
+  database: { name: launchpad-database, key: uri }
+  secretKey: { name: launchpad-secret-key, key: LAUNCHPAD_SECRET_KEY }
+  adminPassword: { name: launchpad-admin }
+  oidc: { name: launchpad-oidc }
+  gitops: { name: launchpad-gitops }
+
+auth:
+  adminEmail: you@example.com
+  adminGroup: launchpad-admins
+
+oidc:
+  issuer: https://auth.example.internal/application/o/launchpad/
+  clientId: <client id>
+
+gitops:
+  repository: example-org/deployments
+  fleetClientSecretName: gitops-read
+  fleetWorkspace: fleet-local
+
+worker:
+  verifierConfig:
+    trust:
+      # Keyless signatures from your GitHub Actions workflows (step 8).
+      - kind: keyless
+        identityRegexp: "^https://github\\.com/example-org/.+/\\.github/workflows/.+@refs/heads/main$"
+        issuer: https://token.actions.githubusercontent.com
+    scanner: trivy
+
+ingress:
+  className: traefik
+  hosts: [launchpad.example.internal]
+  annotations:
+    cert-manager.io/cluster-issuer: internal-ca
+  tls:
+    - secretName: launchpad-tls
+      hosts: [launchpad.example.internal]
+```
+
+The `internal-ca` ClusterIssuer is cert-manager's
+[CA issuer](https://cert-manager.io/docs/configuration/ca/) backed by your CA
+(or an intermediate). Then:
+
+```sh
+git clone https://github.com/23brewert/agentic-launchpad.git && cd agentic-launchpad
+helm install launchpad ./deploy/helm/launchpad -n launchpad -f homelab-values.yaml
+kubectl -n launchpad rollout status deployment/launchpad-api
+```
+
+Sign in at `https://launchpad.example.internal` through authentik. Keep the
+local admin for break-glass access; it enrolls a TOTP authenticator on first use.
+
+## 6. Register the cluster
+
+In the portal, open **Admin > Clusters > Add a cluster** and pick RKE2 on
+premises. Name the cluster exactly as Fleet knows it (`local` for Rancher's own
+cluster), set the base domain to `apps.example.internal`, and apply the
+manifest the wizard gives you. The page turns green when the agent's first
+report arrives.
+
+Give hosted apps the CA too, so services that set `trustCA: true` in
+`launchpad.yaml` can call your internal hosts. With trust-manager installed,
+apply [`deploy/trust/ca-bundle.yaml`](../deploy/trust/ca-bundle.yaml) after
+creating its source Secret; without it, create the `launchpad-ca-bundle`
+ConfigMap in each project namespace. See [deploy.md](deploy.md#private-ca-for-hosted-apps).
+
+## 7. Org setup and gates
+
+Create a team and a project in the portal (or let the agent do it through the
+MCP server). Then adjust two things for the lab:
+
+**Allowed base images.** Every image must declare an allowed base. Under
+**Admin > Images and mirrors**, add the bases your apps use, for example
+`docker.io/library/node` with tags `26*`, or `cgr.dev/chainguard/*`.
+
+**Thresholds.** The recommended company thresholds require a signature, an
+SBOM, an allowed base and a CI attestation of `quality.tests_failed` in every
+tier. For a lab, keep the first three and require test results only from stage
+up by saving a company layer (an org admin, `threshold.manage`):
+
+```sh
+curl -X PUT https://launchpad.example.internal/api/v1/org-units/<company id>/thresholds \
+  -H "content-type: application/json" -b "lp_session=<value from your browser session>" -d @- <<'JSON'
+{ "layer": {
+  "security.signature_required":        { "value": 1, "direction": "min", "overridable": false },
+  "security.sbom_required":             { "value": 1, "direction": "min", "overridable": false },
+  "security.base_image_allowlisted":    { "value": 1, "direction": "min", "overridable": false },
+  "security.provenance_required@stage": { "value": 1, "direction": "min", "overridable": false },
+  "security.provenance_required@prod":  { "value": 1, "direction": "min", "overridable": false },
+  "security.ci_build_required@stage":   { "value": 1, "direction": "min", "overridable": false },
+  "security.ci_build_required@prod":    { "value": 1, "direction": "min", "overridable": false },
+  "security.vulns.fixable_critical":    { "value": 0, "direction": "max", "overridable": true },
+  "security.vulns.critical@prod":       { "value": 0, "direction": "max", "overridable": false },
+  "quality.tests_failed@stage":         { "value": 0, "direction": "max", "overridable": false },
+  "quality.tests_failed@prod":          { "value": 0, "direction": "max", "overridable": false },
+  "quality.semver_tag":                 { "value": 1, "direction": "min", "overridable": true },
+  "quality.semver_tag@stage":           { "value": 2, "direction": "min", "overridable": false },
+  "quality.semver_tag@prod":            { "value": 2, "direction": "min", "overridable": false }
+} }
+JSON
+```
+
+The company id is in `GET /api/v1/org-units`. Before real use, go back to the
+recommended layer ([gates.md](gates.md#thresholds)).
+
+## 8. Build images the gates accept
+
+Launchpad never builds; it verifies. The shortest path that passes the gates
+is a GitHub Actions workflow in the app's repository that builds, pushes to
+ghcr.io, signs keyless with cosign and attests a CycloneDX SBOM. The trust
+entry in step 5 accepts exactly those signatures. Ask the agent to write the
+workflow: the `containerize-app` and `ship-a-release` skills describe it.
+
+The Dockerfile records its base for the allowlist:
+
+```dockerfile
+LABEL org.opencontainers.image.base.name="docker.io/library/node:26-alpine"
+```
+
+Tag images with a semantic version such as `0.1.0`. If the image is private,
+give the gate worker and the cluster pull access to the registry.
+
+Building on your workstation also works for dev and test: sign with your own
+identity (`cosign sign` opens a browser) and add a keyless trust entry for your
+e-mail address and its issuer. Keyless signing records that identity in the
+public Sigstore transparency log; use a key pair instead if that matters to you.
+
+## 9. Connect the agent and ship
+
+```sh
+claude mcp add --transport http launchpad https://launchpad.example.internal/mcp
+```
+
+The first call opens a browser to approve the agent with your authentik
+sign-in. If your workstation does not trust the internal CA, run Claude Code
+with `NODE_EXTRA_CA_CERTS=/path/to/ca.crt`.
+
+Then ask for something like: *"Onboard this repo to Launchpad as project
+`hello`, then ship it to dev."* The agent checks compliance, writes
+`launchpad.yaml`, registers the image, reads the gate, promotes to dev and
+deploys. Fleet applies the commit within a minute or so, and the app answers at
+`https://<service>-hello-dev.apps.example.internal`.
+
+## When something is stuck
+
+| Symptom | Look at |
+| --- | --- |
+| API restarts with a TLS error to the database or IdP | `trustedCA` points at the right Secret and the bundle has the issuing CA |
+| Sign-in loops back to the login page | Redirect URI and issuer (trailing slash) match exactly |
+| Gate fails `security.base_image_allowlisted` | The label or annotation is present and matches an allowlist rule |
+| Gate fails `security.signature_required` | The trust entry's identity regex matches the workflow and branch that signed |
+| Deploy succeeds but nothing runs | The root GitRepo in Rancher's Continuous Delivery view, and that the cluster name matches Fleet's |
+| App cannot reach an internal host | `trustCA: true` on the service and the `launchpad-ca-bundle` ConfigMap in its namespace |

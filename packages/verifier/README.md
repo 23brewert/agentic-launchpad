@@ -10,7 +10,7 @@ It drives standard open source tools through argument arrays (never a shell), so
 | Provenance | `cosign verify-attestation --type slsaprovenance1` (then `slsaprovenance02`) | SLSA provenance from GitHub Actions, GitLab CI, Bitbucket Pipelines, Harness or any builder |
 | SBOM | `cosign verify-attestation --type cyclonedx` / `spdxjson`, else `syft scan` | Attested SBOM preferred; generated one marked `source: generated` |
 | Vulnerabilities | `trivy sbom` (default) or `grype sbom:` | Scans the SBOM, so the image is pulled once; findings keep OSV, GHSA and vendor aliases |
-| Base image | `crane manifest` | OCI annotations `org.opencontainers.image.base.name` and `.base.digest` |
+| Base image | `crane manifest` | OCI annotations `org.opencontainers.image.base.name` and `.base.digest`, else the same keys as image config labels |
 | Metrics, policy | `cosign verify-attestation --type <predicate URI>` | The two Launchpad predicates below |
 | Image config | `crane config` | User, ports, labels, entrypoint and env variable names (values are dropped) |
 | Platform policies | `kyverno apply <dirs> --json subject.json` | Org `ValidatingPolicy` files in `policies.dirs`, see `docs/gates.md` |

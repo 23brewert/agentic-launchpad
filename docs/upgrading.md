@@ -1,0 +1,236 @@
+# Upgrading Launchpad
+
+How to move a running Launchpad to a newer release, how to roll back, and the
+rules every change follows so that upgrades stay safe. The same procedure
+applies whether you install with Helm, Terraform or Harness.
+
+## The short version
+
+1. Read the [upgrade notes](#upgrade-notes) for every release between yours
+   and the target.
+2. Back up the database.
+3. Verify the new chart and images.
+4. Upgrade the control plane.
+5. Check it, then upgrade the cluster agents.
+
+## Choosing a version
+
+Releases come from three channels (see [release-process.md](release-process.md)):
+
+| Channel | Tags | Use for |
+| --- | --- | --- |
+| `stable` | `vX.Y.Z` | Production |
+| `rc` | `vX.Y.Z-rc.N` | Staging, release testing |
+| `preview` | `vX.Y.Z-preview.N` | Early testing only |
+
+Upgrade one minor version at a time (0.3 to 0.4, then 0.4 to 0.5). Patch
+releases within a minor can be skipped. Each minor release is tested against
+the database schema and cluster agents of the minor before it, and only that
+one.
+
+Find your running version on **Admin > Clusters** (the page names Launchpad's
+version) or with `helm -n launchpad list` (chart and app version).
+
+## Before you upgrade
+
+**Back up PostgreSQL.** Migrations only move forward, so the backup is how you
+go back.
+
+```sh
+# CloudNativePG: an on-demand backup to the cluster's configured object store
+kubectl -n launchpad apply -f - <<'YAML'
+apiVersion: postgresql.cnpg.io/v1
+kind: Backup
+metadata:
+  name: before-upgrade-0-4-0
+spec:
+  cluster:
+    name: launchpad-db
+YAML
+kubectl -n launchpad wait backup/before-upgrade-0-4-0 --for=jsonpath='{.status.phase}'=completed --timeout=30m
+```
+
+On managed databases take a snapshot instead: `aws rds create-db-snapshot`,
+`az postgres flexible-server backup create`, or
+`gcloud sql backups create`.
+
+**Verify the release.** Check the chart and every image you will run (see
+[supply-chain.md](supply-chain.md#verifying-launchpad-images)):
+
+```sh
+VERSION=0.4.0
+REPO=ghcr.io/23brewert/agentic-launchpad
+ISSUER=https://token.actions.githubusercontent.com
+IDENTITY='^https://github\.com/23brewert/agentic-launchpad/\.github/workflows/.+@refs/heads/(preview|rc|stable)$'
+for ref in charts/launchpad api gate-worker mcp-server web cluster-agent; do
+  cosign verify "$REPO/$ref:$VERSION" --certificate-oidc-issuer "$ISSUER" \
+    --certificate-identity-regexp "$IDENTITY" > /dev/null && echo "ok $ref"
+done
+```
+
+**Check your values.** Compare your values file with the new chart's
+`values.yaml` (`helm show values oci://ghcr.io/23brewert/agentic-launchpad/charts/launchpad --version 0.4.0`).
+New settings have safe defaults; renamed or removed ones are listed in the
+upgrade notes.
+
+## Upgrade the control plane
+
+### Helm
+
+```sh
+helm upgrade launchpad oci://ghcr.io/23brewert/agentic-launchpad/charts/launchpad \
+  --version 0.4.0 --namespace launchpad -f launchpad-values.yaml --wait --timeout 10m
+kubectl -n launchpad rollout status deployment/launchpad-api
+```
+
+If you pin images by digest (`<component>.image.digest`), update the digests
+to the new release's at the same time.
+
+### Terraform
+
+Check out the new release tag (or bump `?ref=` on the module source), set
+`image_tag` if you pin it, then:
+
+```sh
+terraform plan    # expect only the Launchpad release and chart versions to change
+terraform apply
+```
+
+Provider and third-party chart bumps (Traefik, cert-manager) ship in their own
+releases and are called out in the upgrade notes.
+
+### Harness
+
+Run the **Deploy Agentic Launchpad** pipeline with the new version, staging
+first. It verifies signatures, waits for production approval, upgrades with
+Helm and rolls back on its own if the smoke test fails (see
+[harness.md](harness.md)).
+
+### What happens during the upgrade
+
+1. The first new API pod takes a PostgreSQL advisory lock and applies any new
+   migrations. Other new pods and the gate worker wait on the lock.
+2. Old API pods keep serving while new ones start. Migrations are written so
+   the previous release keeps working on the new schema (see
+   [Database migrations](#database-migrations)).
+3. The rollout finishes when the new pods pass readiness. The gate worker
+   picks up queued work where the old one left it.
+
+## Check the upgrade
+
+- `curl -fsS https://launchpad.example.com/api/v1/branding` answers.
+- Sign in to the portal; **Admin > Clusters** shows every cluster reporting.
+- Register or re-verify an image and watch its gate evaluation finish.
+- `kubectl -n launchpad logs deploy/launchpad-api | grep -i migrat` shows the
+  migrations that ran.
+
+## Upgrade the cluster agents
+
+Upgrade agents after the control plane, never before. Re-apply the agent
+manifest from **Admin > Clusters** (or bump the image tag in
+`deploy/cluster-agent/agent.yaml`) on each workload cluster:
+
+```sh
+kubectl -n launchpad-system set image deployment/cluster-agent \
+  agent=ghcr.io/23brewert/agentic-launchpad/cluster-agent:0.4.0
+```
+
+### Version compatibility
+
+| Cluster agent | Control plane | Result |
+| --- | --- | --- |
+| Same minor | X.Y | Supported |
+| One minor behind | X.Y | Supported. Upgrade the agent soon. |
+| Two or more minors behind, or an older major | X.Y | Outdated. Reports are still accepted, the Clusters page shows **Upgrade the agent** and the agent logs a warning. |
+| Newer than the control plane | X.Y | Not supported. The Clusters page shows **Newer than Launchpad**; upgrade the control plane. |
+
+The control plane checks this on every report (`agentCompatibility` in
+`@launchpad/core`) and answers with `agent.compatibility`. Development builds
+(`dev`, `main-<sha>`) are not checked.
+
+## Rolling back
+
+**The application, same schema.** If the new release misbehaves and its notes
+say it has no migrations:
+
+```sh
+helm -n launchpad history launchpad
+helm -n launchpad rollback launchpad <previous revision> --wait
+```
+
+**The application, after migrations ran.** Migrations add and never remove, so
+the previous minor release runs on the new schema. Roll back with Helm as
+above. Do not try to undo migrations by hand.
+
+**The database.** Only if data is damaged: scale the API, MCP server and gate
+worker to zero, restore the backup you took before the upgrade (CloudNativePG
+recovery into a new cluster, or a managed snapshot restore), point the
+`launchpad-database` Secret at it, and roll back the release.
+
+## Database migrations
+
+Rules every migration follows, checked by `packages/db/src/migrations.test.ts`
+in CI:
+
+- **Expand, then contract.** Add tables, columns (nullable or with a default)
+  and indexes freely. Removing or reshaping happens in two releases: release N
+  stops using the old column and writes both; release N+1 drops it.
+- **Never** in a single release: `DROP TABLE`, `DROP COLUMN`, `RENAME`, column
+  type changes, `SET NOT NULL`, required columns without a default, or
+  deleting data.
+- Never edit a migration that has been merged; journal order and timestamps
+  only increase.
+- When a breaking migration is unavoidable, the file carries
+  `-- launchpad: breaking-migration-approved: <reason>` and the release gets an
+  upgrade note that says the previous release cannot run on the new schema and
+  rollback means restoring the backup.
+
+## Change and release procedure
+
+Every change to Launchpad follows this; the pull request template asks for it.
+
+1. **Migrations** follow the rules above.
+2. **API and MCP tools** only add: new fields are optional, nothing is
+   removed or renamed without a deprecation in one minor release and removal
+   in a later one.
+3. **Cluster agent reports** stay readable by the previous control plane
+   minor: new report fields are optional, and the control plane accepts
+   reports from agents one minor behind.
+4. **Chart values** keep working: renamed values are read under both names
+   for one minor release.
+5. **Upgrade notes**: any change an operator has to act on (new required
+   setting, removed value, breaking migration, new prerequisite) gets a line
+   under [Unreleased](#unreleased) below in the same pull request.
+6. **Versions**: a release bumps `package.json`, `deploy/helm/launchpad/Chart.yaml`
+   (`version` and `appVersion`) and `LAUNCHPAD_VERSION` in
+   `packages/core/src/version.ts` together; tests fail if they differ.
+7. **Release**: before promoting to `rc` or `stable`, move the Unreleased
+   notes under the new version, then follow
+   [release-process.md](release-process.md).
+
+## Upgrade notes
+
+Newest first. Each entry lists what operators must do; releases with no entry
+need nothing beyond this guide.
+
+### Unreleased
+
+- First published release line. The Helm chart is now published as an OCI
+  chart; installs from a checkout can switch to
+  `oci://ghcr.io/23brewert/agentic-launchpad/charts/launchpad`.
+- New gate check `quality.semver_tag`. Company threshold layers saved before
+  this release do not gain it: add it to your layer if you want it.
+- Cluster agents report their compatibility with the control plane; see
+  [Version compatibility](#version-compatibility).
+- New chart value `trustedCA` and `launchpad.yaml` field `services[].trustCA`
+  for private CAs. Both are off by default, so nothing changes unless you set
+  them. If you worked around a private CA with `extraEnv` and
+  `NODE_EXTRA_CA_CERTS`, you can move to `trustedCA`. See
+  [install.md](install.md#private-ca).
+- New chart values `gitops.fleetClientSecretName` and `gitops.fleetWorkspace`
+  (env `LAUNCHPAD_GITOPS_FLEET_CLIENT_SECRET`, `LAUNCHPAD_GITOPS_FLEET_WORKSPACE`)
+  for private GitOps repositories and for deploying to Rancher's own cluster.
+  Empty by default, which keeps today's behaviour.
+- The base image check also reads Dockerfile `LABEL`s named
+  `org.opencontainers.image.base.name` and `.base.digest` when the manifest has
+  no annotations. Images that passed before still pass.

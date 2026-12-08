@@ -25,7 +25,16 @@ Fix bugs on `main` first. If a fix is needed on `rc` or `stable` before the next
 
 The version is the `version` field in the root `package.json`. Bump it on `main` when a new release line starts. Releasing to `stable` fails if the tag `vX.Y.Z` already exists, which catches a missed bump.
 
-Bump `version` and `appVersion` in `deploy/helm/launchpad/Chart.yaml` in the same commit. The chart's images default to `appVersion`, and the Helm chart check fails when it differs from `package.json`.
+Bump `version` and `appVersion` in `deploy/helm/launchpad/Chart.yaml` and `LAUNCHPAD_VERSION` in `packages/core/src/version.ts` in the same commit. The chart's images default to `appVersion`; the Helm chart check and a core test fail when they differ from `package.json`.
+
+## Release checklist
+
+Before promoting to `rc` or `stable`:
+
+1. Move the "Unreleased" upgrade notes in [upgrading.md](upgrading.md#upgrade-notes) under the new version.
+2. Confirm CI is green on the source branch, including the migration safety test.
+3. Upgrade a staging install from the previous release by following [upgrading.md](upgrading.md), with cluster agents one minor behind, and check it.
+4. Promote, then check that the Release workflow published the images, the chart and the GitHub release.
 
 ## Branch protection (repository settings)
 

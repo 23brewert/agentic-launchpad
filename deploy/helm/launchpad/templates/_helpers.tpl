@@ -134,3 +134,48 @@ annotations:
 - name: LAUNCHPAD_GATE_EVIDENCE_MAX_AGE_HOURS
   value: {{ .Values.gates.evidenceMaxAgeHours | quote }}
 {{- end }}
+
+{{/*
+Private CA trust (trustedCA in values). The bundle is mounted at
+/etc/launchpad/ca/ca.crt. Node reads it through NODE_EXTRA_CA_CERTS, in
+addition to its built-in roots; Go tools (cosign, syft, trivy, grype) read the
+directory through SSL_CERT_DIR, in addition to the system bundle.
+*/}}
+{{- define "launchpad.caEnabled" -}}
+{{- if or .Values.trustedCA.secret.name .Values.trustedCA.configMap.name }}true{{ end }}
+{{- end }}
+
+{{- define "launchpad.caEnv" -}}
+{{- if include "launchpad.caEnabled" . }}
+- name: NODE_EXTRA_CA_CERTS
+  value: /etc/launchpad/ca/ca.crt
+- name: SSL_CERT_DIR
+  value: /etc/ssl/certs:/etc/launchpad/ca
+{{- end }}
+{{- end }}
+
+{{- define "launchpad.caVolumeMount" -}}
+{{- if include "launchpad.caEnabled" . }}
+- name: trusted-ca
+  mountPath: /etc/launchpad/ca
+  readOnly: true
+{{- end }}
+{{- end }}
+
+{{- define "launchpad.caVolume" -}}
+{{- if .Values.trustedCA.secret.name }}
+- name: trusted-ca
+  secret:
+    secretName: {{ .Values.trustedCA.secret.name }}
+    items:
+      - key: {{ .Values.trustedCA.secret.key }}
+        path: ca.crt
+{{- else if .Values.trustedCA.configMap.name }}
+- name: trusted-ca
+  configMap:
+    name: {{ .Values.trustedCA.configMap.name }}
+    items:
+      - key: {{ .Values.trustedCA.configMap.key }}
+        path: ca.crt
+{{- end }}
+{{- end }}

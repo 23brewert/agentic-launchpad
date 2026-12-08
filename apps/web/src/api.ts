@@ -177,6 +177,8 @@ export interface Cluster {
   baseDomain: string;
   ingressClassName: string | null;
   agentVersion: string | null;
+  /** Whether the agent's version is supported by this control plane (docs/upgrading.md). */
+  agentCompatibility?: "supported" | "outdated" | "ahead" | "unknown";
   lastReportAt: string | null;
   /** OpenCost API base URL the cost collector reads. */
   opencostUrl?: string | null;
@@ -433,7 +435,7 @@ export const api = {
     }),
   deploy: (projectId: string, tier: EnvironmentTier, spec: string) =>
     request<DeployResult>(`/api/v1/projects/${projectId}/environments/${tier}/deploy`, { method: "POST", body: JSON.stringify({ spec }) }),
-  clusters: () => request<{ items: Cluster[] }>("/api/v1/clusters"),
+  clusters: () => request<{ items: Cluster[]; controlPlaneVersion?: string }>("/api/v1/clusters"),
   createCluster: (input: { name: string; baseDomain: string; ingressClassName?: string }) =>
     request<{ cluster: Cluster; token: string }>("/api/v1/clusters", { method: "POST", body: JSON.stringify(input) }),
   rotateClusterToken: (name: string) =>

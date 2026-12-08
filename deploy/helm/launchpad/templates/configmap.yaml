@@ -45,6 +45,12 @@ data:
   {{- with .Values.gitops.fleetRepoUrl }}
   LAUNCHPAD_GITOPS_FLEET_REPO_URL: {{ . | quote }}
   {{- end }}
+  {{- with .Values.gitops.fleetClientSecretName }}
+  LAUNCHPAD_GITOPS_FLEET_CLIENT_SECRET: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.gitops.fleetWorkspace }}
+  LAUNCHPAD_GITOPS_FLEET_WORKSPACE: {{ . | quote }}
+  {{- end }}
   {{- end }}
   {{- with .Values.catalogImages }}
   LAUNCHPAD_CATALOG_IMAGES: {{ toJson . | quote }}

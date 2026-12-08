@@ -43,6 +43,7 @@ spec:
               value: /etc/launchpad/verifier/verifier.json
             - name: LAUNCHPAD_GATE_POLL_SECONDS
               value: {{ .Values.worker.pollSeconds | quote }}
+            {{- include "launchpad.caEnv" . | nindent 12 }}
           resources:
             {{- toYaml .Values.worker.resources | nindent 12 }}
           volumeMounts:
@@ -53,6 +54,7 @@ spec:
               mountPath: /home/launchpad
             - name: tmp
               mountPath: /tmp
+            {{- include "launchpad.caVolumeMount" . | nindent 12 }}
       volumes:
         - name: verifier
           configMap:
@@ -63,4 +65,5 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: 2Gi
+        {{- include "launchpad.caVolume" . | nindent 8 }}
 {{- end }}

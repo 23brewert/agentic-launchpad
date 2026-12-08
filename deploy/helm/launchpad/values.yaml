@@ -53,6 +53,19 @@ secrets:
     name: ""
     key: url
 
+# A private CA that Launchpad must trust: your IdP (for example authentik),
+# PostgreSQL with sslmode=verify-full, the GitOps host, registries and
+# OpenCost. Point at a Secret or a ConfigMap holding the PEM bundle; a
+# trust-manager Bundle's target ConfigMap works as is. Added to the public
+# roots, not instead of them. Used by the API, MCP server and gate worker.
+trustedCA:
+  secret:
+    name: ""
+    key: ca.crt
+  configMap:
+    name: ""
+    key: ca.crt
+
 auth:
   # Send cookies only over https. Keep true unless the portal is served over plain http.
   cookieSecure: true
@@ -82,6 +95,12 @@ gitops:
   apiUrl: ""
   # URL Fleet clones, when it differs from the GitHub URL.
   fleetRepoUrl: ""
+  # Secret in the Fleet workspace (fleet-default) with Git credentials, for a
+  # private repository. Each GitRepo Launchpad writes references it.
+  fleetClientSecretName: ""
+  # Fleet workspace for the GitRepos. Empty means fleet-default (downstream
+  # clusters); fleet-local deploys to the cluster Rancher itself runs on.
+  fleetWorkspace: ""
 
 # Allowed catalog images, by kind and version (see docs/deploy.md). Rendered as JSON.
 catalogImages: {}

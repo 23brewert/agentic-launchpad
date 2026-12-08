@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { formatImageRef, ImageEvidence, parseImageRef } from "@launchpad/core";
 import { collectMetricsAndPolicy } from "./attestations.js";
-import { collectBaseImage } from "./base-image.js";
+import { baseFromAnnotations, collectBaseImage } from "./base-image.js";
 import { collectImageConfig } from "./image-config.js";
 import { buildGateSubject, PLATFORM_POLICY_PREFIX, runPlatformPolicies, type SubjectContext } from "./policy.js";
 import { packagesFromSbom } from "./sbom-packages.js";
@@ -70,7 +70,7 @@ export async function collectEvidence(
   const ref = formatImageRef({ registry: parsed.registry, repository: parsed.repository, digest });
   const warnings: string[] = [];
 
-  const [signature, provenance, sbom, baseImage, extras, imageConfig] = await Promise.all([
+  const [signature, provenance, sbom, annotatedBase, extras, imageConfig] = await Promise.all([
     collectSignature(runner, config, ref, digest),
     collectProvenance(runner, config, ref, digest),
     collectSbom(runner, config, ref, digest),
@@ -78,6 +78,10 @@ export async function collectEvidence(
     collectMetricsAndPolicy(runner, config, ref, digest),
     collectImageConfig(runner, config, ref),
   ]);
+
+  // Manifest annotations first; a Dockerfile LABEL with the same keys (in the
+  // signed image config) is accepted when the build did not set annotations.
+  const baseImage = annotatedBase.ref ? annotatedBase : (baseFromAnnotations(imageConfig?.labels) ?? annotatedBase);
 
   if (signature.error) warnings.push(`signature: ${signature.error}`);
   if (provenance.error) warnings.push(`provenance: ${provenance.error}`);

@@ -14,6 +14,10 @@ export interface GitOpsWriter {
   /** URL Fleet clones, written into each GitRepo. */
   readonly fleetRepoUrl: string;
   readonly branch: string;
+  /** Secret in the Fleet workspace with credentials for a private repository. */
+  readonly fleetClientSecretName?: string;
+  /** Fleet workspace for the GitRepos; fleet-default unless set. */
+  readonly fleetWorkspace?: string;
   commit(files: Record<string, string>, message: string): Promise<GitOpsCommit>;
 }
 
@@ -28,6 +32,10 @@ export interface GitHubGitOpsOptions {
   apiUrl?: string;
   /** What Fleet clones; defaults to https://github.com/<repository>.git. */
   fleetRepoUrl?: string;
+  /** Fleet workspace Secret with Git credentials, written into each GitRepo as clientSecretName. */
+  fleetClientSecretName?: string;
+  /** Fleet workspace for the GitRepos. fleet-local targets Rancher's own cluster. */
+  fleetWorkspace?: string;
   /** Commit author. */
   author?: { name: string; email: string };
   fetch?: typeof fetch;
@@ -37,6 +45,8 @@ export interface GitHubGitOpsOptions {
 export class GitHubGitOpsWriter implements GitOpsWriter {
   readonly fleetRepoUrl: string;
   readonly branch: string;
+  readonly fleetClientSecretName?: string;
+  readonly fleetWorkspace?: string;
   private readonly api: string;
   private readonly fetchImpl: typeof fetch;
 
@@ -46,6 +56,8 @@ export class GitHubGitOpsWriter implements GitOpsWriter {
     this.api = `${(options.apiUrl ?? "https://api.github.com").replace(/\/$/, "")}/repos/${options.repository}`;
     this.fleetRepoUrl = options.fleetRepoUrl ?? `https://github.com/${options.repository}.git`;
     this.fetchImpl = options.fetch ?? fetch;
+    if (options.fleetClientSecretName) this.fleetClientSecretName = options.fleetClientSecretName;
+    if (options.fleetWorkspace) this.fleetWorkspace = options.fleetWorkspace;
   }
 
   private async call<T>(method: string, path: string, body?: unknown): Promise<{ status: number; json: T }> {
@@ -110,6 +122,8 @@ export class MemoryGitOpsWriter implements GitOpsWriter {
   constructor(
     readonly fleetRepoUrl = "https://git.example.com/platform/deployments.git",
     readonly branch = "main",
+    readonly fleetClientSecretName?: string,
+    readonly fleetWorkspace?: string,
   ) {}
 
   async commit(files: Record<string, string>, message: string): Promise<GitOpsCommit> {

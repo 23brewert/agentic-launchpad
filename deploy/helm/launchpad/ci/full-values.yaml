@@ -7,6 +7,8 @@ secrets:
   adminPassword: { name: launchpad-admin, key: LAUNCHPAD_ADMIN_PASSWORD }
   oidc: { name: launchpad-oidc, key: OIDC_CLIENT_SECRET }
   gitops: { name: launchpad-gitops, key: token }
+trustedCA:
+  configMap: { name: launchpad-ca-bundle, key: ca.crt }
 auth:
   adminEmail: admin@example.com
   adminGroup: launchpad-admins
@@ -16,6 +18,8 @@ oidc:
 gitops:
   repository: platform/deployments
   apiUrl: https://github.example.com/api/v3
+  fleetClientSecretName: gitops-read
+  fleetWorkspace: fleet-default
 catalogImages:
   redis: { default: registry.example.internal/redis:8 }
 extraEnv:

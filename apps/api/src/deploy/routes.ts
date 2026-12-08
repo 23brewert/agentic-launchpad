@@ -104,7 +104,13 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
       let rendered;
       try {
         rendered = renderEnvironment(spec, ctx);
-        fleet = renderFleet(rendered, ctx, { clusterName: cluster.name, repo: gitops.fleetRepoUrl, branch: gitops.branch });
+        fleet = renderFleet(rendered, ctx, {
+          clusterName: cluster.name,
+          repo: gitops.fleetRepoUrl,
+          branch: gitops.branch,
+          ...(gitops.fleetClientSecretName ? { clientSecretName: gitops.fleetClientSecretName } : {}),
+          ...(gitops.fleetWorkspace ? { workspace: gitops.fleetWorkspace } : {}),
+        });
       } catch (error) {
         if (error instanceof RenderError) return reply.code(422).send({ error: "render_failed", message: error.message });
         throw error;

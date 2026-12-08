@@ -88,8 +88,12 @@ describe("deploy config", () => {
       LAUNCHPAD_GITOPS_REPOSITORY: "platform/deployments",
       LAUNCHPAD_GITOPS_TOKEN: "x",
       LAUNCHPAD_GITOPS_FLEET_REPO_URL: "https://git.example.com/platform/deployments.git",
+      LAUNCHPAD_GITOPS_FLEET_CLIENT_SECRET: "gitops-read",
+      LAUNCHPAD_GITOPS_FLEET_WORKSPACE: "fleet-local",
     });
+    expect(gitops?.fleetWorkspace).toBe("fleet-local");
     expect(gitops?.fleetRepoUrl).toBe("https://git.example.com/platform/deployments.git");
+    expect(gitops?.fleetClientSecretName).toBe("gitops-read");
   });
 
   it("parses allowed catalog images", () => {
