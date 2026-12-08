@@ -14,6 +14,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	dynfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+
+	lpruntime "github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/runtime"
 )
 
 func ptr[T any](v T) *T { return &v }
@@ -143,5 +145,48 @@ func TestPhaseProgressingWhileWaiting(t *testing.T) {
 	}
 	if p := report.Environments[0].Phase; p != PhaseProgressing {
 		t.Fatalf("phase %s", p)
+	}
+}
+
+func TestRunningSinceAndSignals(t *testing.T) {
+	d := deployment("shop-stage", "web", 1, 1, false)
+	d.UID = "dep-uid"
+	d.Annotations = map[string]string{revisionAnnotation: "3"}
+	created := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	rs := func(name, rev string, at time.Time, owner bool) *appsv1.ReplicaSet {
+		r := &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{
+			Name: name, Namespace: "shop-stage", Labels: map[string]string{ServiceLabel: "web"},
+			Annotations:       map[string]string{revisionAnnotation: rev},
+			CreationTimestamp: metav1.NewTime(at),
+		}}
+		if owner {
+			r.OwnerReferences = []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "Deployment", Name: "web", UID: "dep-uid", Controller: ptr(true)}}
+		}
+		return r
+	}
+	c := collector([]runtime.Object{
+		ns("shop-stage", "shop", "stage"), d,
+		rs("web-old", "2", created.Add(-48*time.Hour), true),
+		rs("web-new", "3", created, true),
+		rs("web-stray", "3", created.Add(-time.Hour), false),
+	})
+	var asked []string
+	c.Signals = func(_ context.Context, _ time.Time, namespaces []string) map[string]lpruntime.EnvSignals {
+		asked = namespaces
+		return map[string]lpruntime.EnvSignals{"shop-stage": {Traffic: &lpruntime.Traffic{Source: "hubble"}}}
+	}
+	report, err := c.Collect(context.Background(), "c", "v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := report.Environments[0]
+	if got := env.Services[0].RunningSince; got == nil || !got.Equal(created) {
+		t.Fatalf("runningSince %v", got)
+	}
+	if env.Traffic == nil || env.Traffic.Source != "hubble" || env.Runtime != nil {
+		t.Fatalf("signals %+v %+v", env.Traffic, env.Runtime)
+	}
+	if len(asked) != 1 || asked[0] != "shop-stage" {
+		t.Fatalf("asked %v", asked)
 	}
 }

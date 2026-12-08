@@ -33,6 +33,12 @@ spec:
               value: https://launchpad.example.com
             - name: LAUNCHPAD_AGENT_TOKEN_FILE
               value: /var/run/launchpad/token
+            # Runtime monitoring, see docs/runtime.md. Uncomment to report
+            # traffic for idle teardown and Tetragon findings for the gates.
+            # - name: LAUNCHPAD_TRAFFIC_SOURCE
+            #   value: hubble
+            # - name: LAUNCHPAD_RUNTIME_SOURCES
+            #   value: tetragon,hubble-drops
           resources:
             requests: { cpu: 50m, memory: 64Mi }
             limits: { cpu: 200m, memory: 128Mi }

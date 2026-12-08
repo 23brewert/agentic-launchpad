@@ -19,6 +19,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+
+	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/runtime"
 )
 
 // Labels written by packages/deploy.
@@ -55,6 +57,9 @@ type Environment struct {
 	URLs         map[string]string `json:"urls"`
 	Services     []Service         `json:"services"`
 	Dependencies []Dependency      `json:"dependencies"`
+	// Traffic and Runtime come from the runtime monitor when it is enabled.
+	Traffic *runtime.Traffic `json:"traffic,omitempty"`
+	Runtime *runtime.Runtime `json:"runtime,omitempty"`
 }
 
 // Service is one Deployment rendered from launchpad.yaml.
@@ -66,6 +71,9 @@ type Service struct {
 	Ready           bool   `json:"ready"`
 	Failed          bool   `json:"failed"`
 	Message         string `json:"message,omitempty"`
+	// RunningSince is when the ReplicaSet of the current pod template was
+	// created: how long this version has run. Gates use it for runtime soak.
+	RunningSince *time.Time `json:"runningSince,omitempty"`
 }
 
 // Dependency is one catalog service instance.
@@ -94,6 +102,8 @@ type Collector struct {
 	Client  kubernetes.Interface
 	Dynamic dynamic.Interface
 	Now     func() time.Time
+	// Signals adds traffic and runtime findings per namespace; optional.
+	Signals func(ctx context.Context, now time.Time, namespaces []string) map[string]runtime.EnvSignals
 }
 
 // Collect builds a report for every namespace that carries a project label.
@@ -108,10 +118,22 @@ func (c *Collector) Collect(ctx context.Context, cluster, version string) (*Repo
 	}
 	report := &Report{Cluster: cluster, AgentVersion: version, ObservedAt: now().UTC(), Environments: []Environment{}}
 	sort.Slice(nss.Items, func(i, j int) bool { return nss.Items[i].Name < nss.Items[j].Name })
+	var signals map[string]runtime.EnvSignals
+	if c.Signals != nil {
+		names := make([]string, 0, len(nss.Items))
+		for _, ns := range nss.Items {
+			names = append(names, ns.Name)
+		}
+		signals = c.Signals(ctx, report.ObservedAt, names)
+	}
 	for _, ns := range nss.Items {
 		env, err := c.environment(ctx, ns)
 		if err != nil {
 			return nil, err
+		}
+		if sig, ok := signals[ns.Name]; ok {
+			env.Traffic = sig.Traffic
+			env.Runtime = sig.Runtime
 		}
 		report.Environments = append(report.Environments, env)
 	}
@@ -140,8 +162,14 @@ func (c *Collector) environment(ctx context.Context, ns corev1.Namespace) (Envir
 	if err != nil {
 		return env, fmt.Errorf("listing deployments in %s: %w", ns.Name, err)
 	}
+	sets, err := c.Client.AppsV1().ReplicaSets(ns.Name).List(ctx, metav1.ListOptions{LabelSelector: ServiceLabel})
+	if err != nil {
+		return env, fmt.Errorf("listing replicasets in %s: %w", ns.Name, err)
+	}
 	for i := range deps.Items {
-		env.Services = append(env.Services, service(&deps.Items[i]))
+		svc := service(&deps.Items[i])
+		svc.RunningSince = runningSince(&deps.Items[i], sets.Items)
+		env.Services = append(env.Services, svc)
 	}
 	for _, ck := range catalogKinds {
 		list, err := c.Dynamic.Resource(ck.gvr).Namespace(ns.Name).List(ctx, metav1.ListOptions{})
@@ -190,6 +218,29 @@ func service(d *appsv1.Deployment) Service {
 		}
 	}
 	return s
+}
+
+// revisionAnnotation is set by the Deployment controller on a Deployment and
+// on each of its ReplicaSets.
+const revisionAnnotation = "deployment.kubernetes.io/revision"
+
+// runningSince finds the ReplicaSet of the Deployment's current revision and
+// returns its creation time. A rollback reuses an old ReplicaSet, so the time
+// is then when that version first ran; soak time is meant for that version.
+func runningSince(d *appsv1.Deployment, sets []appsv1.ReplicaSet) *time.Time {
+	rev := d.Annotations[revisionAnnotation]
+	if rev == "" {
+		return nil
+	}
+	for i := range sets {
+		rs := &sets[i]
+		if rs.Annotations[revisionAnnotation] != rev || !metav1.IsControlledBy(rs, d) {
+			continue
+		}
+		t := rs.CreationTimestamp.UTC()
+		return &t
+	}
+	return nil
 }
 
 func ingressURL(ing *networkingv1.Ingress) string {
