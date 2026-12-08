@@ -4,6 +4,7 @@ import {
   bigserial,
   check,
   index,
+  integer,
   jsonb,
   pgEnum,
   pgTable,
@@ -278,3 +279,139 @@ export const environmentStatus = pgTable("environment_status", {
   observedAt: timestamp("observed_at", { withTimezone: true }).notNull(),
   receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
 });
+// ------------------------------------------------------------------- gates
+
+export const thresholdScope = pgEnum("threshold_scope", ["company", "team", "project"]);
+
+/** One threshold layer per company, team or project (see mergeThresholds). */
+export const thresholdLayers = pgTable(
+  "threshold_layers",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    scope: thresholdScope("scope").notNull(),
+    orgUnitId: uuid("org_unit_id").references(() => orgUnits.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
+    layer: jsonb("layer").$type<Record<string, { value: number; direction: "min" | "max"; overridable: boolean }>>().notNull(),
+    updatedBy: text("updated_by").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("threshold_layers_unit_idx").on(t.orgUnitId).where(sql`${t.orgUnitId} is not null`),
+    uniqueIndex("threshold_layers_project_idx").on(t.projectId).where(sql`${t.projectId} is not null`),
+    check(
+      "threshold_layers_scope_check",
+      sql`(${t.scope} = 'project') = (${t.projectId} is not null) and (${t.orgUnitId} is null) = (${t.projectId} is not null)`,
+    ),
+  ],
+);
+
+/** Admin allowlist of base images and versions apps may build on. */
+export const baseImageRules = pgTable("base_image_rules", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  repository: text("repository").notNull(),
+  tags: jsonb("tags").$type<string[]>().notNull().default([]),
+  digests: jsonb("digests").$type<string[]>().notNull().default([]),
+  mirrors: jsonb("mirrors").$type<string[]>().notNull().default([]),
+  tiers: jsonb("tiers").$type<("dev" | "test" | "stage" | "prod")[]>().notNull().default([]),
+  expiresAt: timestamp("expires_at", { withTimezone: true }),
+  note: text("note"),
+  createdBy: text("created_by").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** An image digest registered for a project. Tags are kept for display only. */
+export const images = pgTable(
+  "images",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    ref: text("ref").notNull(),
+    digest: text("digest").notNull(),
+    registeredBy: text("registered_by").notNull(),
+    /** Latest evidence the verifier collected (ImageEvidence). */
+    evidence: jsonb("evidence").$type<Record<string, unknown>>(),
+    evidenceAt: timestamp("evidence_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("images_project_digest_idx").on(t.projectId, t.digest)],
+);
+
+export const evaluationStatus = pgEnum("evaluation_status", ["pending", "running", "completed", "error"]);
+export const gateVerdict = pgEnum("gate_verdict", ["pass", "fail"]);
+
+/** A gate evaluation of one image for one tier; the queue the worker drains. */
+export const imageEvaluations = pgTable(
+  "image_evaluations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    imageId: uuid("image_id")
+      .notNull()
+      .references(() => images.id, { onDelete: "cascade" }),
+    tier: environmentTier("tier").notNull(),
+    status: evaluationStatus("status").notNull().default("pending"),
+    verdict: gateVerdict("verdict"),
+    checks: jsonb("checks").$type<unknown[]>().notNull().default([]),
+    blocking: jsonb("blocking").$type<string[]>().notNull().default([]),
+    /** Effective thresholds used, kept so a result can be explained later. */
+    thresholds: jsonb("thresholds").$type<Record<string, unknown>>().notNull().default({}),
+    error: text("error"),
+    attempts: integer("attempts").notNull().default(0),
+    requestedBy: text("requested_by").notNull(),
+    requestedAt: timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("image_evaluations_image_idx").on(t.imageId, t.tier),
+    index("image_evaluations_pending_idx").on(t.requestedAt).where(sql`${t.status} = 'pending'`),
+  ],
+);
+
+export const waiverStatus = pgEnum("waiver_status", ["requested", "approved", "rejected", "revoked"]);
+
+/** A time-boxed exception for one failing check. */
+export const waivers = pgTable(
+  "waivers",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    checkId: text("check_id").notNull(),
+    imageDigest: text("image_digest"),
+    tiers: jsonb("tiers").$type<("dev" | "test" | "stage" | "prod")[]>().notNull(),
+    reason: text("reason").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    status: waiverStatus("status").notNull().default("requested"),
+    requestedBy: text("requested_by").notNull(),
+    decidedBy: text("decided_by"),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    decisionNote: text("decision_note"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("waivers_project_idx").on(t.projectId, t.status)],
+);
+
+export const promotionOutcome = pgEnum("promotion_outcome", ["admitted", "blocked"]);
+
+/** Every attempt to move an image into a tier, admitted or blocked. */
+export const promotions = pgTable(
+  "promotions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    imageId: uuid("image_id")
+      .notNull()
+      .references(() => images.id, { onDelete: "cascade" }),
+    fromTier: environmentTier("from_tier"),
+    toTier: environmentTier("to_tier").notNull(),
+    outcome: promotionOutcome("outcome").notNull(),
+    blocking: jsonb("blocking").$type<string[]>().notNull().default([]),
+    checks: jsonb("checks").$type<unknown[]>().notNull().default([]),
+    actor: text("actor").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("promotions_image_idx").on(t.imageId, t.toTier)],
+);

@@ -3,6 +3,7 @@ import {
   type Connection,
   createAuthRepository,
   createClusterRepository,
+  createGatesRepository,
   createOAuthRepository,
   createRbacRepository,
   createRepository,
@@ -38,6 +39,7 @@ export async function createTestApp(
     repo: createRepository(conn.db),
     rbac,
     clusters: createClusterRepository(conn.db),
+    gates: createGatesRepository(conn.db),
     oauthRepo: createOAuthRepository(conn.db),
     ...extra,
     auth: {
