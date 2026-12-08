@@ -1,13 +1,46 @@
+import { CreateCostCenterInput, CreateOrgUnitInput, CreateProjectInput } from "@launchpad/core";
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { type ApiClient, type ApiResult, describeApiError } from "./api-client.js";
 import type { Skill } from "./skills.js";
 
+const INSTRUCTIONS = `Agentic Launchpad builds, checks and deploys apps inside your organization's policies.
+It works with any language or runtime: anything that runs in a container.
+
+Typical flow:
+1. Call whoami to see who you act as. You only get that developer's permissions.
+2. Call list_skills and load the "launchpad-workflow" skill for the full process, or "onboard-existing-app" when the code already exists.
+3. Find the team with list_org_units (kind "team") and a cost center with list_cost_centers.
+   On a new install these may be empty: an org admin can create them with create_org_unit
+   (company, then departments, then teams) and create_cost_center. Ask the user for real names first.
+4. Create the project with create_project. It gets dev, test, stage and prod environments.
+
+Never guess ids. Read them from the list tools. If a call is not allowed, tell the user which role they need instead of retrying.`;
+
+const UUID = z.string().uuid();
+
+function json(value: unknown): CallToolResult {
+  return { content: [{ type: "text", text: JSON.stringify(value, null, 2) }] };
+}
+
+function failure(text: string): CallToolResult {
+  return { isError: true, content: [{ type: "text", text }] };
+}
+
+function fromApi(result: ApiResult, ok: (body: unknown) => unknown = (b) => b): CallToolResult {
+  return result.status >= 200 && result.status < 300 ? json(ok(result.body)) : failure(describeApiError(result));
+}
+
+const items = (body: unknown) => (body as { items: unknown[] }).items;
+
 /**
- * Builds the Launchpad MCP server. This first cut exposes the org skill
- * library; build, deploy and promotion tools arrive as the REST API grows.
+ * Builds the Launchpad MCP server for one request. Tools that touch org data
+ * go through the REST API with the caller's token, so the API's RBAC checks
+ * and audit log apply to agents exactly as they do to people.
  */
-export function createMcpServer(skills: Skill[]): McpServer {
-  const server = new McpServer({ name: "agentic-launchpad", version: "0.0.0" });
+export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
+  const server = new McpServer({ name: "agentic-launchpad", version: "0.1.0" }, { instructions: INSTRUCTIONS });
   const byName = new Map(skills.map((skill) => [skill.name, skill]));
 
   server.registerTool(
@@ -17,14 +50,7 @@ export function createMcpServer(skills: Skill[]): McpServer {
       description: "Lists the org-approved skills an agent can load, with a one-line description of each.",
       annotations: { readOnlyHint: true },
     },
-    async () => ({
-      content: [
-        {
-          type: "text",
-          text: JSON.stringify(skills.map(({ name, description }) => ({ name, description }))),
-        },
-      ],
-    }),
+    async () => json(skills.map(({ name, description }) => ({ name, description }))),
   );
 
   server.registerTool(
@@ -37,10 +63,7 @@ export function createMcpServer(skills: Skill[]): McpServer {
     },
     async ({ name }) => {
       const skill = byName.get(name);
-      if (!skill) {
-        return { isError: true, content: [{ type: "text", text: `No skill named ${name}` }] };
-      }
-      return { content: [{ type: "text", text: skill.body }] };
+      return skill ? { content: [{ type: "text", text: skill.body }] } : failure(`No skill named ${name}`);
     },
   );
 
@@ -62,6 +85,120 @@ export function createMcpServer(skills: Skill[]): McpServer {
       if (!skill) throw new Error(`No skill named ${String(name)}`);
       return { contents: [{ uri: uri.href, mimeType: "text/markdown", text: skill.body }] };
     },
+  );
+
+  if (!api) return server;
+
+  server.registerTool(
+    "whoami",
+    {
+      title: "Who am I",
+      description:
+        "Shows the developer this agent acts for: email, name and IdP groups. Permissions come from their roles.",
+      annotations: { readOnlyHint: true },
+    },
+    async () => fromApi(await api.get("/api/v1/me")),
+  );
+
+  server.registerTool(
+    "list_org_units",
+    {
+      title: "List org units",
+      description:
+        'Lists the company, departments and teams with their ids and parent ids. Projects belong to a team (kind "team").',
+      inputSchema: {
+        kind: z.enum(["company", "department", "team"]).optional().describe("Only return units of this kind"),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ kind }) =>
+      fromApi(await api.get("/api/v1/org-units"), (body) => {
+        const units = items(body) as Array<{ kind: string }>;
+        return kind ? units.filter((u) => u.kind === kind) : units;
+      }),
+  );
+
+  server.registerTool(
+    "list_cost_centers",
+    {
+      title: "List cost centers",
+      description: "Lists cost centers by code. Every project is charged to one.",
+      annotations: { readOnlyHint: true },
+    },
+    async () => fromApi(await api.get("/api/v1/cost-centers"), items),
+  );
+
+  server.registerTool(
+    "create_org_unit",
+    {
+      title: "Create org unit",
+      description:
+        "Creates the company (no parent), a department (parent: company or department) or a team (parent: department). " +
+        "Needs the org admin role on the parent. Confirm names with the user first.",
+      inputSchema: {
+        kind: CreateOrgUnitInput.shape.kind,
+        slug: CreateOrgUnitInput.shape.slug.describe("Lowercase letters, digits and hyphens"),
+        name: CreateOrgUnitInput.shape.name,
+        parentId: UUID.optional().describe("Parent org unit id from list_org_units; omit only for the company"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    async (input) => fromApi(await api.post("/api/v1/org-units", input)),
+  );
+
+  server.registerTool(
+    "create_cost_center",
+    {
+      title: "Create cost center",
+      description: "Creates a cost center owned by an org unit. Projects are charged to it by code.",
+      inputSchema: {
+        code: CreateCostCenterInput.shape.code,
+        name: CreateCostCenterInput.shape.name,
+        ownerUnitId: UUID.describe("Owning org unit id from list_org_units"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    async (input) => fromApi(await api.post("/api/v1/cost-centers", input)),
+  );
+
+  server.registerTool(
+    "list_projects",
+    {
+      title: "List projects",
+      description: "Lists the projects this developer can read.",
+      annotations: { readOnlyHint: true },
+    },
+    async () => fromApi(await api.get("/api/v1/projects"), items),
+  );
+
+  server.registerTool(
+    "get_project",
+    {
+      title: "Get project",
+      description: "Returns one project with its dev, test, stage and prod environments.",
+      inputSchema: { projectId: UUID.describe("Project id from list_projects") },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ projectId }) => fromApi(await api.get(`/api/v1/projects/${projectId}`)),
+  );
+
+  server.registerTool(
+    "create_project",
+    {
+      title: "Create project",
+      description:
+        "Creates a project for an app in a team, charged to a cost center, with dev, test, stage and prod environments. " +
+        "Works for any language or runtime. Confirm the name, team and cost center with the user first.",
+      inputSchema: {
+        slug: CreateProjectInput.shape.slug.describe("Lowercase letters, digits and hyphens, for example orders-api"),
+        name: CreateProjectInput.shape.name.describe("Human-readable name"),
+        teamId: UUID.describe("Id of an org unit of kind team, from list_org_units"),
+        costCenter: CreateProjectInput.shape.costCenter.describe("Cost center code from list_cost_centers"),
+        repoUrl: CreateProjectInput.shape.repoUrl.describe("Source repository URL (GitHub, GitLab or Bitbucket)"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    async (input) => fromApi(await api.post("/api/v1/projects", input)),
   );
 
   return server;

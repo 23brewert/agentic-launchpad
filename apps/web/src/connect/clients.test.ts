@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CLIENTS, isPublicHttps } from "./clients.js";
 
-const info = { mcpUrl: "https://launchpad.example.com/mcp", serverName: "launchpad", oauth: false };
+const info = { mcpUrl: "https://launchpad.example.com/mcp", serverName: "launchpad", oauth: true };
 
 describe("connect instructions", () => {
   it("puts the server URL in every client's instructions", () => {
@@ -19,10 +19,12 @@ describe("connect instructions", () => {
     }
   });
 
-  it("adds a sign-in step only once OAuth is on", () => {
-    const codex = CLIENTS.find((c) => c.id === "codex")!;
-    expect(JSON.stringify(codex.blocks(info))).not.toContain("mcp login");
-    expect(JSON.stringify(codex.blocks({ ...info, oauth: true }))).toContain("codex mcp login launchpad");
+  it("tells every client how to sign in with OAuth", () => {
+    for (const client of CLIENTS) expect(JSON.stringify(client.blocks(info)), client.name).toContain("Approve");
+  });
+
+  it("never asks for a token or header in a snippet", () => {
+    for (const client of CLIENTS) expect(JSON.stringify(client.blocks(info))).not.toMatch(/lp_|Authorization|Bearer/);
   });
 
   it("never uses em dashes in copy", () => {

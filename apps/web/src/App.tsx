@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, ApiUnreachableError, api, type Me } from "./api.js";
 import { applyBranding, loadBranding } from "./branding.js";
 import { ConnectPage } from "./connect/ConnectPage.js";
+import { ApprovePage } from "./oauth/ApprovePage.js";
 import { SignIn } from "./SignIn.js";
 import { ErrorMessage } from "./StatusMessage.js";
 
@@ -150,7 +151,14 @@ export function App() {
           </button>
         </div>
       </header>
-      {session.kind === "signed-in" && (page === "/connect" ? <ConnectPage /> : <Projects />)}
+      {session.kind === "signed-in" &&
+        (window.location.pathname === "/approve-agent" ? (
+          <ApprovePage me={session.me} />
+        ) : page === "/connect" ? (
+          <ConnectPage />
+        ) : (
+          <Projects />
+        ))}
       {session.kind === "signed-out" && <SignIn productName={branding.productName} onSignedIn={refresh} />}
       {session.kind === "unreachable" && (
         <main className="shell-main">

@@ -7,15 +7,28 @@ import {
   CreateProjectInput,
   DEFAULT_BRANDING,
 } from "@launchpad/core";
-import { type Actor, DomainError, type RbacRepository, type Repository, type Resource } from "@launchpad/db";
+import {
+  type Actor,
+  DomainError,
+  type OAuthRepository,
+  type RbacRepository,
+  type Repository,
+  type Resource,
+} from "@launchpad/db";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { type AuthOptions, registerAuth } from "./auth/plugin.js";
+import { canonicalResource, registerOAuthServer } from "./oauth/server.js";
 import type { z } from "zod";
 
 export interface AppOptions {
   repo: Repository;
   rbac: RbacRepository;
-  auth: Omit<AuthOptions, "publicPaths">;
+  auth: Omit<AuthOptions, "publicPaths" | "oauthRepo" | "mcpResource">;
+  oauthRepo: OAuthRepository;
+  /** Accept https client_id URLs (Client ID Metadata Documents). Default true. */
+  oauthMetadataDocuments?: boolean;
+  /** Used to fetch client metadata documents; tests pass a stub. */
+  fetch?: typeof fetch;
   logger?: boolean;
   branding?: Branding;
   /** Public URL agents use to reach the MCP server. Defaults to /mcp on the app URL. */
@@ -65,7 +78,25 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     return reply.code(500).send({ error: "internal" });
   });
 
-  await registerAuth(app, { ...options.auth, publicPaths: ["/api/v1/branding"] });
+  const mcpUrl = options.mcpUrl ?? new URL("/mcp", options.auth.appUrl).href;
+  const mcpResource = canonicalResource(mcpUrl);
+  if (!mcpResource) throw new Error("LAUNCHPAD_MCP_URL must be an absolute URL");
+
+  await registerAuth(app, {
+    ...options.auth,
+    oauthRepo: options.oauthRepo,
+    mcpResource,
+    publicPaths: ["/api/v1/branding"],
+  });
+  await registerOAuthServer(app, {
+    oauthRepo: options.oauthRepo,
+    authRepo: options.auth.authRepo,
+    sealer: options.auth.sealer,
+    issuer: options.auth.appUrl,
+    mcpUrl,
+    metadataDocuments: options.oauthMetadataDocuments ?? true,
+    ...(options.fetch ? { fetch: options.fetch } : {}),
+  });
 
   app.get("/healthz", async () => ({ status: "ok" }));
 
@@ -74,8 +105,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   app.get("/api/v1/branding", async () => branding);
 
   // Signed-in users only: what the "Connect an agent" page needs to fill in client configs.
-  const mcpUrl = options.mcpUrl ?? new URL("/mcp", options.auth.appUrl).href;
-  app.get("/api/v1/connect", async () => ({ mcpUrl, serverName: "launchpad", oauth: false }));
+  app.get("/api/v1/connect", async () => ({ mcpUrl: mcpResource, serverName: "launchpad", oauth: true }));
 
   app.get("/api/v1/org-units", async () => ({ items: await repo.listOrgUnits() }));
   app.post("/api/v1/org-units", async (request, reply) => {

@@ -1,25 +1,9 @@
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { api } from "../api.js";
 import { ErrorMessage, WarningMessage } from "../StatusMessage.js";
+import { AgentsPanel } from "./AgentsPanel.js";
+import { CopyButton } from "./CopyButton.js";
 import { type Block, CLIENTS, type ConnectInfo, isPublicHttps } from "./clients.js";
-
-function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 2000);
-    return () => clearTimeout(timer);
-  }, [copied]);
-  return (
-    <button
-      type="button"
-      className="button button-small"
-      onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true))}
-    >
-      {copied ? "Copied" : "Copy"}
-    </button>
-  );
-}
 
 function BlockView({ block }: { block: Block }) {
   if (block.kind === "text") return <p className="connect-text">{block.text}</p>;
@@ -70,8 +54,8 @@ export function ConnectPage() {
     <main className="shell-main">
       <h1>Connect an agent</h1>
       <p className="shell-lead">
-        Agents use the Launchpad MCP server to read org policy, use skills and request deployments. Pick your client to see how
-        to add it.
+        Agents use the Launchpad MCP server to create projects, read org policy and use skills. They act as you, with your
+        roles. Pick your client below; it opens a browser for you to sign in and approve it. There are no tokens to copy.
       </p>
       {failed && <ErrorMessage title="Connection details could not be loaded." />}
       {info && (
@@ -83,11 +67,7 @@ export function ConnectPage() {
             </div>
             <CopyButton text={info.mcpUrl} />
           </section>
-          {!info.oauth && (
-            <WarningMessage title="Agent sign-in is not on yet.">
-              This server accepts agents without sign-in until OAuth support ships. Only expose it on a network you trust.
-            </WarningMessage>
-          )}
+          <AgentsPanel />
           <div className="connect">
             <div className="connect-tabs" role="tablist" aria-label="Agent clients" aria-orientation="vertical">
               {CLIENTS.map((c, i) => (
