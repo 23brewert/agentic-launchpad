@@ -1,0 +1,43 @@
+# Settings shared by the API and the MCP server. Nothing secret.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "launchpad.fullname" . }}
+  labels:
+    {{- include "launchpad.labels" . | nindent 4 }}
+data:
+  LAUNCHPAD_APP_URL: {{ include "launchpad.appUrl" . | quote }}
+  LAUNCHPAD_MCP_URL: {{ include "launchpad.mcpUrl" . | quote }}
+  LAUNCHPAD_COOKIE_SECURE: {{ .Values.auth.cookieSecure | quote }}
+  LAUNCHPAD_SESSION_HOURS: {{ .Values.auth.sessionHours | quote }}
+  LAUNCHPAD_LOCAL_LOGIN: {{ .Values.auth.localLogin | quote }}
+  LAUNCHPAD_OAUTH_METADATA_DOCUMENTS: {{ .Values.auth.oauthMetadataDocuments | quote }}
+  LAUNCHPAD_DEMO_DATA: {{ .Values.demoData | quote }}
+  {{- with .Values.auth.adminEmail }}
+  LAUNCHPAD_ADMIN_EMAIL: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.auth.adminGroup }}
+  LAUNCHPAD_ADMIN_GROUP: {{ . | quote }}
+  {{- end }}
+  {{- if .Values.oidc.issuer }}
+  OIDC_ISSUER: {{ .Values.oidc.issuer | quote }}
+  OIDC_CLIENT_ID: {{ required "oidc.clientId is required when oidc.issuer is set" .Values.oidc.clientId | quote }}
+  OIDC_SCOPES: {{ .Values.oidc.scopes | quote }}
+  OIDC_GROUPS_CLAIM: {{ .Values.oidc.groupsClaim | quote }}
+  {{- with .Values.oidc.redirectUri }}
+  OIDC_REDIRECT_URI: {{ . | quote }}
+  {{- end }}
+  {{- end }}
+  {{- if .Values.gitops.repository }}
+  LAUNCHPAD_GITOPS_REPOSITORY: {{ .Values.gitops.repository | quote }}
+  LAUNCHPAD_GITOPS_BRANCH: {{ .Values.gitops.branch | quote }}
+  {{- with .Values.gitops.apiUrl }}
+  LAUNCHPAD_GITOPS_API_URL: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.gitops.fleetRepoUrl }}
+  LAUNCHPAD_GITOPS_FLEET_REPO_URL: {{ . | quote }}
+  {{- end }}
+  {{- end }}
+  {{- with .Values.catalogImages }}
+  LAUNCHPAD_CATALOG_IMAGES: {{ toJson . | quote }}
+  {{- end }}

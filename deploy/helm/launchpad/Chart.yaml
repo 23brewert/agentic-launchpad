@@ -1,0 +1,19 @@
+apiVersion: v2
+name: launchpad
+description: Agentic Launchpad control plane (API, gate worker, MCP server and web portal) for RKE2 or any Kubernetes cluster.
+type: application
+# The chart version follows the release it ships with. Bump both with the root package.json version.
+version: 0.1.0
+# Default image tag for every component.
+appVersion: "0.1.0"
+kubeVersion: ">=1.33.0-0"
+home: https://github.com/23brewert/agentic-launchpad
+sources:
+  - https://github.com/23brewert/agentic-launchpad
+keywords:
+  - platform
+  - gitops
+  - mcp
+  - rke2
+annotations:
+  artifacthub.io/license: Apache-2.0

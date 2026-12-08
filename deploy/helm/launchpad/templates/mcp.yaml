@@ -1,0 +1,68 @@
+{{- if .Values.mcp.enabled }}
+{{- $c := dict "root" $ "component" "mcp-server" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "launchpad.componentName" $c }}
+  labels:
+    {{- include "launchpad.componentLabels" $c | nindent 4 }}
+spec:
+  replicas: {{ .Values.mcp.replicas }}
+  selector:
+    matchLabels:
+      {{- include "launchpad.selectorLabels" $c | nindent 6 }}
+  template:
+    metadata:
+      {{- include "launchpad.podMetadata" $c | nindent 6 }}
+    spec:
+      {{- include "launchpad.podSpec" $c | nindent 6 }}
+      containers:
+        - name: mcp-server
+          image: {{ include "launchpad.image" (merge (dict "image" .Values.mcp.image) $c) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8081
+          env:
+            - name: MCP_PORT
+              value: "8081"
+            - name: LAUNCHPAD_APP_URL
+              value: {{ include "launchpad.appUrl" . | quote }}
+            - name: LAUNCHPAD_MCP_URL
+              value: {{ include "launchpad.mcpUrl" . | quote }}
+            # Calls the API inside the cluster with each agent's token.
+            - name: LAUNCHPAD_API_URL
+              value: {{ printf "http://%s:8080" (include "launchpad.componentName" (dict "root" $ "component" "api")) | quote }}
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.mcp.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "launchpad.componentName" $c }}
+  labels:
+    {{- include "launchpad.componentLabels" $c | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "launchpad.selectorLabels" $c | nindent 4 }}
+  ports:
+    - name: http
+      port: 8081
+      targetPort: http
+{{- end }}

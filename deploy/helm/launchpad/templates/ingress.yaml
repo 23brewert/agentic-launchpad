@@ -1,0 +1,51 @@
+{{- if .Values.ingress.enabled }}
+{{- $api := include "launchpad.componentName" (dict "root" $ "component" "api") }}
+{{- $mcp := include "launchpad.componentName" (dict "root" $ "component" "mcp-server") }}
+{{- $web := include "launchpad.componentName" (dict "root" $ "component" "web") }}
+{{- /* Path prefix to service and port. The portal, API and MCP server share one host. */}}
+{{- $routes := list
+  (list "/api" $api 8080)
+  (list "/auth" $api 8080)
+  (list "/oauth" $api 8080)
+  (list "/.well-known/oauth-authorization-server" $api 8080)
+}}
+{{- if .Values.mcp.enabled }}
+{{- $routes = concat $routes (list (list "/mcp" $mcp 8081) (list "/.well-known/oauth-protected-resource" $mcp 8081)) }}
+{{- end }}
+{{- if .Values.web.enabled }}
+{{- $routes = append $routes (list "/" $web 8080) }}
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "launchpad.fullname" . }}
+  labels:
+    {{- include "launchpad.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    {{- range required "ingress.hosts needs at least one host" .Values.ingress.hosts }}
+    - host: {{ . | quote }}
+      http:
+        paths:
+          {{- range $routes }}
+          - path: {{ index . 0 }}
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ index . 1 }}
+                port:
+                  number: {{ index . 2 }}
+          {{- end }}
+    {{- end }}
+{{- end }}

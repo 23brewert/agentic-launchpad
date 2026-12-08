@@ -25,6 +25,8 @@ Fix bugs on `main` first. If a fix is needed on `rc` or `stable` before the next
 
 The version is the `version` field in the root `package.json`. Bump it on `main` when a new release line starts. Releasing to `stable` fails if the tag `vX.Y.Z` already exists, which catches a missed bump.
 
+Bump `version` and `appVersion` in `deploy/helm/launchpad/Chart.yaml` in the same commit. The chart's images default to `appVersion`, and the Helm chart check fails when it differs from `package.json`.
+
 ## Branch protection (repository settings)
 
 Also enable **Settings > Actions > General > Allow GitHub Actions to create and approve pull requests** so the Promote workflow can open pull requests.

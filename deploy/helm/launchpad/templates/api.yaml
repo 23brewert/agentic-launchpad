@@ -1,0 +1,109 @@
+{{- $c := dict "root" $ "component" "api" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "launchpad.componentName" $c }}
+  labels:
+    {{- include "launchpad.componentLabels" $c | nindent 4 }}
+spec:
+  replicas: {{ .Values.api.replicas }}
+  selector:
+    matchLabels:
+      {{- include "launchpad.selectorLabels" $c | nindent 6 }}
+  template:
+    metadata:
+      {{- include "launchpad.podMetadata" (merge (dict "annotations" (dict "checksum/config" (include (print $.Template.BasePath "/configmap.yaml") . | sha256sum))) $c) | nindent 6 }}
+    spec:
+      {{- include "launchpad.podSpec" $c | nindent 6 }}
+      containers:
+        - name: api
+          image: {{ include "launchpad.image" (merge (dict "image" .Values.api.image) $c) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: {{ include "launchpad.fullname" . }}
+          env:
+            - name: HOST
+              value: 0.0.0.0
+            - name: PORT
+              value: "8080"
+            {{- include "launchpad.databaseEnv" . | nindent 12 }}
+            - name: LAUNCHPAD_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "secrets.secretKey.name is required" .Values.secrets.secretKey.name }}
+                  key: {{ .Values.secrets.secretKey.key }}
+            {{- with .Values.secrets.adminPassword.name }}
+            - name: LAUNCHPAD_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . }}
+                  key: {{ $.Values.secrets.adminPassword.key }}
+            {{- end }}
+            {{- with .Values.secrets.oidc.name }}
+            - name: OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . }}
+                  key: {{ $.Values.secrets.oidc.key }}
+            {{- end }}
+            {{- if .Values.secrets.gitops.name }}
+            - name: LAUNCHPAD_GITOPS_TOKEN_FILE
+              value: /var/run/secrets/launchpad/gitops/token
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.api.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- if .Values.secrets.gitops.name }}
+            - name: gitops-token
+              mountPath: /var/run/secrets/launchpad/gitops
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        {{- with .Values.secrets.gitops.name }}
+        - name: gitops-token
+          secret:
+            secretName: {{ . }}
+            items:
+              - key: {{ $.Values.secrets.gitops.key }}
+                path: token
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "launchpad.componentName" $c }}
+  labels:
+    {{- include "launchpad.componentLabels" $c | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "launchpad.selectorLabels" $c | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

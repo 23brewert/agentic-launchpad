@@ -1,0 +1,66 @@
+{{- if .Values.worker.enabled }}
+{{- $c := dict "root" $ "component" "gate-worker" }}
+{{- if not .Values.worker.existingConfigMap }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "launchpad.componentName" $c }}
+  labels:
+    {{- include "launchpad.componentLabels" $c | nindent 4 }}
+data:
+  verifier.json: |
+    {{- toPrettyJson .Values.worker.verifierConfig | nindent 4 }}
+---
+{{- end }}
+# Drains queued image evaluations. It has no HTTP endpoint, so it has no probes;
+# a crashed worker restarts and the queue (SKIP LOCKED) hands its work to another.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "launchpad.componentName" $c }}
+  labels:
+    {{- include "launchpad.componentLabels" $c | nindent 4 }}
+spec:
+  replicas: {{ .Values.worker.replicas }}
+  selector:
+    matchLabels:
+      {{- include "launchpad.selectorLabels" $c | nindent 6 }}
+  template:
+    metadata:
+      {{- include "launchpad.podMetadata" (merge (dict "annotations" (dict "checksum/verifier" (toJson .Values.worker.verifierConfig | sha256sum))) $c) | nindent 6 }}
+    spec:
+      {{- include "launchpad.podSpec" $c | nindent 6 }}
+      terminationGracePeriodSeconds: 120
+      containers:
+        - name: worker
+          image: {{ include "launchpad.image" (merge (dict "image" .Values.worker.image) $c) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          env:
+            {{- include "launchpad.databaseEnv" . | nindent 12 }}
+            - name: LAUNCHPAD_VERIFIER_CONFIG
+              value: /etc/launchpad/verifier/verifier.json
+            - name: LAUNCHPAD_GATE_POLL_SECONDS
+              value: {{ .Values.worker.pollSeconds | quote }}
+          resources:
+            {{- toYaml .Values.worker.resources | nindent 12 }}
+          volumeMounts:
+            - name: verifier
+              mountPath: /etc/launchpad/verifier
+              readOnly: true
+            - name: home
+              mountPath: /home/launchpad
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: verifier
+          configMap:
+            name: {{ .Values.worker.existingConfigMap | default (include "launchpad.componentName" $c) }}
+        - name: home
+          emptyDir:
+            sizeLimit: {{ .Values.worker.cacheSizeLimit }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: 2Gi
+{{- end }}

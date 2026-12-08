@@ -1,0 +1,136 @@
+{{/* Chart name. */}}
+{{- define "launchpad.name" -}}
+{{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/* Release full name, used as the prefix of every object. */}}
+{{- define "launchpad.fullname" -}}
+{{- if .Values.fullnameOverride }}
+{{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" }}
+{{- else }}
+{{- $name := default .Chart.Name .Values.nameOverride }}
+{{- if contains $name .Release.Name }}
+{{- .Release.Name | trunc 63 | trimSuffix "-" }}
+{{- else }}
+{{- printf "%s-%s" .Release.Name $name | trunc 63 | trimSuffix "-" }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/* Labels on every object. */}}
+{{- define "launchpad.labels" -}}
+helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
+app.kubernetes.io/name: {{ include "launchpad.name" . }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+app.kubernetes.io/part-of: launchpad
+{{- end }}
+
+{{/* Selector labels for one component. Call with (dict "root" $ "component" "api"). */}}
+{{- define "launchpad.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "launchpad.name" .root }}
+app.kubernetes.io/instance: {{ .root.Release.Name }}
+app.kubernetes.io/component: {{ .component }}
+{{- end }}
+
+{{/* All labels for one component. */}}
+{{- define "launchpad.componentLabels" -}}
+{{ include "launchpad.labels" .root }}
+app.kubernetes.io/component: {{ .component }}
+{{- end }}
+
+{{/* Object name for one component. */}}
+{{- define "launchpad.componentName" -}}
+{{- printf "%s-%s" (include "launchpad.fullname" .root) .component | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/* Image reference for one component. Call with (dict "root" $ "component" "api" "image" .Values.api.image). */}}
+{{- define "launchpad.image" -}}
+{{- $g := .root.Values.image -}}
+{{- $i := .image | default dict -}}
+{{- $repo := get $i "repository" | default (printf "%s/%s/%s" $g.registry $g.repositoryPrefix .component) -}}
+{{- with get $i "digest" -}}
+{{- printf "%s@%s" $repo . -}}
+{{- else -}}
+{{- printf "%s:%s" $repo (get $i "tag" | default $g.tag | default $.root.Chart.AppVersion) -}}
+{{- end -}}
+{{- end }}
+
+{{- define "launchpad.serviceAccountName" -}}
+{{- if .Values.serviceAccount.create }}
+{{- default (include "launchpad.fullname" .) .Values.serviceAccount.name }}
+{{- else }}
+{{- default "default" .Values.serviceAccount.name }}
+{{- end }}
+{{- end }}
+
+{{- define "launchpad.appUrl" -}}
+{{- required "appUrl is required, for example https://launchpad.example.com" .Values.appUrl | trimSuffix "/" -}}
+{{- end }}
+
+{{- define "launchpad.mcpUrl" -}}
+{{- .Values.mcpUrl | default (printf "%s/mcp" (include "launchpad.appUrl" .)) -}}
+{{- end }}
+
+{{/* Pod settings shared by every component. Call with (dict "root" $ "component" "api"). */}}
+{{- define "launchpad.podSpec" -}}
+serviceAccountName: {{ include "launchpad.serviceAccountName" .root }}
+automountServiceAccountToken: false
+enableServiceLinks: false
+securityContext:
+  {{- toYaml .root.Values.podSecurityContext | nindent 2 }}
+{{- with .root.Values.imagePullSecrets }}
+imagePullSecrets:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with .root.Values.priorityClassName }}
+priorityClassName: {{ . }}
+{{- end }}
+{{- with .root.Values.nodeSelector }}
+nodeSelector:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with .root.Values.tolerations }}
+tolerations:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with .root.Values.affinity }}
+affinity:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- if .root.Values.topologySpreadConstraints }}
+topologySpreadConstraints:
+  {{- range .root.Values.topologySpreadConstraints }}
+  - {{ toYaml . | nindent 4 | trim }}
+    labelSelector:
+      matchLabels:
+        {{- include "launchpad.selectorLabels" $ | nindent 8 }}
+  {{- end }}
+{{- end }}
+{{- end }}
+
+{{/* Pod template metadata. Call with (dict "root" $ "component" "api" "annotations" dict). */}}
+{{- define "launchpad.podMetadata" -}}
+labels:
+  {{- include "launchpad.selectorLabels" . | nindent 2 }}
+  {{- with .root.Values.podLabels }}
+  {{- toYaml . | nindent 2 }}
+  {{- end }}
+{{- $annotations := merge (deepCopy (get . "annotations" | default dict)) .root.Values.podAnnotations }}
+{{- with $annotations }}
+annotations:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end }}
+
+{{/* Environment shared by the API and the gate worker. */}}
+{{- define "launchpad.databaseEnv" -}}
+- name: DATABASE_URL
+  valueFrom:
+    secretKeyRef:
+      name: {{ required "secrets.database.name is required" .Values.secrets.database.name }}
+      key: {{ .Values.secrets.database.key }}
+- name: LAUNCHPAD_GATE_EVIDENCE_MAX_AGE_HOURS
+  value: {{ .Values.gates.evidenceMaxAgeHours | quote }}
+{{- end }}
