@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import {
   type Connection,
   createAuthRepository,
+  createGatesRepository,
   createOAuthRepository,
   createRbacRepository,
   createRepository,
@@ -38,6 +39,7 @@ export async function createTestApp(
     repo: createRepository(conn.db),
     rbac,
     settings: createSettingsRepository(conn.db),
+    gates: createGatesRepository(conn.db),
     oauthRepo: createOAuthRepository(conn.db),
     ...extra,
     auth: {

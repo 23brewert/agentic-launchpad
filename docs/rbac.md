@@ -15,9 +15,9 @@ Scopes inherit downward: global covers everything, a company covers its departme
 | Role value | Who it is for | Allowed actions |
 | --- | --- | --- |
 | `platform_admin` | Runs Launchpad. Global scope only. | All actions |
-| `security_admin` | Security team | `project.read`, `waiver.manage`, `audit.read` |
-| `org_unit_admin` | Head of a department or team | `org.manage`, `cost_center.manage`, `project.create`, `project.read`, `project.update`, `role_binding.manage` |
-| `project_maintainer` | Owns a project | `project.read`, `project.update`, `project.deploy`, `promotion.approve` |
+| `security_admin` | Security team | `project.read`, `waiver.manage`, `threshold.manage`, `base_image.manage`, `audit.read` |
+| `org_unit_admin` | Head of a department or team | `org.manage`, `cost_center.manage`, `project.create`, `project.read`, `project.update`, `threshold.manage`, `role_binding.manage` |
+| `project_maintainer` | Owns a project | `project.read`, `project.update`, `project.deploy`, `promotion.approve`, `threshold.manage` |
 | `developer` | Works on a project | `project.read`, `project.deploy` |
 | `approver` | Signs off promotions | `project.read`, `promotion.approve`, `waiver.manage` |
 | `viewer` | Read only | `project.read`, `audit.read` |
@@ -31,15 +31,17 @@ Scopes inherit downward: global covers everything, a company covers its departme
 | `org.manage` | `PUT /api/v1/admin/upgrade-policy` | The company |
 | `cost_center.manage` | `POST /api/v1/cost-centers` | The owning unit |
 | `project.create` | `POST /api/v1/projects` | The team |
-| `project.read` | `GET /api/v1/projects`, `GET /api/v1/projects/:id`, `GET /api/v1/projects/:id/role-bindings` | The project (the list shows only readable projects) |
+| `project.read` | `GET /api/v1/projects`, `GET /api/v1/projects/:id`, `GET /api/v1/projects/:id/role-bindings`, image, gate, threshold and waiver reads | The project (the list shows only readable projects) |
 | `project.update` | Project changes (coming) | The project |
-| `project.deploy` | Deployments (coming) | The project |
-| `promotion.approve` | Promotion approvals (coming) | The project |
-| `waiver.manage` | Gate waivers (coming) | The project |
+| `project.deploy` | Image registration, re-verification, promotion to dev, test and stage, waiver requests | The project |
+| `promotion.approve` | `POST /api/v1/projects/:id/promotions` to prod | The project |
+| `waiver.manage` | Waiver approve, reject, revoke (never your own request) | The project |
+| `threshold.manage` | `PUT` thresholds on the company, a team or a project | That org unit or project |
+| `base_image.manage` | `POST`, `PUT`, `DELETE /api/v1/admin/base-images` | Global |
 | `role_binding.manage` | `GET`, `POST`, `DELETE /api/v1/role-bindings` | The binding's scope (listing needs global) |
 | `audit.read` | `GET /api/v1/audit` | The company |
 
-Listing org units and cost centers is open to any signed-in user, so pickers can show the org tree. `GET /api/v1/admin/upgrade-policy` and `GET /api/v1/admin/registry-mirrors` are also open to any signed-in user, so agents and build templates can follow them. `GET /api/v1/me/bindings` returns the caller's own bindings (direct and through groups), so the portal shows only what they can use.
+Listing org units, cost centers and the base image allowlist is open to any signed-in user, so pickers can show the org tree and builds can pick an approved base. `GET /api/v1/me/bindings` returns the caller's own bindings (direct and through groups), so the portal shows only what they can use. `GET /api/v1/admin/upgrade-policy` and `GET /api/v1/admin/registry-mirrors` are also open to any signed-in user, so agents and build templates can follow them.
 
 ## Binding fields
 

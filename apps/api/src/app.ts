@@ -10,6 +10,7 @@ import {
 import {
   type Actor,
   DomainError,
+  type GatesRepository,
   type OAuthRepository,
   type RbacRepository,
   type Repository,
@@ -18,6 +19,8 @@ import {
 } from "@launchpad/db";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { type AuthOptions, registerAuth } from "./auth/plugin.js";
+import { registerGateRoutes } from "./gates/routes.js";
+import { createGateService } from "./gates/service.js";
 import { canonicalResource, registerOAuthServer } from "./oauth/server.js";
 import { registerPortalRoutes } from "./portal-routes.js";
 import { effectiveBranding, registerSettingsRoutes } from "./settings-routes.js";
@@ -37,6 +40,10 @@ export interface AppOptions {
   branding?: Branding;
   /** Public URL agents use to reach the MCP server. Defaults to /mcp on the app URL. */
   mcpUrl?: string;
+  /** Image gates: registration, results, promotions, waivers, thresholds and the base image allowlist. */
+  gates?: GatesRepository;
+  /** Evidence older than this is collected again before a promotion. Default 24 hours. */
+  evidenceMaxAgeHours?: number;
 }
 
 function actorOf(request: FastifyRequest): Actor {
@@ -180,6 +187,12 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     return reply.code(204).send();
   });
 
+  if (options.gates) {
+    const service = createGateService(options.gates, {
+      evidenceMaxAgeMs: (options.evidenceMaxAgeHours ?? 24) * 3_600_000,
+    });
+    registerGateRoutes(app, { repo, gates: options.gates, service, authorize, actorOf });
+  }
   registerPortalRoutes(app, { repo, rbac, authorize, actorOf });
   registerSettingsRoutes(app, { repo, settings: options.settings, envBranding: branding, authorize, actorOf });
 
