@@ -1,0 +1,114 @@
+import {
+  type EnvironmentTier,
+  evaluateGate,
+  type GateResult,
+  ImageEvidence,
+  type MergeResult,
+  mergeThresholds,
+  RECOMMENDED_COMPANY_THRESHOLDS,
+  type ThresholdLayer,
+  type ThresholdLevel,
+} from "@launchpad/core";
+import { type Actor, type GatesRepository, type ImageRow, toBaseImageRule, toWaiver } from "@launchpad/db";
+
+/** Collects evidence for a digest-pinned image; @launchpad/verifier in production. */
+export type EvidenceCollector = (ref: string) => Promise<{ evidence: ImageEvidence; warnings: string[] }>;
+
+export interface GateServiceOptions {
+  /** Evidence older than this is collected again before a promotion. */
+  evidenceMaxAgeMs: number;
+  now?: () => Date;
+}
+
+const SYSTEM: Actor = { type: "system", id: "gate-worker" };
+const MAX_ATTEMPTS = 3;
+
+export function createGateService(gates: GatesRepository, options: GateServiceOptions) {
+  const now = options.now ?? (() => new Date());
+
+  /** Stored layers, with the recommended company layer until an admin sets one. */
+  async function layers(projectId: string): Promise<Partial<Record<ThresholdLevel, ThresholdLayer>>> {
+    const stored = await gates.layersForProject(projectId);
+    return { company: RECOMMENDED_COMPANY_THRESHOLDS, ...stored };
+  }
+
+  async function effectiveThresholds(projectId: string): Promise<MergeResult & { layers: Partial<Record<ThresholdLevel, ThresholdLayer>> }> {
+    const all = await layers(projectId);
+    return { ...mergeThresholds(all), layers: all };
+  }
+
+  function evidenceOf(image: ImageRow): ImageEvidence | undefined {
+    if (!image.evidence) return undefined;
+    const parsed = ImageEvidence.safeParse(image.evidence);
+    return parsed.success ? parsed.data : undefined;
+  }
+
+  function isFresh(image: ImageRow): boolean {
+    return !!image.evidenceAt && now().getTime() - image.evidenceAt.getTime() <= options.evidenceMaxAgeMs;
+  }
+
+  /** Evaluates stored evidence against today's thresholds, allowlist and waivers. */
+  async function evaluate(
+    image: ImageRow,
+    tier: EnvironmentTier,
+  ): Promise<{ result: GateResult; thresholds: MergeResult["effective"] } | undefined> {
+    const evidence = evidenceOf(image);
+    if (!evidence) return undefined;
+    const [{ effective }, rules, waivers] = await Promise.all([
+      effectiveThresholds(image.projectId),
+      gates.listBaseImageRules(),
+      gates.listWaivers(image.projectId),
+    ]);
+    const result = evaluateGate({
+      evidence,
+      tier,
+      thresholds: effective,
+      baseImageRules: rules.map(toBaseImageRule),
+      waivers: waivers.map(toWaiver),
+      now: now(),
+    });
+    return { result, thresholds: effective };
+  }
+
+  /**
+   * Runs one queued evaluation: collect fresh evidence, evaluate, store. A dev
+   * evaluation of an image that is not yet anywhere also decides its admission
+   * to dev. Returns false when the queue is empty.
+   */
+  async function runNext(collect: EvidenceCollector, log: (msg: string) => void = () => {}): Promise<boolean> {
+    const job = await gates.claimEvaluation();
+    if (!job) return false;
+    const image = await gates.getImage(job.imageId);
+    if (!image) {
+      await gates.failEvaluation(job.id, "image no longer exists", false);
+      return true;
+    }
+    try {
+      const { evidence, warnings } = await collect(image.ref);
+      for (const warning of warnings) log(`${image.digest}: ${warning}`);
+      await gates.saveEvidence(image.id, evidence, now());
+      const evaluated = (await evaluate({ ...image, evidence, evidenceAt: now() }, job.tier))!;
+      await gates.completeEvaluation(job.id, evaluated.result, evaluated.thresholds);
+      if (job.tier === "dev" && (await gates.currentTier(image.id)) === undefined) {
+        await gates.recordPromotion(SYSTEM, {
+          imageId: image.id,
+          projectId: image.projectId,
+          fromTier: null,
+          toTier: "dev",
+          outcome: evaluated.result.verdict === "pass" ? "admitted" : "blocked",
+          blocking: evaluated.result.blocking,
+          checks: evaluated.result.checks,
+        });
+      }
+    } catch (error) {
+      const message = (error as Error).message;
+      log(`evaluation ${job.id} failed: ${message}`);
+      await gates.failEvaluation(job.id, message, job.attempts < MAX_ATTEMPTS);
+    }
+    return true;
+  }
+
+  return { layers, effectiveThresholds, evaluate, isFresh, runNext };
+}
+
+export type GateService = ReturnType<typeof createGateService>;

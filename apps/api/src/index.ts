@@ -1,5 +1,11 @@
 import { brandingFromEnv } from "@launchpad/core";
-import { connect, createAuthRepository, createRbacRepository, createRepository } from "@launchpad/db";
+import {
+  connect,
+  createAuthRepository,
+  createGatesRepository,
+  createRbacRepository,
+  createRepository,
+} from "@launchpad/db";
 import { buildApp } from "./app.js";
 import { Sealer } from "./auth/crypto.js";
 import { OidcProvider } from "./auth/oidc.js";
@@ -51,6 +57,8 @@ const app = await buildApp({
   logger: true,
   repo: createRepository(db),
   rbac,
+  gates: createGatesRepository(db),
+  evidenceMaxAgeHours: Number(env.LAUNCHPAD_GATE_EVIDENCE_MAX_AGE_HOURS ?? 24),
   branding: brandingFromEnv(env),
   ...(env.LAUNCHPAD_MCP_URL ? { mcpUrl: env.LAUNCHPAD_MCP_URL } : {}),
   auth: {
