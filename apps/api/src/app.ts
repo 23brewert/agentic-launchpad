@@ -19,6 +19,7 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import { type AuthOptions, registerAuth } from "./auth/plugin.js";
 import { registerGateRoutes } from "./gates/routes.js";
 import { createGateService } from "./gates/service.js";
+import { registerPortalRoutes } from "./portal-routes.js";
 import type { z } from "zod";
 
 export interface AppOptions {
@@ -165,6 +166,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     });
     registerGateRoutes(app, { repo, gates: options.gates, service, authorize, actorOf });
   }
+  registerPortalRoutes(app, { repo, rbac, authorize, actorOf });
 
   return app;
 }

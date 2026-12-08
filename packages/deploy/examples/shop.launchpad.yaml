@@ -1,0 +1,43 @@
+# Example launchpad.yaml: a web front end and an API with PostgreSQL, Redis
+# and a bucket. Images are repositories only; the platform pins the digest
+# that passed the gates for each environment.
+apiVersion: launchpad/v1alpha1
+kind: App
+metadata:
+  name: shop
+services:
+  - name: web
+    image: ghcr.io/example/shop-web
+    port: 8080
+    healthCheck:
+      path: /healthz
+    ingress:
+      path: /
+    uses: [api-cache]
+    env:
+      LOG_LEVEL: info
+  - name: api
+    image: ghcr.io/example/shop-api
+    port: 9000
+    replicas:
+      dev: 1
+      prod: 3
+    resources:
+      cpu: 500m
+      memory: 512Mi
+    healthCheck:
+      path: /ready
+    uses: [orders-db, api-cache, uploads]
+dependencies:
+  - name: orders-db
+    kind: postgres
+    storage:
+      dev: 2Gi
+      prod: 50Gi
+  - name: api-cache
+    kind: redis
+  - name: uploads
+    kind: bucket
+egress:
+  - cidr: 203.0.113.0/24
+    ports: [443]

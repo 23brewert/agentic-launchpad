@@ -1,0 +1,90 @@
+import type { EnvironmentTier } from "@launchpad/core";
+import type { CatalogKind } from "./spec.js";
+
+/** A Kubernetes object as plain data, ready to serialize to YAML. */
+export interface K8sObject {
+  apiVersion: string;
+  kind: string;
+  metadata: {
+    name: string;
+    namespace?: string;
+    labels?: Record<string, string>;
+    annotations?: Record<string, string>;
+  };
+  [field: string]: unknown;
+}
+
+/** Namespace-level limits. Org admins set these per tier (company, team, project). */
+export interface EnvironmentQuota {
+  /** Sum of CPU requests and limits allowed in the namespace. */
+  cpu: string;
+  memory: string;
+  /** Total persistent volume storage requested in the namespace. */
+  storage: string;
+  pods: number;
+  persistentVolumeClaims: number;
+}
+
+export const DEFAULT_QUOTAS: Record<EnvironmentTier, EnvironmentQuota> = {
+  dev: { cpu: "4", memory: "8Gi", storage: "50Gi", pods: 30, persistentVolumeClaims: 10 },
+  test: { cpu: "4", memory: "8Gi", storage: "50Gi", pods: 30, persistentVolumeClaims: 10 },
+  stage: { cpu: "8", memory: "16Gi", storage: "200Gi", pods: 60, persistentVolumeClaims: 30 },
+  prod: { cpu: "16", memory: "32Gi", storage: "500Gi", pods: 120, persistentVolumeClaims: 30 },
+};
+
+/**
+ * Catalog instance counts by tier: a single persistent pod in dev and test, a
+ * replicated set in stage and prod. Admins can override these per org.
+ */
+export const DEFAULT_CATALOG_REPLICAS: Record<EnvironmentTier, number> = {
+  dev: 1,
+  test: 1,
+  stage: 3,
+  prod: 3,
+};
+
+/** Namespaces where the catalog operators run; they must reach the instances they manage. */
+export const DEFAULT_OPERATOR_NAMESPACES: Record<CatalogKind, string> = {
+  postgres: "cnpg-system",
+  redis: "redis-operator",
+  bucket: "minio-operator",
+};
+
+/** Everything the renderer needs besides the spec. The platform fills this in. */
+export interface RenderContext {
+  /** Project slug, a DNS label. */
+  project: string;
+  tier: EnvironmentTier;
+  /** Owning team and cost center, copied onto every object for cost and usage reports. */
+  team?: string;
+  costCenter?: string;
+  /**
+   * The image each service runs in this environment, pinned by digest, for
+   * example ghcr.io/acme/web@sha256:... The gates decide these, not the agent.
+   */
+  images: Record<string, string>;
+  /** Base domain for ingress hosts on the target cluster, for example apps.example.internal. */
+  baseDomain: string;
+  ingressClassName?: string;
+  /** cert-manager ClusterIssuer for ingress TLS. TLS is skipped when unset. */
+  tlsClusterIssuer?: string;
+  /** Namespace of the ingress controller, allowed through the network policy. */
+  ingressControllerNamespace?: string;
+  quota?: EnvironmentQuota;
+  catalogReplicas?: Partial<Record<EnvironmentTier, number>>;
+  operatorNamespaces?: Partial<Record<CatalogKind, string>>;
+  /**
+   * Images the org's allowlist approves for catalog services, keyed by kind and
+   * then by major version ("default" when the spec names none). PostgreSQL and
+   * buckets fall back to the operator's default image; Redis has none.
+   */
+  catalogImages?: Partial<Record<CatalogKind | "redis-sentinel", Record<string, string>>>;
+  storageClassName?: string;
+}
+
+export class RenderError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RenderError";
+  }
+}

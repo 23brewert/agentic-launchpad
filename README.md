@@ -22,6 +22,7 @@ See [docs/architecture.md](docs/architecture.md) for the design and roadmap, and
 | `packages/db` | PostgreSQL schema, migrations (Drizzle) and repository: org tree, cost centers, projects, environments, audit log. |
 | `packages/ui` | Design tokens from the Launchpad UI kit: CSS variables (light and dark) and typed TS. |
 | `packages/core` | Shared types and Zod schemas: projects, environments, roles, thresholds. |
+| `packages/deploy` | `launchpad.yaml` schema, Kubernetes and service catalog rendering per environment, Fleet GitOps output. See [docs/deploy.md](docs/deploy.md). |
 | `agents/cluster-agent` | Go agent that will run in each managed cluster. |
 | `skills/` | Org skills in `SKILL.md` format, served to agents. |
 | `docs/` | Architecture and design notes. |
@@ -61,11 +62,17 @@ If your IdP uses a certificate from a private CA, Node must trust it. Either put
 
 Every API call is checked against role bindings. A role is granted to a user or an IdP group at a scope (global, an org unit, or a project) and applies to everything beneath it. Roles: platform admin, security admin, org unit admin, project maintainer, developer, approver and viewer; see [docs/rbac.md](docs/rbac.md) for each role's permissions, binding fields and an authentik group example. Denied calls return 403 and are written to the audit log.
 
-The local admin is a global platform admin. Set `LAUNCHPAD_ADMIN_GROUP` to make members of an IdP group platform admins too. Manage bindings at `/api/v1/role-bindings`.
+The local admin is a global platform admin. Set `LAUNCHPAD_ADMIN_GROUP` to make members of an IdP group platform admins too. Manage bindings on the portal's Access page, or at `/api/v1/role-bindings`.
+
+The portal has screens for the organization tree (departments, teams, cost centers), projects with their four environments, and access. On an empty install, `LAUNCHPAD_DEMO_DATA=true` (the default in `.env.example`) adds an example company, teams, projects and group bindings so every screen has content. It does nothing once a company exists; set it to `false` for real installs.
 
 ## Connecting agents
 
 Signed-in users find setup steps for Claude Code, the Claude app, ChatGPT, Codex CLI, VS Code, Cursor and Gemini CLI under Connect an agent in the portal. The page shows the MCP server URL from `LAUNCHPAD_MCP_URL`, which defaults to `/mcp` on `LAUNCHPAD_APP_URL` (the Vite dev server proxies `/mcp` to the MCP server on port 8081). Clients that connect from the vendor's cloud, such as the Claude app and ChatGPT, need a public https URL.
+
+## Security
+
+Report vulnerabilities privately; see [SECURITY.md](SECURITY.md). How dependencies and CI are protected is in [docs/supply-chain.md](docs/supply-chain.md).
 
 ## Branding
 

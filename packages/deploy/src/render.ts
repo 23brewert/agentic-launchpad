@@ -1,0 +1,374 @@
+import { stringify } from "yaml";
+import { renderCatalog, type EnvVar, type GeneratedSecret } from "./catalog.js";
+import {
+  DEFAULT_OPERATOR_NAMESPACES,
+  DEFAULT_QUOTAS,
+  RenderError,
+  type K8sObject,
+  type RenderContext,
+} from "./context.js";
+import { LABELS, commonLabels, namespaceName } from "./labels.js";
+import { forTier, type LaunchpadSpec, type Service } from "./spec.js";
+
+export interface RenderedEnvironment {
+  namespace: string;
+  objects: K8sObject[];
+  /** Secrets the cluster agent creates in the namespace; never written to Git. */
+  generatedSecrets: GeneratedSecret[];
+  /** Public URL of each service that has an ingress. */
+  urls: Record<string, string>;
+}
+
+/** ConfigMap the cluster agent reads to learn which secrets to generate. */
+export const GENERATED_SECRETS_CONFIGMAP = "launchpad-generated-secrets";
+
+const DIGEST_REF = /^[^\s@]+@sha256:[a-f0-9]{64}$/;
+
+function resolveImage(svc: Service, ctx: RenderContext): string {
+  const image = ctx.images[svc.name] ?? svc.image;
+  if (!DIGEST_REF.test(image)) {
+    throw new RenderError(
+      `service "${svc.name}" has no image pinned by digest for ${ctx.tier}; images must pass the gates and be referenced as repository@sha256:<digest>`,
+    );
+  }
+  return image;
+}
+
+function hostFor(svc: Service, ctx: RenderContext): string {
+  const label = svc.ingress?.host ?? svc.name;
+  const suffix = ctx.tier === "prod" ? ctx.project : `${ctx.project}-${ctx.tier}`;
+  return `${label}-${suffix}.${ctx.baseDomain}`;
+}
+
+function namespaceObjects(ctx: RenderContext, ns: string): K8sObject[] {
+  const labels = commonLabels(ctx);
+  const quota = ctx.quota ?? DEFAULT_QUOTAS[ctx.tier]!;
+  return [
+    {
+      apiVersion: "v1",
+      kind: "Namespace",
+      metadata: {
+        name: ns,
+        labels: {
+          ...labels,
+          "pod-security.kubernetes.io/enforce": "restricted",
+          "pod-security.kubernetes.io/enforce-version": "latest",
+          "pod-security.kubernetes.io/warn": "restricted",
+        },
+      },
+    },
+    {
+      apiVersion: "v1",
+      kind: "ResourceQuota",
+      metadata: { name: "launchpad-quota", namespace: ns, labels },
+      spec: {
+        hard: {
+          "requests.cpu": quota.cpu,
+          "limits.cpu": quota.cpu,
+          "requests.memory": quota.memory,
+          "limits.memory": quota.memory,
+          "requests.storage": quota.storage,
+          persistentvolumeclaims: String(quota.persistentVolumeClaims),
+          pods: String(quota.pods),
+          "services.loadbalancers": "0",
+          "services.nodeports": "0",
+        },
+      },
+    },
+    {
+      // Defaults for containers the operators create without explicit resources,
+      // so the quota above never blocks them.
+      apiVersion: "v1",
+      kind: "LimitRange",
+      metadata: { name: "launchpad-defaults", namespace: ns, labels },
+      spec: {
+        limits: [
+          {
+            type: "Container",
+            default: { cpu: "500m", memory: "512Mi" },
+            defaultRequest: { cpu: "100m", memory: "128Mi" },
+          },
+        ],
+      },
+    },
+  ];
+}
+
+/** Zero trust: deny everything, then allow only what the environment needs. */
+function networkPolicies(spec: LaunchpadSpec, ctx: RenderContext, ns: string): K8sObject[] {
+  const labels = commonLabels(ctx);
+  const np = (name: string, body: Record<string, unknown>): K8sObject => ({
+    apiVersion: "networking.k8s.io/v1",
+    kind: "NetworkPolicy",
+    metadata: { name, namespace: ns, labels },
+    spec: body,
+  });
+  const nsSelector = (name: string) => ({
+    namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": name } },
+  });
+  const policies = [
+    np("default-deny", { podSelector: {}, policyTypes: ["Ingress", "Egress"] }),
+    np("allow-same-namespace", {
+      podSelector: {},
+      policyTypes: ["Ingress", "Egress"],
+      ingress: [{ from: [{ podSelector: {} }] }],
+      egress: [{ to: [{ podSelector: {} }] }],
+    }),
+    np("allow-dns", {
+      podSelector: {},
+      policyTypes: ["Egress"],
+      egress: [
+        {
+          to: [{ ...nsSelector("kube-system"), podSelector: { matchLabels: { "k8s-app": "kube-dns" } } }],
+          ports: [
+            { protocol: "UDP", port: 53 },
+            { protocol: "TCP", port: 53 },
+          ],
+        },
+      ],
+    }),
+  ];
+
+  const exposed = spec.services.filter((s) => s.ingress);
+  if (exposed.length > 0) {
+    policies.push(
+      np("allow-ingress-controller", {
+        podSelector: { matchLabels: { [LABELS.exposed]: "true" } },
+        policyTypes: ["Ingress"],
+        ingress: [
+          {
+            from: [nsSelector(ctx.ingressControllerNamespace ?? "kube-system")],
+            ports: [...new Set(exposed.map((s) => s.port))].map((port) => ({ protocol: "TCP", port })),
+          },
+        ],
+      }),
+    );
+  }
+
+  const kinds = [...new Set(spec.dependencies.map((d) => d.kind))];
+  if (kinds.length > 0) {
+    const operatorNs = kinds.map((k) => ctx.operatorNamespaces?.[k] ?? DEFAULT_OPERATOR_NAMESPACES[k]);
+    policies.push(
+      np("allow-catalog-operators", {
+        // Operators are cluster components; let them reach any pod here rather
+        // than depend on each operator copying our labels onto its pods.
+        podSelector: {},
+        policyTypes: ["Ingress"],
+        ingress: [{ from: operatorNs.map(nsSelector) }],
+      }),
+    );
+  }
+  // PostgreSQL and MinIO instance pods read their own state from the Kubernetes API.
+  const apiClients: [string, string][] = [];
+  if (kinds.includes("postgres")) apiClients.push(["postgres", "cnpg.io/cluster"]);
+  if (kinds.includes("bucket")) apiClients.push(["bucket", "v1.min.io/tenant"]);
+  for (const [kind, key] of apiClients) {
+    policies.push(
+      np(`allow-kube-api-${kind}`, {
+        podSelector: { matchExpressions: [{ key, operator: "Exists" }] },
+        policyTypes: ["Egress"],
+        egress: [{ ports: [{ protocol: "TCP", port: 443 }, { protocol: "TCP", port: 6443 }] }],
+      }),
+    );
+  }
+
+  if (spec.egress.length > 0) {
+    policies.push(
+      np("allow-declared-egress", {
+        podSelector: { matchExpressions: [{ key: LABELS.service, operator: "Exists" }] },
+        policyTypes: ["Egress"],
+        egress: spec.egress.map((rule) => ({
+          to: [{ ipBlock: { cidr: rule.cidr } }],
+          ports: rule.ports.map((port) => ({ protocol: "TCP", port })),
+        })),
+      }),
+    );
+  }
+  return policies;
+}
+
+function serviceObjects(
+  svc: Service,
+  ctx: RenderContext,
+  ns: string,
+  connections: Record<string, EnvVar[]>,
+): K8sObject[] {
+  const labels = { ...commonLabels(ctx), [LABELS.service]: svc.name, "app.kubernetes.io/name": svc.name };
+  const selector = { [LABELS.project]: ctx.project, [LABELS.service]: svc.name };
+  const podLabels = { ...labels, ...(svc.ingress ? { [LABELS.exposed]: "true" } : {}) };
+  const replicas = forTier(svc.replicas, ctx.tier, ctx.tier === "prod" || ctx.tier === "stage" ? 2 : 1);
+
+  const env: EnvVar[] = [
+    ...Object.entries(svc.env).map(([name, value]) => ({ name, value })),
+    ...svc.uses.flatMap((dep) => connections[dep] ?? []),
+  ];
+  const probe = svc.healthCheck
+    ? { httpGet: { path: svc.healthCheck.path, port: svc.healthCheck.port ?? svc.port } }
+    : { tcpSocket: { port: svc.port } };
+
+  const objects: K8sObject[] = [
+    {
+      apiVersion: "v1",
+      kind: "ServiceAccount",
+      metadata: { name: svc.name, namespace: ns, labels },
+      automountServiceAccountToken: false,
+    },
+    {
+      apiVersion: "apps/v1",
+      kind: "Deployment",
+      metadata: { name: svc.name, namespace: ns, labels },
+      spec: {
+        replicas,
+        revisionHistoryLimit: 5,
+        selector: { matchLabels: selector },
+        strategy: { type: "RollingUpdate", rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } },
+        template: {
+          metadata: { labels: podLabels },
+          spec: {
+            serviceAccountName: svc.name,
+            automountServiceAccountToken: false,
+            enableServiceLinks: false,
+            securityContext: { runAsNonRoot: true, seccompProfile: { type: "RuntimeDefault" } },
+            ...(replicas > 1
+              ? {
+                  topologySpreadConstraints: [
+                    {
+                      maxSkew: 1,
+                      topologyKey: "kubernetes.io/hostname",
+                      whenUnsatisfiable: "ScheduleAnyway",
+                      labelSelector: { matchLabels: selector },
+                    },
+                  ],
+                }
+              : {}),
+            containers: [
+              {
+                name: svc.name,
+                image: resolveImage(svc, ctx),
+                imagePullPolicy: "IfNotPresent",
+                ...(svc.command ? { command: svc.command } : {}),
+                ...(svc.args ? { args: svc.args } : {}),
+                ports: [{ name: "http", containerPort: svc.port, protocol: "TCP" }],
+                ...(env.length > 0 ? { env } : {}),
+                resources: {
+                  requests: { cpu: svc.resources.cpu, memory: svc.resources.memory },
+                  limits: { cpu: svc.resources.cpu, memory: svc.resources.memory },
+                },
+                readinessProbe: { ...probe, periodSeconds: 5, failureThreshold: 3 },
+                livenessProbe: { ...probe, periodSeconds: 10, failureThreshold: 6 },
+                startupProbe: { ...probe, periodSeconds: 2, failureThreshold: 60 },
+                securityContext: {
+                  allowPrivilegeEscalation: false,
+                  readOnlyRootFilesystem: true,
+                  runAsNonRoot: true,
+                  capabilities: { drop: ["ALL"] },
+                },
+                volumeMounts: [{ name: "tmp", mountPath: "/tmp" }],
+              },
+            ],
+            volumes: [{ name: "tmp", emptyDir: { sizeLimit: svc.tmpSize } }],
+          },
+        },
+      },
+    },
+    {
+      apiVersion: "v1",
+      kind: "Service",
+      metadata: { name: svc.name, namespace: ns, labels },
+      spec: {
+        type: "ClusterIP",
+        selector,
+        ports: [{ name: "http", port: 80, targetPort: "http", protocol: "TCP" }],
+      },
+    },
+  ];
+
+  if (replicas > 1) {
+    objects.push({
+      apiVersion: "policy/v1",
+      kind: "PodDisruptionBudget",
+      metadata: { name: svc.name, namespace: ns, labels },
+      spec: { maxUnavailable: 1, selector: { matchLabels: selector } },
+    });
+  }
+
+  if (svc.ingress) {
+    const host = hostFor(svc, ctx);
+    objects.push({
+      apiVersion: "networking.k8s.io/v1",
+      kind: "Ingress",
+      metadata: {
+        name: svc.name,
+        namespace: ns,
+        labels,
+        ...(ctx.tlsClusterIssuer ? { annotations: { "cert-manager.io/cluster-issuer": ctx.tlsClusterIssuer } } : {}),
+      },
+      spec: {
+        ...(ctx.ingressClassName ? { ingressClassName: ctx.ingressClassName } : {}),
+        ...(ctx.tlsClusterIssuer ? { tls: [{ hosts: [host], secretName: `${svc.name}-tls` }] } : {}),
+        rules: [
+          {
+            host,
+            http: {
+              paths: [
+                {
+                  path: svc.ingress.path,
+                  pathType: "Prefix",
+                  backend: { service: { name: svc.name, port: { name: "http" } } },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    });
+  }
+  return objects;
+}
+
+/**
+ * Renders every Kubernetes object for one project environment. Pure and
+ * deterministic: the same spec and context always give the same output.
+ */
+export function renderEnvironment(spec: LaunchpadSpec, ctx: RenderContext): RenderedEnvironment {
+  if (spec.metadata.name !== ctx.project) {
+    throw new RenderError(
+      `launchpad.yaml names the app "${spec.metadata.name}" but it is being deployed as project "${ctx.project}"`,
+    );
+  }
+  const ns = namespaceName(ctx);
+  const catalog = renderCatalog(spec.dependencies, ctx);
+  const objects: K8sObject[] = [...namespaceObjects(ctx, ns), ...networkPolicies(spec, ctx, ns)];
+
+  if (catalog.secrets.length > 0) {
+    objects.push({
+      apiVersion: "v1",
+      kind: "ConfigMap",
+      metadata: {
+        name: GENERATED_SECRETS_CONFIGMAP,
+        namespace: ns,
+        labels: { ...commonLabels(ctx), [LABELS.generatedSecrets]: "true" },
+      },
+      data: { "secrets.json": JSON.stringify(catalog.secrets, null, 2) },
+    });
+  }
+  objects.push(...catalog.objects);
+
+  const urls: Record<string, string> = {};
+  for (const svc of spec.services) {
+    objects.push(...serviceObjects(svc, ctx, ns, catalog.connections));
+    if (svc.ingress) {
+      urls[svc.name] = `${ctx.tlsClusterIssuer ? "https" : "http"}://${hostFor(svc, ctx)}${svc.ingress.path}`;
+    }
+  }
+  return { namespace: ns, objects, generatedSecrets: catalog.secrets, urls };
+}
+
+/**
+ * Serializes objects as a multi-document YAML stream. Written as YAML 1.1 so
+ * strings such as "yes" and "on" are quoted: Kubernetes reads YAML 1.1 and
+ * would otherwise turn them into booleans.
+ */
+export function toYaml(objects: K8sObject[]): string {
+  return objects.map((o) => stringify(o, { lineWidth: 0, version: "1.1" })).join("---\n");
+}
