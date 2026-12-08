@@ -10,7 +10,7 @@ A control plane that lets AI coding agents ship an app from source to a running,
 - **Environments** dev, test, stage and prod, with quality, security and reliability gates between them.
 - **Runtime monitoring** watches process, network and performance behavior before anything reaches prod.
 
-See [docs/architecture.md](docs/architecture.md) for the design and roadmap.
+See [docs/architecture.md](docs/architecture.md) for the design and roadmap, and [docs/release-process.md](docs/release-process.md) for how code moves from `main` to `preview`, `rc` and `stable`.
 
 ## Repository layout
 

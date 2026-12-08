@@ -1,0 +1,43 @@
+name: Promote
+
+# Opens a pull request that moves code one step along
+# main -> preview -> rc -> stable. Merging it triggers the release tag.
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Branch to promote into
+        required: true
+        type: choice
+        options: [preview, rc, stable]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  open-pr:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Open promotion pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          case "$TARGET" in
+            preview) SOURCE=main ;;
+            rc) SOURCE=preview ;;
+            stable) SOURCE=rc ;;
+            *) echo "Unknown target $TARGET"; exit 1 ;;
+          esac
+          EXISTING=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=$TARGET&head=${GITHUB_REPOSITORY_OWNER}:$SOURCE" --jq 'length')
+          if [ "$EXISTING" != "0" ]; then
+            echo "A promotion PR from $SOURCE to $TARGET is already open."
+            exit 0
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/pulls" \
+            -f title="Promote $SOURCE to $TARGET" \
+            -f head="$SOURCE" \
+            -f base="$TARGET" \
+            -f body="Promotes everything on \`$SOURCE\` to \`$TARGET\`. Merge with a merge commit, not squash, so the branches keep a shared history." \
+            --jq .html_url

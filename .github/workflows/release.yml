@@ -1,0 +1,58 @@
+name: Release
+
+# Tags every push to a release branch:
+#   preview -> vX.Y.Z-preview.N   (prerelease)
+#   rc      -> vX.Y.Z-rc.N        (prerelease)
+#   stable  -> vX.Y.Z             (release)
+# X.Y.Z comes from the root package.json version.
+on:
+  push:
+    branches: [preview, rc, stable]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Compute tag
+        id: tag
+        env:
+          CHANNEL: ${{ github.ref_name }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if [ "$CHANNEL" = "stable" ]; then
+            TAG="v$VERSION"
+            if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+              echo "$TAG already exists. Bump the version in package.json before releasing to stable."
+              exit 1
+            fi
+            PRERELEASE=false
+          else
+            N=$(git tag --list "v$VERSION-$CHANNEL.*" | sed "s/^v$VERSION-$CHANNEL\.//" | sort -n | tail -1)
+            TAG="v$VERSION-$CHANNEL.$(( ${N:-0} + 1 ))"
+            PRERELEASE=true
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+      - name: Create tag and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          PRERELEASE: ${{ steps.tag.outputs.prerelease }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases" \
+            -f tag_name="$TAG" \
+            -f target_commitish="$GITHUB_SHA" \
+            -f name="$TAG" \
+            -F prerelease="$PRERELEASE" \
+            -F generate_release_notes=true \
+            --jq .html_url
