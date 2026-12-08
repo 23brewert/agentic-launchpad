@@ -1,0 +1,66 @@
+---
+name: launchpad-workflow
+description: End-to-end process for getting any app onto Launchpad, from project creation to a compliant Dockerfile and launchpad.yaml
+---
+# Get an app onto Launchpad
+
+Launchpad runs any app that can run in a container: any language, framework or runtime. Your job as the agent is to make the repository compliant with org policy, register it as a project, and hand off a build that the platform can verify and deploy.
+
+## 1. Know who you act as
+
+Call `whoami`. You act with that person's roles and nothing more. If a call returns forbidden, tell the user which action was denied and that an admin can grant it under Access. Do not retry or work around it.
+
+## 2. Decide: new app or existing app
+
+- Code already exists (any language, with or without a Dockerfile): load the `onboard-existing-app` skill and follow it. It tells you what you may and may not change.
+- New app: write the code as the user asks, then continue here.
+
+## 3. Find or create the project
+
+1. `list_projects`: if the app already has a project, use it.
+2. Otherwise `list_org_units` with kind `team` and `list_cost_centers`. Ask the user which team and cost center if more than one fits. Never guess ids.
+3. On an empty install, an org admin's agent may create the company, departments, teams and cost centers with `create_org_unit` and `create_cost_center`. Ask for real names first.
+4. `create_project` with a slug (lowercase, hyphens), name, team, cost center and repository URL. It gets dev, test, stage and prod environments.
+
+## 4. Read the policy before writing files
+
+- `get_policy` (pass the projectId): build rules, the runtime contract, allowed base images and the gate thresholds per environment.
+- `get_service_catalog`: PostgreSQL, Redis and buckets the app can declare instead of running its own.
+
+## 5. Write the container build
+
+Load `containerize-app`. Write or fix the Dockerfile so that every policy rule with severity error passes. Use only allowed base images.
+
+## 6. Write launchpad.yaml
+
+At the repository root:
+
+```yaml
+apiVersion: launchpad/v1alpha1
+kind: App
+metadata:
+  name: <project slug>
+services:
+  - name: api
+    image: <registry>/<org>/<repo>   # repository only; the platform pins the verified digest
+    port: 8080
+    healthCheck: { path: /healthz }
+    replicas: { dev: 1, prod: 2 }
+    uses: [db]
+dependencies:
+  - name: db
+    kind: postgres
+```
+
+- One entry under `services` per container the app runs (web, worker, api).
+- Never put secrets in `env`. Catalog credentials are injected as environment variables (see `get_service_catalog`).
+- Outbound traffic is denied by default. Add `egress` rules only for external networks the app really calls.
+- Call `validate_config` with the text until it is valid.
+
+## 7. Check, fix, repeat
+
+Call `check_compliance` with the Dockerfile(s), `.dockerignore` and `launchpad.yaml`, keyed by repository path. Fix every error, address warnings when the fix is safe, and call it again until `compliant` is true. Report remaining warnings to the user with the reason.
+
+## 8. Hand off
+
+Builds run on the developer's machine or in the org's CI, never on Launchpad. Tell the user to build, sign and push the image, then register it on the project. The gates check signature, provenance, SBOM, vulnerabilities and the base image before each promotion.
