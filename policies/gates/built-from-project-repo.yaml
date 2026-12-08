@@ -1,0 +1,30 @@
+# Provenance must show the image was built from the project's own
+# repository, so one project cannot ship another project's code.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: built-from-project-repo
+  annotations:
+    gates.launchpad/category: security
+    policies.kyverno.io/description: Verified provenance names the project's repository as the source.
+spec:
+  evaluation:
+    mode: JSON
+  matchConditions:
+    - name: gate-subject
+      expression: "has(object.kind) && object.kind == 'ImageGateSubject'"
+    - name: has-project-and-source
+      expression: >-
+        has(object.project) && object.provenance.verified &&
+        has(object.provenance.sourceRepo) && object.provenance.sourceRepo != ''
+  variables:
+    - name: source
+      expression: >-
+        object.provenance.sourceRepo.lowerAscii().replace('git+', '').split('@')[0].split('#')[0]
+        .replace('.git', '').replace('http://', 'https://').trim()
+    - name: project
+      expression: >-
+        object.project.repoUrl.lowerAscii().replace('.git', '').replace('http://', 'https://').trim()
+  validations:
+    - expression: "variables.source.replace(variables.project, '') in ['', '/']"
+      messageExpression: "'built from ' + object.provenance.sourceRepo + ', not the project repository ' + object.project.repoUrl"

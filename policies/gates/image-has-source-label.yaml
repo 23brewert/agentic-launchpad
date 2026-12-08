@@ -1,0 +1,21 @@
+# The OCI source label links an image back to its repository, which the
+# portal and incident response use.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: image-has-source-label
+  annotations:
+    gates.launchpad/category: quality
+    policies.kyverno.io/description: The image carries the org.opencontainers.image.source label.
+spec:
+  evaluation:
+    mode: JSON
+  matchConditions:
+    - name: gate-subject
+      expression: "has(object.kind) && object.kind == 'ImageGateSubject'"
+  validations:
+    - expression: >-
+        object.image.config != null &&
+        'org.opencontainers.image.source' in object.image.config.labels &&
+        object.image.config.labels['org.opencontainers.image.source'] != ''
+      message: "add the label org.opencontainers.image.source with the repository URL"

@@ -8,3 +8,6 @@ export * from "./runner.js";
 export * from "./sbom.js";
 export * from "./signature.js";
 export * from "./vulnerabilities.js";
+export * from "./image-config.js";
+export * from "./policy.js";
+export * from "./sbom-packages.js";
