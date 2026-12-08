@@ -7,15 +7,24 @@ import {
   CreateProjectInput,
   DEFAULT_BRANDING,
 } from "@launchpad/core";
-import { type Actor, DomainError, type RbacRepository, type Repository, type Resource } from "@launchpad/db";
+import {
+  type Actor,
+  type ClusterRepository,
+  DomainError,
+  type RbacRepository,
+  type Repository,
+  type Resource,
+} from "@launchpad/db";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { type AuthOptions, registerAuth } from "./auth/plugin.js";
 import { registerPortalRoutes } from "./portal-routes.js";
+import { AGENT_STATUS_PATH, registerClusterRoutes } from "./routes/clusters.js";
 import type { z } from "zod";
 
 export interface AppOptions {
   repo: Repository;
   rbac: RbacRepository;
+  clusters: ClusterRepository;
   auth: Omit<AuthOptions, "publicPaths">;
   logger?: boolean;
   branding?: Branding;
@@ -66,7 +75,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     return reply.code(500).send({ error: "internal" });
   });
 
-  await registerAuth(app, { ...options.auth, publicPaths: ["/api/v1/branding"] });
+  await registerAuth(app, { ...options.auth, publicPaths: ["/api/v1/branding"], publicPatterns: [AGENT_STATUS_PATH] });
 
   app.get("/healthz", async () => ({ status: "ok" }));
 
@@ -148,6 +157,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   });
 
   registerPortalRoutes(app, { repo, rbac, authorize, actorOf });
+  registerClusterRoutes(app, { repo, clusters: options.clusters, authorize, actorOf });
 
   return app;
 }

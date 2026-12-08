@@ -31,6 +31,8 @@ export interface AuthOptions {
   sessionHours: number;
   /** Paths under /api that stay public (exact match). */
   publicPaths: string[];
+  /** Paths under /api that skip session auth because the route checks its own credential. */
+  publicPatterns?: RegExp[];
 }
 
 const SESSION_COOKIE = "lp_session";
@@ -84,6 +86,7 @@ export async function registerAuth(app: FastifyInstance, options: AuthOptions): 
   app.addHook("onRequest", async (request, reply) => {
     const path = request.url.split("?")[0] ?? "";
     if (!path.startsWith("/api/") || options.publicPaths.includes(path)) return;
+    if (options.publicPatterns?.some((pattern) => pattern.test(path))) return;
     const found = await loadSession(request);
     const complete = found && (found.user.source === "oidc" || found.session.mfaVerified);
     if (!found || !complete) {

@@ -218,6 +218,9 @@ importers:
       '@launchpad/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@launchpad/deploy':
+        specifier: workspace:*
+        version: link:../../packages/deploy
       '@node-rs/argon2':
         specifier: ^2.2.2
         version: 2.2.2

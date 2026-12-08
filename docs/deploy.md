@@ -89,6 +89,28 @@ GitRepo in `fleet-local` watch `fleet/gitrepos`.
 
 `cluster-agent --once --print` runs one sync and prints the report.
 
+## Registering a cluster
+
+A platform admin registers each cluster and gets its agent token once:
+
+```sh
+curl -X POST https://launchpad.example.com/api/v1/clusters \
+  -H 'content-type: application/json' --cookie "$SESSION" \
+  -d '{"name":"rke2-dev","baseDomain":"apps.example.internal"}'
+# => { "cluster": {...}, "token": "lp_ca_..." }
+```
+
+Put the token in the `cluster-agent-token` secret (see `deploy/cluster-agent/agent.yaml`).
+`POST /api/v1/clusters/:name/token` rotates it. Only a SHA-256 of the token is stored.
+
+Place an environment with `PUT /api/v1/projects/:id/environments/:tier/cluster`
+and `{"cluster":"rke2-dev"}`. An agent can only report on environments placed on
+its own cluster; anything else in its report is ignored.
+
+`GET /api/v1/projects/:id/environments` returns each tier with its namespace,
+cluster, and the latest status (phase, URLs, services, dependencies, and
+`stale` when no report arrived for five minutes).
+
 ## Cluster prerequisites
 
 Install once per cluster: CloudNativePG, the OT-Container-Kit Redis operator,
