@@ -67,6 +67,10 @@ The local admin is a global platform admin. Set `LAUNCHPAD_ADMIN_GROUP` to make 
 
 Signed-in users find setup steps for Claude Code, the Claude app, ChatGPT, Codex CLI, VS Code, Cursor and Gemini CLI under Connect an agent in the portal. The page shows the MCP server URL from `LAUNCHPAD_MCP_URL`, which defaults to `/mcp` on `LAUNCHPAD_APP_URL` (the Vite dev server proxies `/mcp` to the MCP server on port 8081). Clients that connect from the vendor's cloud, such as the Claude app and ChatGPT, need a public https URL.
 
+## Security
+
+Report vulnerabilities privately; see [SECURITY.md](SECURITY.md). How dependencies and CI are protected is in [docs/supply-chain.md](docs/supply-chain.md).
+
 ## Branding
 
 The portal is white-label. It shows "Agentic Launchpad" by default; set these on the API to rebrand it:
