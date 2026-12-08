@@ -102,7 +102,8 @@ jobs:
           policies pass.json | jq -e '.summary.fail == 0 and .summary.error == 0 and .summary.pass == 5'
           policies fail.json | jq -e '.summary.fail == 5'
           test "$(run id -u)" = "10001"
-          run node /app/node_modules/@launchpad/verifier/dist/cli.js 2>&1 | grep -q "usage: launchpad-verify"
+          # The CLI exits 2 without arguments; only its usage text matters here.
+          (run node /app/node_modules/@launchpad/verifier/dist/cli.js 2>&1 || true) | grep -q "usage: launchpad-verify"
           # Without a trust policy the worker must refuse to start.
           if docker run --rm launchpad-gate-worker:ci > out.txt 2>&1; then cat out.txt; exit 1; fi
           grep -q "LAUNCHPAD_VERIFIER_CONFIG is required" out.txt
