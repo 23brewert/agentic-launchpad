@@ -63,6 +63,10 @@ Every API call is checked against role bindings. A role is granted to a user or 
 
 The local admin is a global platform admin. Set `LAUNCHPAD_ADMIN_GROUP` to make members of an IdP group platform admins too. Manage bindings at `/api/v1/role-bindings`.
 
+## Connecting agents
+
+Signed-in users find setup steps for Claude Code, the Claude app, ChatGPT, Codex CLI, VS Code, Cursor and Gemini CLI under Connect an agent in the portal. The page shows the MCP server URL from `LAUNCHPAD_MCP_URL`, which defaults to `/mcp` on `LAUNCHPAD_APP_URL` (the Vite dev server proxies `/mcp` to the MCP server on port 8081). Clients that connect from the vendor's cloud, such as the Claude app and ChatGPT, need a public https URL.
+
 ## Branding
 
 The portal is white-label. It shows "Agentic Launchpad" by default; set these on the API to rebrand it:

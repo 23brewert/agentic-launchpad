@@ -1,4 +1,5 @@
 import type { Project } from "@launchpad/core";
+import type { ConnectInfo } from "./connect/clients.js";
 
 export interface Me {
   userId: string;
@@ -52,6 +53,7 @@ export const api = {
   me: () => request<Me>("/api/v1/me"),
   providers: () => request<Providers>("/auth/providers"),
   projects: () => request<{ items: Project[] }>("/api/v1/projects"),
+  connect: () => request<ConnectInfo>("/api/v1/connect"),
   localLogin: (email: string, password: string) =>
     request<LocalLoginResult>("/auth/local/login", { method: "POST", body: JSON.stringify({ email, password }) }),
   localMfa: (code: string) => request<{ ok: true }>("/auth/local/mfa", { method: "POST", body: JSON.stringify({ code }) }),

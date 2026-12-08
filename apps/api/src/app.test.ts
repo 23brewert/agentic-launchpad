@@ -37,6 +37,15 @@ describe("REST API", () => {
     expect(branding.json()).toMatchObject({ productName: "Agentic Launchpad" });
   });
 
+  it("tells signed-in users where the MCP server is", async () => {
+    expect((await t.app.inject({ method: "GET", url: "/api/v1/connect" })).statusCode).toBe(401);
+    expect((await get("/api/v1/connect")).json()).toEqual({
+      mcpUrl: "http://localhost:5173/mcp",
+      serverName: "launchpad",
+      oauth: false,
+    });
+  });
+
   it("rejects API calls without a session", async () => {
     const res = await t.app.inject({ method: "GET", url: "/api/v1/projects" });
     expect(res.statusCode).toBe(401);

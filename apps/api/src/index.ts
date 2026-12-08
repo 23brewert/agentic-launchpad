@@ -52,6 +52,7 @@ const app = await buildApp({
   repo: createRepository(db),
   rbac,
   branding: brandingFromEnv(env),
+  ...(env.LAUNCHPAD_MCP_URL ? { mcpUrl: env.LAUNCHPAD_MCP_URL } : {}),
   auth: {
     authRepo,
     sealer,

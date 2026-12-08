@@ -3,6 +3,7 @@ import type { Project } from "@launchpad/core";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, ApiUnreachableError, api, type Me } from "./api.js";
 import { applyBranding, loadBranding } from "./branding.js";
+import { ConnectPage } from "./connect/ConnectPage.js";
 import { SignIn } from "./SignIn.js";
 import { ErrorMessage } from "./StatusMessage.js";
 
@@ -55,6 +56,16 @@ function Projects() {
   );
 }
 
+const PAGES = [
+  { path: "/", label: "Projects" },
+  { path: "/connect", label: "Connect an agent" },
+] as const;
+type PagePath = (typeof PAGES)[number]["path"];
+
+function currentPage(): PagePath {
+  return PAGES.find((p) => p.path === window.location.pathname)?.path ?? "/";
+}
+
 // Portal shell on the Launchpad UI kit tokens: checks the session, then shows sign-in or the portal.
 export function App() {
   const [theme, setTheme] = useState<Theme>(initialTheme);
@@ -65,6 +76,19 @@ export function App() {
   }, []);
 
   useEffect(() => applyBranding(branding), [branding]);
+
+  const [page, setPage] = useState<PagePath>(currentPage);
+  useEffect(() => {
+    const onPop = () => setPage(currentPage());
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  function navigate(event: React.MouseEvent, path: PagePath) {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+    event.preventDefault();
+    window.history.pushState(null, "", path);
+    setPage(path);
+  }
 
   const [session, setSession] = useState<Session>({ kind: "loading" });
   const refresh = useCallback(() => {
@@ -91,7 +115,23 @@ export function App() {
   return (
     <>
       <header className="shell-header">
-        <BrandMark branding={branding} theme={theme} />
+        <div className="shell-left">
+          <BrandMark branding={branding} theme={theme} />
+          {session.kind === "signed-in" && (
+            <nav className="shell-nav" aria-label="Main">
+              {PAGES.map((p) => (
+                <a
+                  key={p.path}
+                  href={p.path}
+                  aria-current={page === p.path ? "page" : undefined}
+                  onClick={(event) => navigate(event, p.path)}
+                >
+                  {p.label}
+                </a>
+              ))}
+            </nav>
+          )}
+        </div>
         <div className="shell-actions">
           {session.kind === "signed-in" && (
             <>
@@ -110,7 +150,7 @@ export function App() {
           </button>
         </div>
       </header>
-      {session.kind === "signed-in" && <Projects />}
+      {session.kind === "signed-in" && (page === "/connect" ? <ConnectPage /> : <Projects />)}
       {session.kind === "signed-out" && <SignIn productName={branding.productName} onSignedIn={refresh} />}
       {session.kind === "unreachable" && (
         <main className="shell-main">
