@@ -7,6 +7,7 @@ import {
   createOAuthRepository,
   createRbacRepository,
   createRepository,
+  createSettingsRepository,
   seedDemoData,
 } from "@launchpad/db";
 import { buildApp } from "./app.js";
@@ -57,9 +58,11 @@ if (env.LAUNCHPAD_ADMIN_GROUP) {
 }
 
 const repo = createRepository(db);
+const settings = createSettingsRepository(db);
+const gates = createGatesRepository(db);
 
 // Example org, projects and group bindings for an empty install. Skipped once a company exists.
-if (env.LAUNCHPAD_DEMO_DATA === "true" && (await seedDemoData(repo, rbac))) {
+if (env.LAUNCHPAD_DEMO_DATA === "true" && (await seedDemoData(repo, rbac, settings, gates))) {
   console.info("LAUNCHPAD_DEMO_DATA is set: added the example organization and projects.");
 }
 
@@ -68,7 +71,8 @@ const app = await buildApp({
   repo,
   rbac,
   clusters: createClusterRepository(db),
-  gates: createGatesRepository(db),
+  settings,
+  gates,
   evidenceMaxAgeHours: Number(env.LAUNCHPAD_GATE_EVIDENCE_MAX_AGE_HOURS ?? 24),
   oauthRepo: createOAuthRepository(db),
   oauthMetadataDocuments: env.LAUNCHPAD_OAUTH_METADATA_DOCUMENTS !== "false",
