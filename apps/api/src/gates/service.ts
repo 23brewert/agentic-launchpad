@@ -6,10 +6,16 @@ import {
   type MergeResult,
   mergeThresholds,
   RECOMMENDED_COMPANY_THRESHOLDS,
+  isRuntimeGateKey,
+  previousTier,
+  type RuntimeEvidence,
+  runtimeEvidence,
   type ThresholdLayer,
   type ThresholdLevel,
+  thresholdsForTier,
 } from "@launchpad/core";
 import { type Actor, type GatesRepository, type ImageRow, toBaseImageRule, toWaiver } from "@launchpad/db";
+import type { RuntimeStatusSource } from "./runtime.js";
 
 /** Collects evidence for a digest-pinned image; @launchpad/verifier in production. */
 export type EvidenceCollector = (
@@ -21,6 +27,11 @@ export interface GateServiceOptions {
   /** Evidence older than this is collected again before a promotion. */
   evidenceMaxAgeMs: number;
   now?: () => Date;
+  /**
+   * Latest status of a project's environment, for runtime thresholds such as
+   * reliability.runtime_soak_hours. Without it those checks fail closed.
+   */
+  runtimeStatus?: RuntimeStatusSource;
 }
 
 const SYSTEM: Actor = { type: "system", id: "gate-worker" };
@@ -50,6 +61,21 @@ export function createGateService(gates: GatesRepository, options: GateServiceOp
     return !!image.evidenceAt && now().getTime() - image.evidenceAt.getTime() <= options.evidenceMaxAgeMs;
   }
 
+  /** Runtime evidence from the tier below, only when a runtime threshold applies to this tier. */
+  async function runtimeFor(
+    image: ImageRow,
+    digest: string,
+    tier: EnvironmentTier,
+    effective: MergeResult["effective"],
+  ): Promise<RuntimeEvidence | undefined> {
+    if (!Object.keys(thresholdsForTier(effective, tier)).some(isRuntimeGateKey)) return undefined;
+    const from = previousTier(tier);
+    const status = from && options.runtimeStatus ? await options.runtimeStatus(image.projectId, from) : undefined;
+    const evidence = runtimeEvidence({ tier, digest, status });
+    if (from && !options.runtimeStatus) evidence.reason = "this server does not read cluster status";
+    return evidence;
+  }
+
   /** Evaluates stored evidence against today's thresholds, allowlist and waivers. */
   async function evaluate(
     image: ImageRow,
@@ -62,6 +88,7 @@ export function createGateService(gates: GatesRepository, options: GateServiceOp
       gates.listBaseImageRules(),
       gates.listWaivers(image.projectId),
     ]);
+    const runtime = await runtimeFor(image, evidence.digest, tier, effective);
     const result = evaluateGate({
       evidence,
       tier,
@@ -69,6 +96,7 @@ export function createGateService(gates: GatesRepository, options: GateServiceOp
       baseImageRules: rules.map(toBaseImageRule),
       waivers: waivers.map(toWaiver),
       now: now(),
+      ...(runtime && { runtime }),
     });
     return { result, thresholds: effective };
   }

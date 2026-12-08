@@ -22,6 +22,7 @@ import {
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { type AuthOptions, registerAuth } from "./auth/plugin.js";
 import { registerGateRoutes } from "./gates/routes.js";
+import { runtimeStatusSource } from "./gates/runtime.js";
 import { createGateService } from "./gates/service.js";
 import { canonicalResource, registerOAuthServer } from "./oauth/server.js";
 import { registerPortalRoutes } from "./portal-routes.js";
@@ -211,6 +212,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   if (options.gates) {
     const service = createGateService(options.gates, {
       evidenceMaxAgeMs: (options.evidenceMaxAgeHours ?? 24) * 3_600_000,
+      runtimeStatus: runtimeStatusSource(repo, options.clusters),
     });
     registerGateRoutes(app, { repo, gates: options.gates, service, authorize, actorOf });
   }

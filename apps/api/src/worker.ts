@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
-import { connect, createGatesRepository } from "@launchpad/db";
+import { connect, createClusterRepository, createGatesRepository, createRepository } from "@launchpad/db";
 import { collectEvidence, VerifierConfig } from "@launchpad/verifier";
+import { runtimeStatusSource } from "./gates/runtime.js";
 import { createGateService } from "./gates/service.js";
 
 /**
@@ -21,6 +22,7 @@ const pollMs = Number(env.LAUNCHPAD_GATE_POLL_SECONDS ?? 5) * 1000;
 const { db, close } = await connect(required("DATABASE_URL"));
 const service = createGateService(createGatesRepository(db), {
   evidenceMaxAgeMs: Number(env.LAUNCHPAD_GATE_EVIDENCE_MAX_AGE_HOURS ?? 24) * 3_600_000,
+  runtimeStatus: runtimeStatusSource(createRepository(db), createClusterRepository(db)),
 });
 
 let stopping = false;

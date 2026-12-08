@@ -1,0 +1,70 @@
+{
+  "cluster": "rke2-dev",
+  "agentVersion": "dev",
+  "observedAt": "2026-12-08T04:00:00Z",
+  "environments": [
+    {
+      "namespace": "shop-stage",
+      "project": "shop",
+      "tier": "stage",
+      "phase": "ready",
+      "urls": {
+        "web": "https://web-shop-stage.apps.example.internal/"
+      },
+      "services": [
+        {
+          "name": "web",
+          "image": "ghcr.io/example/web@sha256:abc",
+          "desiredReplicas": 2,
+          "readyReplicas": 2,
+          "ready": true,
+          "failed": false,
+          "runningSince": "2026-12-06T10:00:00Z"
+        }
+      ],
+      "dependencies": [
+        {
+          "name": "db",
+          "kind": "postgres",
+          "ready": true,
+          "message": "Cluster in healthy state"
+        }
+      ],
+      "traffic": {
+        "source": "hubble",
+        "lastRequestAt": "2026-12-08T03:58:00Z",
+        "requests24h": 1234
+      },
+      "runtime": {
+        "windowHours": 24,
+        "findings": {
+          "source": "tetragon",
+          "coverageHours": 24,
+          "critical": 0,
+          "high": 2,
+          "medium": 0,
+          "low": 5,
+          "rules": [
+            {
+              "policy": "launchpad-shell-exec",
+              "severity": "high",
+              "count": 2,
+              "lastSeenAt": "2026-12-07T22:10:00Z"
+            },
+            {
+              "policy": "launchpad-public-egress",
+              "severity": "low",
+              "count": 5
+            }
+          ]
+        },
+        "policyDrops": {
+          "source": "hubble",
+          "coverageHours": 24,
+          "ingress": 0,
+          "egress": 3
+        }
+      }
+    }
+  ]
+}
