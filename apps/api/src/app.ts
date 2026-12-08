@@ -10,6 +10,7 @@ import {
 import {
   type Actor,
   type ClusterRepository,
+  type DeployRepository,
   DomainError,
   type GatesRepository,
   type OAuthRepository,
@@ -26,6 +27,9 @@ import { canonicalResource, registerOAuthServer } from "./oauth/server.js";
 import { registerPortalRoutes } from "./portal-routes.js";
 import { registerComplianceRoutes } from "./compliance-routes.js";
 import { AGENT_STATUS_PATH, registerClusterRoutes } from "./routes/clusters.js";
+import type { GitOpsWriter } from "./deploy/gitops.js";
+import { registerDeployRoutes } from "./deploy/routes.js";
+import type { RenderContext } from "@launchpad/deploy";
 import { effectiveBranding, registerSettingsRoutes } from "./settings-routes.js";
 import type { z } from "zod";
 
@@ -33,6 +37,11 @@ export interface AppOptions {
   repo: Repository;
   rbac: RbacRepository;
   clusters: ClusterRepository;
+  deploys: DeployRepository;
+  /** Where deploys are committed for Fleet. Deploys answer 503 when unset. */
+  gitops?: GitOpsWriter;
+  /** Allowed catalog images by kind and version, from LAUNCHPAD_CATALOG_IMAGES. */
+  catalogImages?: RenderContext["catalogImages"];
   settings: SettingsRepository;
   auth: Omit<AuthOptions, "publicPaths" | "oauthRepo" | "mcpResource">;
   oauthRepo: OAuthRepository;
@@ -201,6 +210,15 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   registerPortalRoutes(app, { repo, rbac, authorize, actorOf });
   registerComplianceRoutes(app, { ...(options.gates ? { gates: options.gates } : {}) });
   registerClusterRoutes(app, { repo, clusters: options.clusters, authorize, actorOf });
+  registerDeployRoutes(app, {
+    repo,
+    clusters: options.clusters,
+    deploys: options.deploys,
+    ...(options.gitops ? { gitops: options.gitops } : {}),
+    ...(options.catalogImages ? { catalogImages: options.catalogImages } : {}),
+    authorize,
+    actorOf,
+  });
   registerSettingsRoutes(app, { repo, settings: options.settings, envBranding: branding, authorize, actorOf });
 
   return app;

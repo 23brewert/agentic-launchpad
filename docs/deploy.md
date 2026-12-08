@@ -111,6 +111,33 @@ its own cluster; anything else in its report is ignored.
 cluster, and the latest status (phase, URLs, services, dependencies, and
 `stale` when no report arrived for five minutes).
 
+## Deploying
+
+`POST /api/v1/projects/:id/environments/:tier/deploy` with `{"spec": "<launchpad.yaml text>"}`
+(needs `project.deploy`):
+
+1. Validates the spec and returns `invalid_spec` with readable issues.
+2. Pins each service to the newest image the gates admitted to that tier,
+   matched by repository. A service with no admitted image stops the deploy
+   (`images_not_admitted`), so nothing reaches a tier without passing its gates.
+3. Renders the environment for the cluster it is placed on (base domain and
+   ingress class come from the cluster).
+4. Commits the Fleet bundle and GitRepo in one commit to the GitOps
+   repository. Re-deploying unchanged config makes no commit. Fleet applies it.
+
+The answer lists the commit, namespace, pinned images, public URLs and the
+secrets the cluster agent will generate. Every deploy is audited as
+`environment.deploy`.
+
+| Variable | Meaning |
+| --- | --- |
+| `LAUNCHPAD_GITOPS_REPOSITORY` | `owner/name` of the repository Fleet watches. Deploys answer 503 until set. |
+| `LAUNCHPAD_GITOPS_BRANCH` | Branch to commit to, default `main`. |
+| `LAUNCHPAD_GITOPS_TOKEN` / `_TOKEN_FILE` | Token with contents read and write on that repository only. |
+| `LAUNCHPAD_GITOPS_API_URL` | GitHub Enterprise Server API base. |
+| `LAUNCHPAD_GITOPS_FLEET_REPO_URL` | URL Fleet clones, when it differs from the GitHub URL. |
+| `LAUNCHPAD_CATALOG_IMAGES` | Allowed catalog images as JSON, by kind and version. |
+
 ## Cluster prerequisites
 
 Install once per cluster: CloudNativePG, the OT-Container-Kit Redis operator,
