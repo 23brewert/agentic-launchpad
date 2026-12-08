@@ -2,8 +2,8 @@
 
 ## Requirements
 
-- Node.js 22 or newer and pnpm 10 (`corepack enable`)
-- Go 1.24 or newer for `agents/cluster-agent`
+- Node.js 26 (current LTS) and pnpm 12 (`corepack enable`)
+- Go 1.27 or newer for `agents/cluster-agent`
 
 ## Common commands
 
