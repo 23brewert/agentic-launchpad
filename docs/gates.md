@@ -37,6 +37,22 @@ CI builds the image on every pull request and checks that each tool runs in it.
 
 A key with an `@tier` suffix, such as `security.vulns.critical@prod`, applies only to that tier and wins over the unscoped key. A threshold with no matching evidence fails.
 
+## Platform policies (Kyverno)
+
+Besides what CI attests, the worker runs the organization's own Kyverno `ValidatingPolicy` resources with `evaluation.mode: JSON` against an `ImageGateSubject` document it builds from verified facts: the project's slug and repository, the image's OCI config (user, ports, labels, entrypoint, and environment variable names only, never values), signature, provenance, SBOM packages with licenses, vulnerability counts and base image. Each policy becomes a check named `policy:kyverno/<policy name>`; its category comes from the annotation `gates.launchpad/category` (`quality`, `security` or `reliability`, default security). If Kyverno cannot run, the check `policy:kyverno/engine` fails, so the gate fails closed. CI attestations cannot report results under the `kyverno/` prefix; the verifier drops them.
+
+Point the verifier at policy directories with `"policies": {"dirs": ["/etc/launchpad/policies/gates"]}`. The worker image ships these defaults in that directory:
+
+| Policy | Category | Rule |
+| --- | --- | --- |
+| `image-runs-as-non-root` | security | `USER` is set and is not root or 0 |
+| `no-secrets-in-image-env` | security | no `ENV` name looks like a password, token or key |
+| `built-from-project-repo` | security | verified provenance names the project's repository |
+| `image-has-source-label` | quality | `org.opencontainers.image.source` label is set |
+| `no-denied-licenses` | quality | no SBOM package is AGPL-3.0 or SSPL-1.0 (edit the list for your legal policy) |
+
+Sample subjects that pass and fail every default policy are in `policies/gates/tests`; CI runs Kyverno on both. The same policies language is what Kyverno enforces at admission in clusters, so one team writes both.
+
 ## Thresholds
 
 Layers are set on the company (`PUT /api/v1/org-units/:companyId/thresholds`), a team (`PUT /api/v1/org-units/:teamId/thresholds`) and a project (`PUT /api/v1/projects/:id/thresholds`). Lower levels may tighten; they may loosen only where the level above marks the threshold `overridable`. A layer that would loosen is rejected with `400 threshold_violation`. Until an admin saves a company layer, `RECOMMENDED_COMPANY_THRESHOLDS` applies: signatures, SBOMs and an approved base everywhere; provenance and a CI build from stage up; no fixable criticals anywhere and no criticals in prod; no failing tests.

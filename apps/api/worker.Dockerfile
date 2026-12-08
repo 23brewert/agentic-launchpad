@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 #
 # Gate worker image: the API package's worker (node dist/worker.js) plus the
-# supply-chain tools it drives. Tools are compiled with `go install`, which
+# supply-chain tools it drives and the default Kyverno gate policies. Tools are compiled with `go install`, which
 # checks every module against the Go checksum database (sum.golang.org), so a
 # tampered release cannot slip in. Renovate bumps the versions and digests.
 #
@@ -25,12 +25,21 @@ ARG GRYPE_VERSION=v0.122.1
 ARG TRIVY_VERSION=v0.77.0
 # renovate: datasource=go depName=github.com/google/go-containerregistry
 ARG CRANE_VERSION=v0.22.1
+# renovate: datasource=go depName=github.com/kyverno/kyverno
+ARG KYVERNO_VERSION=v1.20.0
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     go install -ldflags="-s -w" github.com/sigstore/cosign/v3/cmd/cosign@${COSIGN_VERSION} \
  && go install -ldflags="-s -w" github.com/anchore/syft/cmd/syft@${SYFT_VERSION} \
  && go install -ldflags="-s -w" github.com/anchore/grype/cmd/grype@${GRYPE_VERSION} \
  && go install -ldflags="-s -w" github.com/aquasecurity/trivy/cmd/trivy@${TRIVY_VERSION} \
  && go install -ldflags="-s -w" github.com/google/go-containerregistry/cmd/crane@${CRANE_VERSION}
+# Kyverno's go.mod has replace directives, so `go install pkg@version` refuses
+# it. Download the module (checked against sum.golang.org) and build inside it.
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    dir=$(go mod download -json github.com/kyverno/kyverno@${KYVERNO_VERSION} | grep '"Dir"' | cut -d '"' -f 4) \
+ && test -n "$dir" && cp -r "$dir" /tmp/kyverno && chmod -R u+w /tmp/kyverno && cd /tmp/kyverno \
+ && go build -mod=mod -ldflags="-s -w" -o /go/bin/kyverno ./cmd/cli/kubectl-kyverno \
+ && rm -rf /tmp/kyverno
 
 FROM ${NODE_IMAGE} AS build
 WORKDIR /src
@@ -46,6 +55,8 @@ RUN apk add --no-cache ca-certificates \
  && addgroup -S -g 10001 launchpad && adduser -S -u 10001 -G launchpad -h /home/launchpad launchpad
 COPY --from=tools /go/bin/ /usr/local/bin/
 COPY --from=build /out /app
+# Default platform policies; mount your own over this path or add directories in the verifier config.
+COPY policies/gates /etc/launchpad/policies/gates
 USER 10001:10001
 # Scanner databases live here; mount a volume to keep them between restarts.
 ENV XDG_CACHE_HOME=/home/launchpad/.cache NODE_ENV=production

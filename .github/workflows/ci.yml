@@ -83,6 +83,14 @@ jobs:
           run grype version
           run trivy --version
           run crane version
+          run kyverno version
+          # The shipped policies pass a clean subject and fail every rule on a bad one.
+          policies() {
+            docker run --rm -v "$PWD/policies/gates/tests:/tests:ro" --entrypoint kyverno launchpad-gate-worker:ci \
+              apply /etc/launchpad/policies/gates --json "/tests/$1" --policy-report --output-format json --remove-color || true
+          }
+          policies pass.json | jq -e '.summary.fail == 0 and .summary.error == 0 and .summary.pass == 5'
+          policies fail.json | jq -e '.summary.fail == 5'
           test "$(run id -u)" = "10001"
           run node /app/node_modules/@launchpad/verifier/dist/cli.js 2>&1 | grep -q "usage: launchpad-verify"
           # Without a trust policy the worker must refuse to start.

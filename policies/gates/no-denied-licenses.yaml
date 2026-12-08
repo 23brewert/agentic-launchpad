@@ -1,0 +1,23 @@
+# Licenses the organization does not accept in shipped images. Edit the
+# list to match your legal policy.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: no-denied-licenses
+  annotations:
+    gates.launchpad/category: quality
+    policies.kyverno.io/description: No SBOM package uses a denied license.
+spec:
+  evaluation:
+    mode: JSON
+  matchConditions:
+    - name: gate-subject
+      expression: "has(object.kind) && object.kind == 'ImageGateSubject'"
+  variables:
+    - name: denied
+      expression: >-
+        object.sbom.packages.filter(p, p.licenses.exists(l, l.matches('(^|[^A-Za-z])(AGPL-3\\.0|SSPL-1\\.0)')))
+        .map(p, p.name + (has(p.version) ? '@' + p.version : ''))
+  validations:
+    - expression: "size(variables.denied) == 0"
+      messageExpression: "'packages with denied licenses: ' + variables.denied.join(', ')"

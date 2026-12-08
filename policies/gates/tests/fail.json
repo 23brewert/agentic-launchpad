@@ -1,0 +1,53 @@
+{
+    "apiVersion": "launchpad/v1alpha1",
+    "kind": "ImageGateSubject",
+    "project": {
+        "slug": "orders",
+        "repoUrl": "https://github.com/acme/orders"
+    },
+    "image": {
+        "ref": "r",
+        "digest": "d",
+        "config": {
+            "user": "root",
+            "exposedPorts": [],
+            "envNames": [
+                "PATH",
+                "DB_PASSWORD",
+                "NPM_TOKEN"
+            ],
+            "labels": {},
+            "entrypoint": [],
+            "cmd": [],
+            "healthcheck": false
+        },
+        "baseImage": {}
+    },
+    "signature": {
+        "verified": true
+    },
+    "provenance": {
+        "verified": true,
+        "origin": "ci",
+        "sourceRepo": "https://github.com/evil/other"
+    },
+    "sbom": {
+        "present": true,
+        "packages": [
+            {
+                "name": "mongo-thing",
+                "version": "1.0",
+                "licenses": [
+                    "SSPL-1.0"
+                ]
+            },
+            {
+                "name": "x",
+                "licenses": [
+                    "LGPL-2.1"
+                ]
+            }
+        ]
+    },
+    "vulnerabilities": null
+}

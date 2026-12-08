@@ -12,6 +12,8 @@ It drives standard open source tools through argument arrays (never a shell), so
 | Vulnerabilities | `trivy sbom` (default) or `grype sbom:` | Scans the SBOM, so the image is pulled once; findings keep OSV, GHSA and vendor aliases |
 | Base image | `crane manifest` | OCI annotations `org.opencontainers.image.base.name` and `.base.digest` |
 | Metrics, policy | `cosign verify-attestation --type <predicate URI>` | The two Launchpad predicates below |
+| Image config | `crane config` | User, ports, labels, entrypoint and env variable names (values are dropped) |
+| Platform policies | `kyverno apply <dirs> --json subject.json` | Org `ValidatingPolicy` files in `policies.dirs`, see `docs/gates.md` |
 
 Tool failures never throw. They come back as `verified: false` with the tool's error, or as a missing `vulnerabilities` block, and in `warnings`. The gate engine then fails the matching checks. References must be pinned by digest; every tool is handed `registry/repo@sha256:...`, never a tag.
 
@@ -30,6 +32,7 @@ Tool failures never throw. They come back as `verified: false` with the tool's e
   ],
   "ciBuilders": ["^https://github\\.com/actions/runner", "^https://ci\\.example\\.internal/"],
   "scanner": "trivy",
+  "policies": { "dirs": ["/etc/launchpad/policies/gates"] },
   "env": { "TRIVY_DB_REPOSITORY": "registry.example.internal/mirror/trivy-db" }
 }
 ```

@@ -33,7 +33,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
 const log = (message: string) => console.log(JSON.stringify({ at: new Date().toISOString(), msg: message }));
 log("gate worker started");
 while (!stopping) {
-  const worked = await service.runNext((ref) => collectEvidence(ref, config), log).catch((error: unknown) => {
+  const worked = await service.runNext((ref, context) => collectEvidence(ref, config, undefined, undefined, context), log).catch((error: unknown) => {
     log(`worker error: ${(error as Error).message}`);
     return false;
   });
