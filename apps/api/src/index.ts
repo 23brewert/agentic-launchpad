@@ -3,6 +3,7 @@ import {
   connect,
   createAuthRepository,
   createClusterRepository,
+  createDeployRepository,
   createGatesRepository,
   createOAuthRepository,
   createRbacRepository,
@@ -11,6 +12,7 @@ import {
   seedDemoData,
 } from "@launchpad/db";
 import { buildApp } from "./app.js";
+import { gitopsFromEnv, catalogImagesFromEnv } from "./deploy/config.js";
 import { Sealer } from "./auth/crypto.js";
 import { OidcProvider } from "./auth/oidc.js";
 import { ensureLocalAdmin } from "./auth/plugin.js";
@@ -71,6 +73,9 @@ const app = await buildApp({
   repo,
   rbac,
   clusters: createClusterRepository(db),
+  deploys: createDeployRepository(db),
+  ...gitopsFromEnv(env),
+  ...catalogImagesFromEnv(env),
   settings,
   gates,
   evidenceMaxAgeHours: Number(env.LAUNCHPAD_GATE_EVIDENCE_MAX_AGE_HOURS ?? 24),

@@ -1,0 +1,168 @@
+import { useState } from "react";
+import { ApiError, api, type Cluster, type EnvironmentView, type ProjectDetail } from "../api.js";
+import { formatDateTime } from "../lib/model.js";
+import { Badge, describeError, type Tone, useLoad } from "../lib/ui.js";
+
+/** Badge for an environment: phase from the cluster agent, or why there is none. */
+export function environmentBadge(env: EnvironmentView): { label: string; tone: Tone } {
+  if (!env.cluster) return { label: "Not placed", tone: "neutral" };
+  if (!env.status) return { label: "No report yet", tone: "neutral" };
+  if (env.status.stale) return { label: "Agent silent", tone: "warn" };
+  if (env.status.phase === "ready") return { label: "Healthy", tone: "ok" };
+  if (env.status.phase === "progressing") return { label: "Rolling out", tone: "accent" };
+  return { label: "Degraded", tone: "error" };
+}
+
+function fallbackViews(project: ProjectDetail): EnvironmentView[] {
+  return project.environments.map((env) => ({
+    tier: env.tier,
+    namespace: env.namespace,
+    cluster: env.clusterId ? { name: env.clusterId, baseDomain: "" } : null,
+    status: null,
+  }));
+}
+
+function Placement(props: { project: ProjectDetail; env: EnvironmentView; clusters: Cluster[]; onPlaced: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | undefined>();
+  const id = `place-${props.env.tier}`;
+  return (
+    <div className="field">
+      <label htmlFor={id}>Cluster</label>
+      <select
+        id={id}
+        value={props.env.cluster?.name ?? ""}
+        disabled={busy}
+        onChange={(e) => {
+          setBusy(true);
+          setError(undefined);
+          api.placeEnvironment(props.project.id, props.env.tier, e.target.value || null).then(
+            () => {
+              setBusy(false);
+              props.onPlaced();
+            },
+            (failure: unknown) => {
+              setBusy(false);
+              setError(describeError(failure));
+            },
+          );
+        }}
+      >
+        <option value="">Not placed</option>
+        {props.clusters.map((c) => (
+          <option key={c.name} value={c.name}>
+            {c.name}
+          </option>
+        ))}
+      </select>
+      {error && (
+        <span className="field-hint error-text" role="alert">
+          {error}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function Card(props: { project: ProjectDetail; env: EnvironmentView; clusters: Cluster[] | undefined; onPlaced: () => void }) {
+  const { env } = props;
+  const badge = environmentBadge(env);
+  const urls = Object.entries(env.status?.urls ?? {});
+  return (
+    <div className="env-card">
+      <div className="env-card-head">
+        <span className="mono env-name">{env.tier}</span>
+        <Badge tone={badge.tone}>{badge.label}</Badge>
+      </div>
+      <dl className="env-facts">
+        <div>
+          <dt>Namespace</dt>
+          <dd className="mono">{env.namespace}</dd>
+        </div>
+        {!props.clusters && (
+          <div>
+            <dt>Cluster</dt>
+            <dd>{env.cluster ? <span className="mono">{env.cluster.name}</span> : <span className="muted">Not placed yet</span>}</dd>
+          </div>
+        )}
+      </dl>
+      {props.clusters && <Placement project={props.project} env={env} clusters={props.clusters} onPlaced={props.onPlaced} />}
+      {env.status && (
+        <>
+          {env.status.services.length > 0 && (
+            <ul className="env-list" aria-label={`${env.tier} services`}>
+              {env.status.services.map((s) => (
+                <li key={s.name} title={s.message ?? s.image}>
+                  <span className="mono">{s.name}</span>
+                  <span className={s.failed ? "error-text" : s.ready ? "ok-text" : "muted"}>
+                    {s.readyReplicas}/{s.desiredReplicas} ready
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {env.status.dependencies.length > 0 && (
+            <ul className="env-list" aria-label={`${env.tier} dependencies`}>
+              {env.status.dependencies.map((d) => (
+                <li key={d.name} title={d.message}>
+                  <span>
+                    <span className="mono">{d.name}</span> <span className="hint">{d.kind}</span>
+                  </span>
+                  <span className={d.ready ? "ok-text" : "muted"}>{d.ready ? "Ready" : "Not ready"}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {urls.map(([service, url]) => (
+            <a key={service} href={url} target="_blank" rel="noreferrer" className="env-url mono">
+              {url.replace(/^https:\/\//, "").replace(/\/$/, "")}
+            </a>
+          ))}
+          <span className="hint">Reported {formatDateTime(env.status.receivedAt)}</span>
+        </>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The four environment cards. Placement is offered to people who can list
+ * clusters (platform admins); everyone else sees where each one runs.
+ */
+export function EnvironmentCards({ project, canPlace }: { project: ProjectDetail; canPlace: boolean }) {
+  const [load, reload] = useLoad(async () => {
+    const [views, clusters] = await Promise.all([
+      api.environments(project.id).then(
+        (r) => r.items,
+        (error: unknown) => {
+          // Servers without cluster status still show the environments.
+          if (error instanceof ApiError && error.status === 404) return fallbackViews(project);
+          throw error;
+        },
+      ),
+      canPlace ? api.clusters().then((r) => r.items, () => undefined) : Promise.resolve(undefined),
+    ]);
+    return { views, clusters };
+  }, [project.id, canPlace]);
+
+  return (
+    <section className="panel stack-tight" aria-labelledby="env-title">
+      <div className="section-head">
+        <h2 id="env-title">Environments</h2>
+        <span className="hint">Images promote dev, test, stage, prod with the same digest</span>
+      </div>
+      {load.state === "error" && <p className="hint error-text">Live status could not be loaded. {describeError(load.error)}</p>}
+      <div className="env-grid">
+        {(load.state === "ready" ? load.data.views : fallbackViews(project)).map((env) => (
+          <Card
+            key={env.tier}
+            project={project}
+            env={env}
+            clusters={load.state === "ready" ? load.data.clusters : undefined}
+            onPlaced={reload}
+          />
+        ))}
+      </div>
+    </section>
+  );
+}

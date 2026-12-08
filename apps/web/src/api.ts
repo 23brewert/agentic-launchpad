@@ -161,6 +161,49 @@ export type BaseImageRuleInput = Pick<BaseImageRule, "repository" | "tags" | "di
   note?: string | null;
 };
 
+export interface Cluster {
+  name: string;
+  baseDomain: string;
+  ingressClassName: string | null;
+  agentVersion: string | null;
+  lastReportAt: string | null;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface ServiceStatus {
+  name: string;
+  image: string;
+  desiredReplicas: number;
+  readyReplicas: number;
+  ready: boolean;
+  failed: boolean;
+  message?: string;
+}
+
+export interface DependencyStatus {
+  name: string;
+  kind: string;
+  ready: boolean;
+  message?: string;
+}
+
+/** One environment with where it runs and what its cluster agent last reported. */
+export interface EnvironmentView {
+  tier: EnvironmentTier;
+  namespace: string;
+  cluster: { name: string; baseDomain: string } | null;
+  status: null | {
+    phase: "ready" | "progressing" | "degraded";
+    observedAt: string;
+    receivedAt: string;
+    stale: boolean;
+    urls: Record<string, string>;
+    services: ServiceStatus[];
+    dependencies: DependencyStatus[];
+  };
+}
+
 /** An HTTP error from the API, with the API's error code and message when it sent them. */
 export class ApiError extends Error {
   constructor(
@@ -216,6 +259,17 @@ export const api = {
   createRoleBinding: (input: NewRoleBinding) =>
     request<RoleBinding>("/api/v1/role-bindings", { method: "POST", body: JSON.stringify(input) }),
   deleteRoleBinding: (id: string) => request<void>(`/api/v1/role-bindings/${id}`, { method: "DELETE" }),
+  environments: (projectId: string) => request<{ items: EnvironmentView[] }>(`/api/v1/projects/${projectId}/environments`),
+  placeEnvironment: (projectId: string, tier: EnvironmentTier, cluster: string | null) =>
+    request<void>(`/api/v1/projects/${projectId}/environments/${tier}/cluster`, {
+      method: "PUT",
+      body: JSON.stringify({ cluster }),
+    }),
+  clusters: () => request<{ items: Cluster[] }>("/api/v1/clusters"),
+  createCluster: (input: { name: string; baseDomain: string; ingressClassName?: string }) =>
+    request<{ cluster: Cluster; token: string }>("/api/v1/clusters", { method: "POST", body: JSON.stringify(input) }),
+  rotateClusterToken: (name: string) =>
+    request<{ token: string }>(`/api/v1/clusters/${encodeURIComponent(name)}/token`, { method: "POST", body: "{}" }),
   brandingSettings: () => request<BrandingSettings>("/api/v1/admin/branding"),
   saveBranding: (overrides: BrandingOverrides) =>
     request<Branding>("/api/v1/admin/branding", { method: "PUT", body: JSON.stringify(overrides) }),
