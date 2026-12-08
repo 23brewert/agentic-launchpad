@@ -51,6 +51,8 @@ Tag the image with a semantic version such as `1.4.2` or `1.5.0-rc.1` (the `qual
 
 Call `get_budget_status` first. If `overBudget` is true, or `atRisk` is true and the change adds replicas, resources or a new environment, tell the user which budget (project, team, department, company or cost center) is affected and let them decide before deploying.
 
+Then call `check_placement` with the tier and the full launchpad.yaml. If the result is `refuse`, the deploy will be refused too: follow the `check-capacity-before-deploy` skill.
+
 `deploy` with the tier and the full launchpad.yaml. Each service runs the newest image admitted to that tier, pinned by digest. Launchpad commits the manifests to the GitOps repository and Fleet applies them.
 
 - `not_placed`: an admin must place the environment on a cluster first.

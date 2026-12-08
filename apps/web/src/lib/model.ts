@@ -9,6 +9,7 @@ export const ROLE_LABELS: Record<Role, string> = {
   developer: "Developer",
   approver: "Approver",
   viewer: "Viewer",
+  cluster_viewer: "Cluster viewer",
 };
 
 export const ROLE_DESCRIPTIONS: Record<Role, string> = {
@@ -19,6 +20,7 @@ export const ROLE_DESCRIPTIONS: Record<Role, string> = {
   developer: "Reads and deploys projects.",
   approver: "Signs off promotions and manages waivers.",
   viewer: "Read only: projects and the audit log.",
+  cluster_viewer: "Reads clusters, capacity and alerts, and acknowledges alerts. Global scope only.",
 };
 
 export const KIND_LABELS: Record<OrgUnit["kind"], string> = {

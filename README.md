@@ -121,7 +121,7 @@ MCP tools today:
 | `get_connections` | An environment's connection map: what each workload talks to, on which port and protocol, and what network policy dropped |
 | `list_skills`, `get_skill` | Org skills, also served as `skill://` resources |
 
-Built-in skills: `launchpad-workflow` (the whole process), `ship-a-release` (build, sign, register, promote and deploy), `onboard-existing-app` (bring existing code in any language into compliance, changing only what policy needs) and `containerize-app` (Dockerfile rules with notes for Node.js, Python, Go, Java, .NET, Rust, Ruby, PHP and static front ends). Compliance checks read the build files, never the source, so they work for any language. The same checks are on the REST API at `POST /api/v1/compliance/check` for CI.
+Built-in skills: `launchpad-workflow` (the whole process), `ship-a-release` (build, sign, register, promote and deploy), `onboard-existing-app` (bring existing code in any language into compliance, changing only what policy needs), `check-capacity-before-deploy` (check that an environment fits before deploying, and what to do when it does not) and `containerize-app` (Dockerfile rules with notes for Node.js, Python, Go, Java, .NET, Rust, Ruby, PHP and static front ends). Compliance checks read the build files, never the source, so they work for any language. The same checks are on the REST API at `POST /api/v1/compliance/check` for CI.
 
 ## Security
 

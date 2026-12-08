@@ -220,6 +220,7 @@ export const role = pgEnum("role", [
   "developer",
   "approver",
   "viewer",
+  "cluster_viewer",
 ]);
 
 /** A role granted to a user or an IdP group at a scope, inherited downward. */
@@ -606,4 +607,194 @@ export const secretStores = pgTable(
         or (${t.scopeType} = 'project' and ${t.projectId} is not null and ${t.orgUnitId} is null)`,
     ),
   ],
+);
+
+// ------------------------------------------------- capacity and alerting
+
+/** The last capacity section and component health each cluster reported. */
+export const clusterCapacity = pgTable("cluster_capacity", {
+  clusterName: text("cluster_name")
+    .primaryKey()
+    .references(() => clusters.name, { onDelete: "cascade" }),
+  /** ClusterCapacity from @launchpad/deploy. */
+  capacity: jsonb("capacity").$type<Record<string, unknown>>(),
+  capacityObservedAt: timestamp("capacity_observed_at", { withTimezone: true }),
+  /** ClusterComponents from @launchpad/deploy. */
+  components: jsonb("components").$type<Record<string, unknown>>(),
+  componentsObservedAt: timestamp("components_observed_at", { withTimezone: true }),
+  /** When each component was first seen not ready, by name; cleared when it recovers. */
+  notReadySince: jsonb("not_ready_since").$type<Record<string, string>>().notNull().default({}),
+  receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * Downsampled capacity per cluster and subject (cluster, pool:<name>,
+ * storage:<class>) and resource: hourly rows for 30 days, daily for 400.
+ * Values are the peak within the bucket.
+ */
+export const clusterCapacitySamples = pgTable(
+  "cluster_capacity_samples",
+  {
+    clusterName: text("cluster_name")
+      .notNull()
+      .references(() => clusters.name, { onDelete: "cascade" }),
+    bucket: text("bucket").$type<"hour" | "day">().notNull(),
+    at: timestamp("at", { withTimezone: true }).notNull(),
+    subject: text("subject").notNull(),
+    resource: text("resource").notNull(),
+    allocatable: doublePrecision("allocatable").notNull(),
+    requested: doublePrecision("requested").notNull(),
+    used: doublePrecision("used"),
+  },
+  (t) => [
+    uniqueIndex("cluster_capacity_samples_key").on(t.clusterName, t.bucket, t.at, t.subject, t.resource),
+    index("cluster_capacity_samples_at_idx").on(t.bucket, t.at),
+  ],
+);
+
+export const alertLayerScope = pgEnum("alert_layer_scope", ["company", "cluster", "org_unit", "project"]);
+
+/** Alert thresholds per level (see mergeAlertThresholds in @launchpad/core). */
+export const alertThresholdLayers = pgTable(
+  "alert_threshold_layers",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    scope: alertLayerScope("scope").notNull(),
+    clusterName: text("cluster_name").references(() => clusters.name, { onDelete: "cascade" }),
+    orgUnitId: uuid("org_unit_id").references(() => orgUnits.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
+    layer: jsonb("layer").$type<Record<string, unknown>>().notNull(),
+    updatedBy: text("updated_by").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("alert_threshold_layers_scope_key").on(t.scope, t.clusterName, t.orgUnitId, t.projectId),
+    check(
+      "alert_threshold_layers_scope_check",
+      sql`(${t.scope} = 'company' and ${t.clusterName} is null and ${t.orgUnitId} is null and ${t.projectId} is null)
+        or (${t.scope} = 'cluster' and ${t.clusterName} is not null and ${t.orgUnitId} is null and ${t.projectId} is null)
+        or (${t.scope} = 'org_unit' and ${t.orgUnitId} is not null and ${t.clusterName} is null and ${t.projectId} is null)
+        or (${t.scope} = 'project' and ${t.projectId} is not null and ${t.clusterName} is null and ${t.orgUnitId} is null)`,
+    ),
+  ],
+);
+
+/**
+ * Where alerts are delivered. config holds only non-secret settings; a
+ * secret (webhook URL, bot token, SMTP password) is named by secretKey, a key
+ * of the channel-secrets Secret mounted into the API.
+ */
+export const notificationChannels = pgTable(
+  "notification_channels",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    kind: text("kind").$type<"webhook" | "slack" | "teams" | "email" | "alertmanager">().notNull(),
+    config: jsonb("config").$type<Record<string, unknown>>().notNull().default({}),
+    secretKey: text("secret_key"),
+    enabled: integer("enabled").notNull().default(1),
+    scopeType: scopeType("scope_type").notNull(),
+    orgUnitId: uuid("org_unit_id").references(() => orgUnits.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
+    lastDeliveryAt: timestamp("last_delivery_at", { withTimezone: true }),
+    lastError: text("last_error"),
+    createdBy: text("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique("notification_channels_name_unique").on(t.name),
+    check(
+      "notification_channels_scope_check",
+      sql`(${t.scopeType} = 'global' and ${t.orgUnitId} is null and ${t.projectId} is null)
+        or (${t.scopeType} = 'org_unit' and ${t.orgUnitId} is not null and ${t.projectId} is null)
+        or (${t.scopeType} = 'project' and ${t.projectId} is not null and ${t.orgUnitId} is null)`,
+    ),
+  ],
+);
+
+/** Which channels receive which categories and severities for a scope. */
+export const alertRoutes = pgTable(
+  "alert_routes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    channelId: uuid("channel_id")
+      .notNull()
+      .references(() => notificationChannels.id, { onDelete: "cascade" }),
+    scopeType: scopeType("scope_type").notNull(),
+    orgUnitId: uuid("org_unit_id").references(() => orgUnits.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
+    /** Empty means every category. */
+    categories: jsonb("categories").$type<string[]>().notNull().default([]),
+    minSeverity: text("min_severity").$type<"warning" | "critical">().notNull().default("warning"),
+    /** Re-notify a still-firing alert after this many minutes; null uses 240 for critical, 1440 for warning. */
+    renotifyMinutes: integer("renotify_minutes"),
+    createdBy: text("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("alert_routes_scope_idx").on(t.scopeType, t.orgUnitId, t.projectId)],
+);
+
+export const alertState = pgEnum("alert_state", ["pending", "firing", "acknowledged", "resolved"]);
+
+/** One row per alert fingerprint (rule, cluster, subject); repeats update it. */
+export const alerts = pgTable(
+  "alerts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    fingerprint: text("fingerprint").notNull(),
+    metric: text("metric").notNull(),
+    category: text("category").notNull(),
+    severity: text("severity").$type<"info" | "warning" | "critical">().notNull(),
+    state: alertState("state").notNull(),
+    clusterName: text("cluster_name").references(() => clusters.name, { onDelete: "cascade" }),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
+    namespace: text("namespace"),
+    subject: text("subject").notNull(),
+    value: doublePrecision("value").notNull(),
+    threshold: doublePrecision("threshold"),
+    message: text("message").notNull(),
+    action: text("action"),
+    pendingSince: timestamp("pending_since", { withTimezone: true }),
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    /** When the value first came back clear of the threshold, for hysteresis. */
+    clearSince: timestamp("clear_since", { withTimezone: true }),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    acknowledgedBy: text("acknowledged_by"),
+    acknowledgedAt: timestamp("acknowledged_at", { withTimezone: true }),
+    notifiedAt: timestamp("notified_at", { withTimezone: true }),
+    notifiedSeverity: text("notified_severity"),
+  },
+  (t) => [
+    index("alerts_fingerprint_idx").on(t.fingerprint, t.state),
+    index("alerts_state_idx").on(t.state, t.lastSeenAt),
+    index("alerts_cluster_idx").on(t.clusterName),
+  ],
+);
+
+/** A time-boxed mute, matched by fingerprint, or by cluster and metric. */
+export const alertSilences = pgTable("alert_silences", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  fingerprint: text("fingerprint"),
+  clusterName: text("cluster_name"),
+  metric: text("metric"),
+  reason: text("reason").notNull(),
+  createdBy: text("created_by").notNull(),
+  startsAt: timestamp("starts_at", { withTimezone: true }).notNull().defaultNow(),
+  endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
+});
+
+/** Soft reservations: a placement counts against headroom for 15 minutes until reports catch up. */
+export const placementReservations = pgTable(
+  "placement_reservations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    clusterName: text("cluster_name")
+      .notNull()
+      .references(() => clusters.name, { onDelete: "cascade" }),
+    environmentId: uuid("environment_id").references(() => environments.id, { onDelete: "cascade" }),
+    resources: jsonb("resources").$type<{ resources: Record<string, number>; storage: Record<string, number> }>().notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("placement_reservations_cluster_idx").on(t.clusterName, t.expiresAt)],
 );

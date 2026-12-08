@@ -158,10 +158,118 @@ export const EnvironmentStatus = z.object({
 });
 export type EnvironmentStatus = z.infer<typeof EnvironmentStatus>;
 
+/**
+ * Capacity figures for one resource. CPU is in millicores, memory and storage
+ * in bytes, pods and extended resources (nvidia.com/gpu) in units. `used` is
+ * absent when nothing measured it.
+ */
+const Amount = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+export const ResourceFigures = z.object({
+  capacity: Amount,
+  allocatable: Amount,
+  requested: Amount,
+  limits: Amount,
+  used: Amount.optional(),
+});
+export type ResourceFigures = z.infer<typeof ResourceFigures>;
+const ResourceName = z.string().min(1).max(253);
+export const ResourceMap = z.record(ResourceName, ResourceFigures);
+export type ResourceMap = z.infer<typeof ResourceMap>;
+
+export const CAPACITY_SOURCES = ["requests-only", "metrics-server", "prometheus"] as const;
+
+export const NodeCapacity = z.object({
+  name: z.string().max(253),
+  pool: z.string().max(253),
+  ready: z.boolean(),
+  schedulable: z.boolean(),
+  pressure: z.array(z.string().max(64)).max(8),
+  kubeletVersion: z.string().max(128),
+  pods: z.number().int().min(0),
+  resources: ResourceMap,
+});
+export type NodeCapacity = z.infer<typeof NodeCapacity>;
+
+export const PoolCapacity = z.object({
+  name: z.string().max(253),
+  nodes: z.number().int().min(0),
+  readyNodes: z.number().int().min(0),
+  cordonedNodes: z.number().int().min(0),
+  resources: ResourceMap,
+  /** Allocatable of the pool's largest ready node, for the N+1 check. */
+  largestNode: z.record(ResourceName, Amount),
+});
+export type PoolCapacity = z.infer<typeof PoolCapacity>;
+
+export const StorageClassCapacity = z.object({
+  name: z.string().max(253),
+  provisioner: z.string().max(253),
+  default: z.boolean(),
+  claims: z.number().int().min(0),
+  pendingClaims: z.number().int().min(0),
+  requested: Amount,
+  bound: Amount,
+  /** Free space in the backing pool, from CSIStorageCapacity or Longhorn. */
+  available: Amount.optional(),
+  backendCapacity: Amount.optional(),
+  /** Measured fill from kubelet volume stats (Prometheus only). */
+  used: Amount.optional(),
+  backendSource: z.string().max(64).optional(),
+});
+export type StorageClassCapacity = z.infer<typeof StorageClassCapacity>;
+
+export const TierQuota = z.object({
+  tier: z.string().max(32),
+  environments: z.number().int().min(0),
+  asleep: z.number().int().min(0),
+  hard: z.record(ResourceName, Amount),
+});
+export type TierQuota = z.infer<typeof TierQuota>;
+
+export const ClusterCapacity = z.object({
+  observedAt: z.iso.datetime({ offset: true }),
+  source: z.enum(CAPACITY_SOURCES),
+  poolLabel: z.string().max(512),
+  totals: ResourceMap,
+  nodes: z.array(NodeCapacity).max(500),
+  nodesTruncated: z.boolean().optional(),
+  pools: z.array(PoolCapacity).max(200),
+  storageClasses: z.array(StorageClassCapacity).max(100),
+  quota: z.array(TierQuota).max(16),
+  pending: z.object({
+    total: z.number().int().min(0),
+    byReason: z.record(z.string().max(253), z.number().int().min(0)),
+    byNamespace: z.record(z.string().max(63), z.number().int().min(0)),
+  }),
+  warnings: z.array(z.string().max(1024)).max(50).optional(),
+});
+export type ClusterCapacity = z.infer<typeof ClusterCapacity>;
+
+export const ComponentHealth = z.object({
+  name: z.string().max(253),
+  namespace: z.string().max(63).optional(),
+  installed: z.boolean(),
+  ready: z.boolean(),
+  version: z.string().max(128).optional(),
+  message: z.string().max(2048).optional(),
+});
+export type ComponentHealth = z.infer<typeof ComponentHealth>;
+
+export const ClusterComponents = z.object({
+  observedAt: z.iso.datetime({ offset: true }),
+  kubernetesVersion: z.string().max(128),
+  distribution: z.string().max(32),
+  components: z.array(ComponentHealth).max(100),
+});
+export type ClusterComponents = z.infer<typeof ClusterComponents>;
+
 export const ClusterStatusReport = z.object({
   cluster: z.string().min(1),
   agentVersion: z.string(),
   observedAt: z.iso.datetime({ offset: true }),
   environments: z.array(EnvironmentStatus),
+  /** Sent every capacity interval (5 minutes by default), not every sync. */
+  capacity: ClusterCapacity.optional(),
+  components: ClusterComponents.optional(),
 });
 export type ClusterStatusReport = z.infer<typeof ClusterStatusReport>;

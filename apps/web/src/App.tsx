@@ -23,6 +23,11 @@ import { SpendPage } from "./spend/SpendPage.js";
 import { TeardownPolicyPage } from "./lifecycle/TeardownPolicyPage.js";
 import { SecretStoresPage } from "./secrets/SecretStoresPage.js";
 import { ErrorMessage } from "./StatusMessage.js";
+import { AlertBell, AlertDetailPage, AlertsPage } from "./capacity/AlertsPage.js";
+import { AlertSettingsPage } from "./capacity/AlertSettingsPage.js";
+import { ClusterDetailPage } from "./capacity/ClusterDetailPage.js";
+import { NotificationsPage } from "./capacity/NotificationsPage.js";
+import { canReadClusters } from "./capacity/capacity.js";
 
 type Session = { kind: "loading" } | { kind: "signed-out" } | { kind: "unreachable" } | { kind: "signed-in"; session: PortalSession };
 
@@ -46,6 +51,8 @@ interface NavItem {
   /** Paths below this one also mark it active. */
   prefix?: boolean;
   adminOnly?: boolean;
+  /** Shown to platform admins, security admins and cluster viewers. */
+  clusterReaders?: boolean;
 }
 
 const NAV: { head: string; items: NavItem[] }[] = [
@@ -54,6 +61,7 @@ const NAV: { head: string; items: NavItem[] }[] = [
     items: [
       { path: "/projects", label: "Projects", prefix: true },
       { path: "/connect", label: "Connect an agent" },
+      { path: "/alerts", label: "Alerts", prefix: true },
     ],
   },
   {
@@ -67,7 +75,9 @@ const NAV: { head: string; items: NavItem[] }[] = [
   {
     head: "Admin",
     items: [
-      { path: "/admin/clusters", label: "Clusters", adminOnly: true, prefix: true },
+      { path: "/admin/clusters", label: "Clusters", clusterReaders: true, prefix: true },
+      { path: "/admin/alerts", label: "Capacity and alerts", clusterReaders: true },
+      { path: "/admin/notifications", label: "Notifications" },
       { path: "/admin/images", label: "Images and mirrors" },
       { path: "/admin/secrets", label: "Secret stores" },
       { path: "/admin/upgrade-policy", label: "Upgrade policy" },
@@ -101,8 +111,16 @@ function Page({ path, session, onBrandingChanged }: { path: string; session: Por
   if (path === "/organization") return <OrgPage />;
   if (path === "/spend") return <SpendPage />;
   if (path === "/access" && session.isPlatformAdmin) return <AccessPage />;
-  if (path === "/admin/clusters" && session.isPlatformAdmin) return <ClustersPage />;
+  const clusterReader = canReadClusters(session.bindings);
+  if (path === "/admin/clusters" && clusterReader) return <ClustersPage />;
   if (path === "/admin/clusters/new" && session.isPlatformAdmin) return <ClusterWizard />;
+  const cluster = /^\/admin\/clusters\/([a-z0-9-]{1,63})$/.exec(path);
+  if (cluster && cluster[1] !== "new" && clusterReader) return <ClusterDetailPage key={cluster[1]} name={cluster[1]!} />;
+  if (path === "/admin/alerts" && clusterReader) return <AlertSettingsPage />;
+  if (path === "/admin/notifications") return <NotificationsPage />;
+  if (path === "/alerts") return <AlertsPage />;
+  const alert = /^\/alerts\/([0-9a-f-]{36})$/i.exec(path);
+  if (alert) return <AlertDetailPage key={alert[1]} id={alert[1]!} />;
   if (path === "/admin/images") return <ImagesPage />;
   if (path === "/admin/secrets") return <SecretStoresPage />;
   if (path === "/admin/upgrade-policy") return <UpgradePolicyPage />;
@@ -127,7 +145,9 @@ function Sidebar(props: { branding: Branding; theme: Theme; session: PortalSessi
         <BrandMark branding={props.branding} theme={props.theme} />
       </div>
       {NAV.map((section) => {
-        const items = section.items.filter((item) => !item.adminOnly || session.isPlatformAdmin);
+        const items = section.items.filter(
+          (item) => (!item.adminOnly || session.isPlatformAdmin) && (!item.clusterReaders || canReadClusters(session.bindings)),
+        );
         if (items.length === 0) return null;
         return (
           <div className="sidebar-section" key={section.head}>
@@ -217,6 +237,7 @@ export function App() {
                 </span>
               )}
               <div className="shell-actions">
+                <AlertBell />
                 {themeButton}
                 <button type="button" className="button button-small" onClick={signOut}>
                   Sign out

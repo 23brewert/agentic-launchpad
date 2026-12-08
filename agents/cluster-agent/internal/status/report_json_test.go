@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/capacity"
 	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/flows"
 	lpruntime "github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/runtime"
 )
@@ -66,6 +67,42 @@ func TestReportJSONFixture(t *testing.T) {
 				},
 			},
 		}},
+	}
+	used := int64(5200)
+	usedMem := int64(20 << 30)
+	avail := int64(400 << 30)
+	backend := int64(900 << 30)
+	usedDisk := int64(120 << 30)
+	report.Capacity = &capacity.Capacity{
+		ObservedAt: *at("2026-12-08T04:00:00Z"), Source: "metrics-server", PoolLabel: "node.kubernetes.io/pool,node-role.kubernetes.io/*",
+		Totals: capacity.Resources{
+			"cpu":    {Capacity: 24000, Allocatable: 23400, Requested: 14000, Limits: 20000, Used: &used},
+			"memory": {Capacity: 96 << 30, Allocatable: 94 << 30, Requested: 60 << 30, Limits: 80 << 30, Used: &usedMem},
+			"pods":   {Capacity: 330, Allocatable: 330, Requested: 92},
+		},
+		Nodes: []capacity.Node{{
+			Name: "worker-1", Pool: "workers", Ready: true, Schedulable: true, Pressure: []string{}, KubeletVersion: "v1.35.1+rke2r1", Pods: 31,
+			Resources: capacity.Resources{"cpu": {Capacity: 8000, Allocatable: 7800, Requested: 4700, Limits: 6000, Used: &used}},
+		}},
+		Pools: []capacity.Pool{{
+			Name: "workers", Nodes: 3, ReadyNodes: 3, CordonedNodes: 0,
+			Resources:   capacity.Resources{"cpu": {Capacity: 24000, Allocatable: 23400, Requested: 14000, Limits: 20000, Used: &used}},
+			LargestNode: map[string]int64{"cpu": 7800, "memory": 31 << 30, "pods": 110},
+		}},
+		StorageClasses: []capacity.StorageClass{{
+			Name: "longhorn", Provisioner: "driver.longhorn.io", Default: true, Claims: 6, PendingClaims: 0,
+			Requested: 200 << 30, Bound: 200 << 30, Available: &avail, BackendCapacity: &backend, Used: &usedDisk, BackendSource: "longhorn",
+		}},
+		Quota: []capacity.TierQuota{{Tier: "stage", Environments: 1, Asleep: 0, Hard: map[string]int64{"cpu": 8000, "memory": 16 << 30, "pods": 60, "storage": 200 << 30}}},
+		Pending: capacity.Pending{Total: 1, ByReason: map[string]int{"insufficient-cpu": 1}, ByNamespace: map[string]int{"shop-stage": 1}},
+	}
+	report.Components = &capacity.Health{
+		ObservedAt: *at("2026-12-08T04:00:00Z"), KubernetesVersion: "v1.35.1+rke2r1", Distribution: "rke2",
+		Components: []capacity.Component{
+			{Name: "fleet-agent", Namespace: "cattle-fleet-system", Installed: true, Ready: true, Version: "v0.14.1"},
+			{Name: "cert-manager", Namespace: "cert-manager", Installed: true, Ready: false, Version: "v1.19.2", Message: "1 certificates not ready: shop-stage/web-tls"},
+			{Name: "tetragon", Installed: false, Ready: false},
+		},
 	}
 	got, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {

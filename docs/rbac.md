@@ -15,12 +15,13 @@ Scopes inherit downward: global covers everything, a company covers its departme
 | Role value | Who it is for | Allowed actions |
 | --- | --- | --- |
 | `platform_admin` | Runs Launchpad. Global scope only. | All actions |
-| `security_admin` | Security team | `project.read`, `waiver.manage`, `threshold.manage`, `base_image.manage`, `audit.read`, `cost.read`, `secret_store.manage` |
-| `org_unit_admin` | Head of a department or team | `org.manage`, `cost_center.manage`, `project.create`, `project.read`, `project.update`, `threshold.manage`, `role_binding.manage`, `cost.read`, `budget.manage`, `project.renew`, `secret_store.manage` |
-| `project_maintainer` | Owns a project | `project.read`, `project.update`, `project.deploy`, `promotion.approve`, `threshold.manage`, `cost.read`, `project.renew` |
+| `security_admin` | Security team | `project.read`, `waiver.manage`, `threshold.manage`, `base_image.manage`, `audit.read`, `cost.read`, `secret_store.manage`, `cluster.read` |
+| `org_unit_admin` | Head of a department or team | `org.manage`, `cost_center.manage`, `project.create`, `project.read`, `project.update`, `threshold.manage`, `role_binding.manage`, `cost.read`, `budget.manage`, `project.renew`, `secret_store.manage`, `alert.manage`, `alert.respond` |
+| `project_maintainer` | Owns a project | `project.read`, `project.update`, `project.deploy`, `promotion.approve`, `threshold.manage`, `cost.read`, `project.renew`, `alert.manage`, `alert.respond` |
 | `developer` | Works on a project | `project.read`, `project.deploy`, `cost.read` |
 | `approver` | Signs off promotions | `project.read`, `promotion.approve`, `waiver.manage`, `cost.read` |
 | `viewer` | Read only | `project.read`, `audit.read`, `cost.read` |
+| `cluster_viewer` | Operations staff who watch clusters. Global scope only. | `cluster.read`, `alert.respond`, `cost.read` |
 
 ## Actions
 
@@ -39,7 +40,10 @@ Scopes inherit downward: global covers everything, a company covers its departme
 | `threshold.manage` | `PUT` thresholds on the company, a team or a project; `PUT`, `DELETE` upgrade policy overrides on a team (`/api/v1/org-units/:id/upgrade-policy`) or a project (`/api/v1/projects/:id/upgrade-policy`) | That org unit or project |
 | `base_image.manage` | `POST`, `PUT`, `DELETE /api/v1/admin/base-images` | Global |
 | `role_binding.manage` | `GET`, `POST`, `DELETE /api/v1/role-bindings` | The binding's scope (listing needs global) |
-| `cluster.manage` | `GET`, `POST /api/v1/clusters`, `POST /api/v1/clusters/:name/token`, `PUT /api/v1/clusters/:name/opencost`, `POST /api/v1/costs/collect` | Global (platform admins only) |
+| `cluster.read` | `GET /api/v1/clusters`, `GET /api/v1/clusters/:name/capacity`, `.../capacity/history`, `.../components`, `GET /api/v1/admin/capacity-policy`, company and cluster alert threshold reads, every alert (others see only their projects' alerts), full detail in `GET /api/v1/clusters/headroom` and `POST /api/v1/placement/check` | Global |
+| `alert.manage` | `PUT`, `DELETE` alert thresholds on the company, a cluster, an org unit or a project; notification channels and alert routes | Global for the company and clusters; otherwise that org unit or project |
+| `alert.respond` | `POST /api/v1/alerts/:id/ack`, `POST`, `DELETE /api/v1/alert-silences` | The alert's project, or global for cluster alerts |
+| `cluster.manage` | `POST /api/v1/clusters`, `PUT /api/v1/admin/capacity-policy`, overriding a capacity refusal, `POST /api/v1/clusters/:name/token`, `PUT /api/v1/clusters/:name/opencost`, `POST /api/v1/costs/collect` | Global (platform admins only) |
 | `cost.read` | `GET /api/v1/projects/:id/costs`; filters `GET /api/v1/costs/summary` and `GET /api/v1/budgets` to org units bound at or below the caller's binding, plus readable projects | The project, or the org unit |
 | `budget.manage` | `POST /api/v1/budgets`, `PATCH`, `DELETE /api/v1/budgets/:id` | The org unit, the cost center's owning unit, or the project |
 | `secret_store.manage` | `POST /api/v1/secret-stores`, `PUT`, `DELETE /api/v1/secret-stores/:id`; filters `GET /api/v1/secret-stores` to the stores the caller can manage | The store's scope: global, the org unit or the project |

@@ -38,6 +38,9 @@ describe("ClusterStatusReport", () => {
     expect(env.runtime?.findings?.high).toBe(2);
     expect(env.runtime?.policyDrops?.egress).toBe(3);
     expect(env.services[0]?.runningSince).toBe("2026-12-06T10:00:00Z");
+    expect(parsed.capacity?.pools[0]?.largestNode.cpu).toBe(7800);
+    expect(parsed.capacity?.storageClasses[0]?.backendSource).toBe("longhorn");
+    expect(parsed.components?.distribution).toBe("rke2");
     expect(env.connections?.items.map((c) => `${c.from.name}->${c.to.name}:${c.port}`)).toEqual(["traefik->web:8080", "web->api.payments.example:443"]);
   });
 

@@ -124,5 +124,138 @@
         ]
       }
     }
-  ]
+  ],
+  "capacity": {
+    "observedAt": "2026-12-08T04:00:00Z",
+    "source": "metrics-server",
+    "poolLabel": "node.kubernetes.io/pool,node-role.kubernetes.io/*",
+    "totals": {
+      "cpu": {
+        "capacity": 24000,
+        "allocatable": 23400,
+        "requested": 14000,
+        "limits": 20000,
+        "used": 5200
+      },
+      "memory": {
+        "capacity": 103079215104,
+        "allocatable": 100931731456,
+        "requested": 64424509440,
+        "limits": 85899345920,
+        "used": 21474836480
+      },
+      "pods": {
+        "capacity": 330,
+        "allocatable": 330,
+        "requested": 92,
+        "limits": 0
+      }
+    },
+    "nodes": [
+      {
+        "name": "worker-1",
+        "pool": "workers",
+        "ready": true,
+        "schedulable": true,
+        "pressure": [],
+        "kubeletVersion": "v1.35.1+rke2r1",
+        "pods": 31,
+        "resources": {
+          "cpu": {
+            "capacity": 8000,
+            "allocatable": 7800,
+            "requested": 4700,
+            "limits": 6000,
+            "used": 5200
+          }
+        }
+      }
+    ],
+    "pools": [
+      {
+        "name": "workers",
+        "nodes": 3,
+        "readyNodes": 3,
+        "cordonedNodes": 0,
+        "resources": {
+          "cpu": {
+            "capacity": 24000,
+            "allocatable": 23400,
+            "requested": 14000,
+            "limits": 20000,
+            "used": 5200
+          }
+        },
+        "largestNode": {
+          "cpu": 7800,
+          "memory": 33285996544,
+          "pods": 110
+        }
+      }
+    ],
+    "storageClasses": [
+      {
+        "name": "longhorn",
+        "provisioner": "driver.longhorn.io",
+        "default": true,
+        "claims": 6,
+        "pendingClaims": 0,
+        "requested": 214748364800,
+        "bound": 214748364800,
+        "available": 429496729600,
+        "backendCapacity": 966367641600,
+        "used": 128849018880,
+        "backendSource": "longhorn"
+      }
+    ],
+    "quota": [
+      {
+        "tier": "stage",
+        "environments": 1,
+        "asleep": 0,
+        "hard": {
+          "cpu": 8000,
+          "memory": 17179869184,
+          "pods": 60,
+          "storage": 214748364800
+        }
+      }
+    ],
+    "pending": {
+      "total": 1,
+      "byReason": {
+        "insufficient-cpu": 1
+      },
+      "byNamespace": {
+        "shop-stage": 1
+      }
+    }
+  },
+  "components": {
+    "observedAt": "2026-12-08T04:00:00Z",
+    "kubernetesVersion": "v1.35.1+rke2r1",
+    "distribution": "rke2",
+    "components": [
+      {
+        "name": "fleet-agent",
+        "namespace": "cattle-fleet-system",
+        "installed": true,
+        "ready": true,
+        "version": "v0.14.1"
+      },
+      {
+        "name": "cert-manager",
+        "namespace": "cert-manager",
+        "installed": true,
+        "ready": false,
+        "version": "v1.19.2",
+        "message": "1 certificates not ready: shop-stage/web-tls"
+      },
+      {
+        "name": "tetragon",
+        "installed": false,
+        "ready": false
+      }
+    ]
+  }
 }

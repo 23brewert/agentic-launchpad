@@ -182,6 +182,17 @@ export interface Cluster {
   lastReportAt: string | null;
   /** OpenCost API base URL the cost collector reads. */
   opencostUrl?: string | null;
+  /** More than five minutes since the last report. */
+  agentSilent?: boolean;
+  /** Latest capacity totals and storage classes, when the server collects capacity. */
+  capacity?: {
+    totals: Record<string, import("./capacity/capacity.js").Figures>;
+    storageClasses: import("./capacity/capacity.js").StorageClassView[];
+    pending: { total: number } | null;
+    observedAt: string | null;
+  } | null;
+  components?: { kubernetesVersion: string | null; distribution: string | null; installed: number; notReady: number } | null;
+  alerts?: { critical: number; warning: number };
   createdBy: string;
   createdAt: string;
 }
@@ -405,10 +416,10 @@ export const api = {
     request<RoleBinding>("/api/v1/role-bindings", { method: "POST", body: JSON.stringify(input) }),
   deleteRoleBinding: (id: string) => request<void>(`/api/v1/role-bindings/${id}`, { method: "DELETE" }),
   environments: (projectId: string) => request<{ items: EnvironmentView[] }>(`/api/v1/projects/${projectId}/environments`),
-  placeEnvironment: (projectId: string, tier: EnvironmentTier, cluster: string | null) =>
+  placeEnvironment: (projectId: string, tier: EnvironmentTier, cluster: string | null, overrideReason?: string) =>
     request<void>(`/api/v1/projects/${projectId}/environments/${tier}/cluster`, {
       method: "PUT",
-      body: JSON.stringify({ cluster }),
+      body: JSON.stringify({ cluster, ...(overrideReason ? { capacityOverride: { reason: overrideReason } } : {}) }),
     }),
   images: (projectId: string) => request<{ items: ImageSummary[] }>(`/api/v1/projects/${projectId}/images`),
   image: (projectId: string, imageId: string) => request<ImageDetail>(`/api/v1/projects/${projectId}/images/${imageId}`),
