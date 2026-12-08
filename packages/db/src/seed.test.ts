@@ -3,6 +3,7 @@ import type { Connection } from "./client.js";
 import { createRbacRepository, type RbacRepository } from "./rbac-repository.js";
 import { createRepository, type Repository } from "./repository.js";
 import { seedDemoData } from "./seed.js";
+import { createGatesRepository } from "./gates-repository.js";
 import { createSettingsRepository } from "./settings-repository.js";
 import { createTestDatabase } from "./testing.js";
 
@@ -40,6 +41,13 @@ describe("seedDemoData", () => {
     const settings = createSettingsRepository(conn.db);
     await seedDemoData(repo, rbac, settings);
     expect((await settings.listMirrors()).map((m) => m.upstream).sort()).toEqual(["docker.io", "ghcr.io"]);
+  });
+
+  it("adds example approved base images when given the gates repository", async () => {
+    const gates = createGatesRepository(conn.db);
+    await seedDemoData(repo, rbac, createSettingsRepository(conn.db), gates);
+    const rules = await gates.listBaseImageRules();
+    expect(rules.map((r) => r.repository)).toContain("docker.io/library/node");
   });
 
   it("leaves an install that already has a company alone", async () => {
