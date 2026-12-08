@@ -1533,3 +1533,13 @@ select.input {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.preset-list {
+  max-height: 55vh;
+  overflow-y: auto;
+  padding-right: var(--lp-space-2);
+}
+
+.preset-list .check {
+  align-items: flex-start;
+}
