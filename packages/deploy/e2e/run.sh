@@ -4,8 +4,9 @@
 # network policy blocks other namespaces, and every catalog and Fleet object
 # the renderer writes is accepted by the real CRDs.
 #
-# Needs: kubectl, helm, docker, a current kube context, and a built
+# Needs: kubectl, helm, docker, jq, a current kube context, and a built
 # packages/deploy (pnpm turbo run build --filter=@launchpad/deploy).
+# Set CLUSTER_AGENT to a built cluster-agent binary to also check the agent.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -49,10 +50,20 @@ kubectl -n e2e-dev exec deploy/web -- sh -c 'test -n "$DB_URL"'
 
 probe() {
   # A pod that passes the restricted Pod Security Standard and fetches a URL.
+  # It runs to completion and we read its log afterwards: attaching with
+  # `kubectl run -i` can miss the output of a container that exits quickly.
   local ns="$1" name="$2" url="$3"
-  kubectl -n "$ns" run "$name" --rm -i --restart=Never --quiet --image=docker.io/curlimages/curl:latest \
+  kubectl -n "$ns" run "$name" --restart=Never --image=docker.io/curlimages/curl:latest \
     --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":100,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"'"$name"'","image":"docker.io/curlimages/curl:latest","args":["-sS","-o","/dev/null","-m","5","-w","%{http_code}","'"$url"'"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' \
-    2>/dev/null
+    >/dev/null
+  local phase=""
+  for _ in $(seq 1 60); do
+    phase="$(kubectl -n "$ns" get "pod/$name" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
+    [[ "$phase" == Succeeded || "$phase" == Failed ]] && break
+    sleep 1
+  done
+  kubectl -n "$ns" logs "pod/$name" 2>/dev/null || true
+  kubectl -n "$ns" delete pod "$name" --wait=false >/dev/null 2>&1 || true
 }
 
 step "Checking network policy: same namespace allowed"
@@ -82,6 +93,39 @@ $render --spec "$here/launchpad.yaml" --tier dev --image "web=$image" \
   --fleet-out "$work/fleet" --cluster local --repo https://git.example.com/platform/deployments.git >/dev/null
 kubectl create namespace fleet-default --dry-run=client -o yaml | kubectl apply -f -
 kubectl apply --server-side --dry-run=server -f "$work/fleet/fleet/gitrepos/e2e-dev.yaml"
+
+if [[ -n "${CLUSTER_AGENT:-}" ]]; then
+  step "Running the cluster agent once with its least-privilege service account"
+  repo_root="$here/../../.."
+  kubectl apply -f "$repo_root/deploy/cluster-agent/rbac.yaml"
+  # Ask the agent for a secret the same way a rendered environment does.
+  kubectl -n e2e-dev create configmap launchpad-generated-secrets \
+    --from-literal=secrets.json='[{"name":"e2e-generated","keys":["password"]}]' \
+    --dry-run=client -o yaml | kubectl label --local -f - launchpad/generated-secrets=true -o yaml | kubectl apply -f -
+  token="$(kubectl -n launchpad-system create token cluster-agent --duration=10m)"
+  server="$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')"
+  kubectl config view --minify --raw -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d > "$work/ca.crt"
+  cat > "$work/agent.kubeconfig" <<KUBE
+apiVersion: v1
+kind: Config
+clusters: [{name: e2e, cluster: {server: "$server", certificate-authority: "$work/ca.crt"}}]
+users: [{name: agent, user: {token: "$token"}}]
+contexts: [{name: agent, context: {cluster: e2e, user: agent}}]
+current-context: agent
+KUBE
+  KUBECONFIG="$work/agent.kubeconfig" LAUNCHPAD_CLUSTER_NAME=e2e "$CLUSTER_AGENT" --once --print > "$work/report.json"
+  cat "$work/report.json"
+  kubectl -n e2e-dev get secret e2e-generated -o jsonpath='{.data.password}' | base64 -d | grep -Eq '^[A-Za-z0-9_-]{40,}$'
+  phase="$(jq -r '.environments[] | select(.namespace=="e2e-dev") | .phase' "$work/report.json")"
+  db="$(jq -r '.environments[] | select(.namespace=="e2e-dev") | .dependencies[] | select(.name=="db") | .ready' "$work/report.json")"
+  url="$(jq -r '.environments[] | select(.namespace=="e2e-dev") | .urls.web' "$work/report.json")"
+  [[ "$url" == "http://web-e2e-dev.apps.example.internal/" ]] || { echo "unexpected web url: $url"; exit 1; }
+  [[ "$phase" == ready && "$db" == true ]] || { echo "expected e2e-dev ready with db ready, got phase=$phase db=$db"; exit 1; }
+  # The agent must not be able to read secrets.
+  if KUBECONFIG="$work/agent.kubeconfig" kubectl -n e2e-dev get secret db-app >/dev/null 2>&1; then
+    echo "the cluster agent can read secrets; its role is too broad"; exit 1
+  fi
+fi
 
 echo
 echo "e2e passed"

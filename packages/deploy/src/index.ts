@@ -4,3 +4,4 @@ export * from "./labels.js";
 export * from "./catalog.js";
 export * from "./render.js";
 export * from "./fleet.js";
+export * from "./status.js";

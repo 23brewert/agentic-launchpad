@@ -23,7 +23,7 @@ See [docs/architecture.md](docs/architecture.md) for the design and roadmap, and
 | `packages/ui` | Design tokens from the Launchpad UI kit: CSS variables (light and dark) and typed TS. |
 | `packages/core` | Shared types and Zod schemas: projects, environments, roles, thresholds. |
 | `packages/deploy` | `launchpad.yaml` schema, Kubernetes and service catalog rendering per environment, Fleet GitOps output. See [docs/deploy.md](docs/deploy.md). |
-| `agents/cluster-agent` | Go agent that will run in each managed cluster. |
+| `agents/cluster-agent` | Go agent in each managed cluster: creates generated secrets and reports environment status. |
 | `skills/` | Org skills in `SKILL.md` format, served to agents. |
 | `docs/` | Architecture and design notes. |
 

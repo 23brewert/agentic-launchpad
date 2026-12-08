@@ -1,0 +1,51 @@
+# Runs the cluster agent. Apply rbac.yaml first, then create the token secret:
+#   kubectl -n launchpad-system create secret generic cluster-agent-token --from-literal=token=<agent token>
+# and set LAUNCHPAD_CLUSTER_NAME and LAUNCHPAD_API_URL below.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cluster-agent
+  namespace: launchpad-system
+  labels:
+    app.kubernetes.io/name: launchpad-cluster-agent
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: launchpad-cluster-agent
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: launchpad-cluster-agent
+    spec:
+      serviceAccountName: cluster-agent
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: agent
+          image: ghcr.io/23brewert/agentic-launchpad/cluster-agent:main
+          env:
+            - name: LAUNCHPAD_CLUSTER_NAME
+              value: rke2-dev
+            - name: LAUNCHPAD_API_URL
+              value: https://launchpad.example.com
+            - name: LAUNCHPAD_AGENT_TOKEN_FILE
+              value: /var/run/launchpad/token
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 200m, memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: token
+              mountPath: /var/run/launchpad
+              readOnly: true
+      volumes:
+        - name: token
+          secret:
+            secretName: cluster-agent-token
