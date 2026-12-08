@@ -10,6 +10,7 @@ import {
   createRbacRepository,
   createRepository,
   createSettingsRepository,
+  createUpgradePolicyRepository,
   seedDemoData,
 } from "@launchpad/db";
 import { buildApp } from "./app.js";
@@ -85,6 +86,7 @@ const app = await buildApp({
   gates,
   evidenceMaxAgeHours: Number(env.LAUNCHPAD_GATE_EVIDENCE_MAX_AGE_HOURS ?? 24),
   costs: { repo: costs, currency: costCurrency, shareIdle: costShareIdle },
+  upgradePolicies: createUpgradePolicyRepository(db),
   oauthRepo: createOAuthRepository(db),
   oauthMetadataDocuments: env.LAUNCHPAD_OAUTH_METADATA_DOCUMENTS !== "false",
   branding: brandingFromEnv(env),

@@ -10,3 +10,4 @@ export * from "./cluster-repository.js";
 export * from "./deploy-repository.js";
 export * from "./settings-repository.js";
 export * from "./cost-repository.js";
+export * from "./upgrade-policy-repository.js";

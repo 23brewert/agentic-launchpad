@@ -508,3 +508,26 @@ export const budgets = pgTable(
     ),
   ],
 );
+
+// ---------------------------------------------------------- upgrade policy
+
+/**
+ * Team and project overrides of the company upgrade policy (the company policy
+ * is the settings row upgrade_policy). See mergeUpgradePolicy in @launchpad/core.
+ */
+export const upgradePolicyLayers = pgTable(
+  "upgrade_policy_layers",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgUnitId: uuid("org_unit_id").references(() => orgUnits.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
+    layer: jsonb("layer").$type<{ values: Record<string, unknown>; overridable: string[] }>().notNull(),
+    updatedBy: text("updated_by").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("upgrade_policy_layers_unit_idx").on(t.orgUnitId).where(sql`${t.orgUnitId} is not null`),
+    uniqueIndex("upgrade_policy_layers_project_idx").on(t.projectId).where(sql`${t.projectId} is not null`),
+    check("upgrade_policy_layers_target_check", sql`(${t.orgUnitId} is null) <> (${t.projectId} is null)`),
+  ],
+);

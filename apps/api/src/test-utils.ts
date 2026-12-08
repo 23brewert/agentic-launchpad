@@ -10,6 +10,7 @@ import {
   createRbacRepository,
   createRepository,
   createSettingsRepository,
+  createUpgradePolicyRepository,
 } from "@launchpad/db";
 import { createTestDatabase } from "@launchpad/db/testing";
 import type { FastifyInstance } from "fastify";
@@ -48,6 +49,7 @@ export async function createTestApp(
     settings: createSettingsRepository(conn.db),
     gates: createGatesRepository(conn.db),
     oauthRepo: createOAuthRepository(conn.db),
+    upgradePolicies: createUpgradePolicyRepository(conn.db),
     costs: { repo: createCostRepository(conn.db), currency: "USD", ...costs },
     ...extra,
     auth: {

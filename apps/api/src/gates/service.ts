@@ -13,6 +13,8 @@ import {
   type ThresholdLayer,
   type ThresholdLevel,
   thresholdsForTier,
+  compromisedGateMode,
+  type UpgradePolicy,
 } from "@launchpad/core";
 import { type Actor, type GatesRepository, type ImageRow, toBaseImageRule, toWaiver } from "@launchpad/db";
 import type { RuntimeStatusSource } from "./runtime.js";
@@ -32,6 +34,11 @@ export interface GateServiceOptions {
    * reliability.runtime_soak_hours. Without it those checks fail closed.
    */
   runtimeStatus?: RuntimeStatusSource;
+  /**
+   * The project's effective upgrade policy. With it, gates add
+   * security.known_compromised and block or warn as the policy says.
+   */
+  upgradePolicy?: (projectId: string) => Promise<UpgradePolicy>;
 }
 
 const SYSTEM: Actor = { type: "system", id: "gate-worker" };
@@ -83,10 +90,11 @@ export function createGateService(gates: GatesRepository, options: GateServiceOp
   ): Promise<{ result: GateResult; thresholds: MergeResult["effective"] } | undefined> {
     const evidence = evidenceOf(image);
     if (!evidence) return undefined;
-    const [{ effective }, rules, waivers] = await Promise.all([
+    const [{ effective }, rules, waivers, upgradePolicy] = await Promise.all([
       effectiveThresholds(image.projectId),
       gates.listBaseImageRules(),
       gates.listWaivers(image.projectId),
+      options.upgradePolicy?.(image.projectId),
     ]);
     const runtime = await runtimeFor(image, evidence.digest, tier, effective);
     const result = evaluateGate({
@@ -97,6 +105,7 @@ export function createGateService(gates: GatesRepository, options: GateServiceOp
       waivers: waivers.map(toWaiver),
       now: now(),
       ...(runtime && { runtime }),
+      ...(upgradePolicy && { compromised: compromisedGateMode(upgradePolicy) }),
     });
     return { result, thresholds: effective };
   }

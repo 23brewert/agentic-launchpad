@@ -1,5 +1,6 @@
 import { type BaseImageRule, ENVIRONMENT_TIERS, type EnvironmentTier, matchBaseImage, parseImageRef } from "@launchpad/core";
 import { type LaunchpadSpec, parseSpec } from "@launchpad/deploy";
+import { checkRenovateConfig } from "./renovate.js";
 import { exposedPorts, finalUser, keyValues, parseDockerfile, type Stage } from "./dockerfile.js";
 
 export type Severity = "error" | "warning";
@@ -31,6 +32,8 @@ export const POLICY_RULES: PolicyRule[] = [
   { id: "build.no_remote_add", severity: "warning", title: "No ADD from URLs", why: "Remote downloads are not verified; fetch with checksums in a build stage instead." },
   { id: "config.port_matches", severity: "warning", title: "Service ports match what the image EXPOSEs", why: "A mismatch usually means the health check and traffic go to the wrong port." },
   { id: "config.health_check", severity: "warning", title: "Each service answers its health check", why: "Readiness and liveness probes default to GET /healthz on the service port." },
+  { id: "deps.renovate_present", severity: "error", title: "The repository has a Renovate config (checked when a project is given)", why: "Renovate opens the upgrade and security fix PRs the org's upgrade policy describes." },
+  { id: "deps.renovate_policy", severity: "error", title: "The Renovate config matches the project's upgrade policy", why: "Release-age holds and auto-merge limits only protect the app if the repository's config carries them; get_renovate_config renders it." },
   { id: "config.prod_replicas", severity: "warning", title: "Production runs at least 2 replicas", why: "One replica means downtime on every deploy and node drain." },
 ];
 
@@ -49,6 +52,11 @@ export interface ComplianceInput {
   files: Record<string, string>;
   baseImageRules: BaseImageRule[];
   now?: Date;
+  /**
+   * The Renovate config rendered from the project's upgrade policy. When set,
+   * the repository's renovate.json must be among the files and match it.
+   */
+  renovateConfig?: Record<string, unknown>;
 }
 
 export interface ComplianceReport {
@@ -222,6 +230,8 @@ export function checkCompliance(input: ComplianceInput): ComplianceReport {
     }
     checkSpec(file, parsed.spec, ports, report);
   }
+
+  if (input.renovateConfig) report.findings.push(...checkRenovateConfig(input.files, input.renovateConfig));
 
   report.errors = report.findings.filter((f) => f.severity === "error").length;
   report.warnings = report.findings.length - report.errors;

@@ -18,6 +18,7 @@ import {
   type Repository,
   type Resource,
   type SettingsRepository,
+  type UpgradePolicyRepository,
 } from "@launchpad/db";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { type AuthOptions, registerAuth } from "./auth/plugin.js";
@@ -34,6 +35,7 @@ import type { RenderContext } from "@launchpad/deploy";
 import { effectiveBranding, registerSettingsRoutes } from "./settings-routes.js";
 import type { z } from "zod";
 import { type CostOptions, registerCostRoutes } from "./costs/routes.js";
+import { effectiveUpgradePolicy, registerUpgradePolicyRoutes, renovateConfigResponse } from "./upgrade-policy-routes.js";
 
 export interface AppOptions {
   repo: Repository;
@@ -63,6 +65,13 @@ export interface AppOptions {
   evidenceMaxAgeHours?: number;
   /** Spend and budgets from OpenCost. The routes are left out when unset. */
   costs?: CostOptions;
+  /** Team and project upgrade policy overrides; the routes, Renovate config and compromised-package gate need it. */
+  upgradePolicies?: UpgradePolicyRepository;
+}
+
+/** The effective upgrade policy per project, for the gate service. */
+export function upgradePolicySource(policies: UpgradePolicyRepository) {
+  return async (projectId: string) => (await effectiveUpgradePolicy(policies, projectId)).policy;
 }
 
 function actorOf(request: FastifyRequest): Actor {
@@ -216,11 +225,22 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     const service = createGateService(options.gates, {
       evidenceMaxAgeMs: (options.evidenceMaxAgeHours ?? 24) * 3_600_000,
       runtimeStatus: runtimeStatusSource(repo, options.clusters),
+      ...(options.upgradePolicies && { upgradePolicy: upgradePolicySource(options.upgradePolicies) }),
     });
     registerGateRoutes(app, { repo, gates: options.gates, service, authorize, actorOf });
   }
   registerPortalRoutes(app, { repo, rbac, authorize, actorOf });
-  registerComplianceRoutes(app, { ...(options.gates ? { gates: options.gates } : {}) });
+  const policies = options.upgradePolicies;
+  registerComplianceRoutes(app, {
+    ...(options.gates ? { gates: options.gates } : {}),
+    ...(policies && {
+      renovateConfigFor: async (request: FastifyRequest, projectId: string) => {
+        if (!(await repo.getProject(projectId))) return undefined;
+        await authorize(request, "project.read", { type: "project", id: projectId });
+        return renovateConfigResponse(await effectiveUpgradePolicy(policies, projectId)).config;
+      },
+    }),
+  });
   registerClusterRoutes(app, { repo, clusters: options.clusters, authorize, actorOf });
   registerDeployRoutes(app, {
     repo,
@@ -233,6 +253,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   });
   registerSettingsRoutes(app, { repo, settings: options.settings, envBranding: branding, authorize, actorOf });
   if (options.costs) registerCostRoutes(app, { repo, rbac, costs: options.costs, authorize, actorOf });
+  if (policies) registerUpgradePolicyRoutes(app, { repo, policies, authorize, actorOf });
 
   return app;
 }
