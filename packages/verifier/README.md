@@ -81,4 +81,4 @@ Keys must start with `quality.`, `reliability.` or `security.` and use lowercase
 
 ## Image
 
-`Dockerfile` builds a non-root image with Node 26 and pinned versions of cosign v3.1.6, syft v1.57.2, grype v0.122.1, trivy v0.77.0 and crane v0.22.1. The tools are compiled with `go install`, which verifies every module against the Go checksum database.
+The gate worker image (`apps/api/worker.Dockerfile`) contains this package, its `launchpad-verify` CLI and pinned versions of cosign v3.1.6, syft v1.57.2, grype v0.122.1, trivy v0.77.0 and crane v0.22.1. The tools are compiled with `go install`, which verifies every module against the Go checksum database.

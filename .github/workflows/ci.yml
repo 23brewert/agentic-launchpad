@@ -64,3 +64,27 @@ jobs:
         with:
           version: v4.3.3
       - run: packages/deploy/e2e/run.sh
+
+  # Builds the gate worker image and checks that every tool runs inside it.
+  worker-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -f apps/api/worker.Dockerfile -t launchpad-gate-worker:ci .
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          run() { docker run --rm --entrypoint "$1" launchpad-gate-worker:ci "${@:2}"; }
+          run cosign version
+          run syft version
+          run grype version
+          run trivy --version
+          run crane version
+          test "$(run id -u)" = "10001"
+          run node /app/node_modules/@launchpad/verifier/dist/cli.js 2>&1 | grep -q "usage: launchpad-verify"
+          # Without a trust policy the worker must refuse to start.
+          if docker run --rm launchpad-gate-worker:ci > out.txt 2>&1; then cat out.txt; exit 1; fi
+          grep -q "LAUNCHPAD_VERIFIER_CONFIG is required" out.txt

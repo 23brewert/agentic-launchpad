@@ -6,7 +6,7 @@ import { createGateService } from "./gates/service.js";
 
 /**
  * The gate worker: drains queued image evaluations. It runs cosign, syft and
- * trivy or grype, so it ships in the verifier image (packages/verifier/Dockerfile)
+ * trivy or grype, so it ships in its own image (apps/api/worker.Dockerfile)
  * and scales out by running more replicas; the queue uses SKIP LOCKED.
  */
 function required(name: string): string {
