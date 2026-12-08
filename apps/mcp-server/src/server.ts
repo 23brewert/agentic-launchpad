@@ -17,6 +17,8 @@ Typical flow:
 4. Create the project with create_project. It gets dev, test, stage and prod environments.
 5. Make the app compliant: read get_policy and get_service_catalog, write or fix the Dockerfile and
    launchpad.yaml, then call check_compliance with the files until it reports compliant: true.
+   Write the project's renovate.json from get_renovate_config and pass projectId to check_compliance so the
+   upgrade policy is checked too.
    For an app that already exists, load the "onboard-existing-app" skill first: change only what policy
    requires and keep the app's behavior.
 6. Ship: the developer or CI builds, signs and pushes the image. Then register_image, check get_gate_status,
@@ -222,11 +224,33 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
       inputSchema: {
         files: z
           .record(z.string(), z.string())
-          .describe('Repository path to file contents, for example {"Dockerfile": "...", "launchpad.yaml": "...", ".dockerignore": "..."}'),
+          .describe('Repository path to file contents, for example {"Dockerfile": "...", "launchpad.yaml": "...", ".dockerignore": "...", "renovate.json": "..."}'),
+        projectId: UUID.optional().describe(
+          "Project id. With it, renovate.json is also checked against the project's upgrade policy, so include it in files",
+        ),
       },
       annotations: { readOnlyHint: true },
     },
-    async ({ files }) => fromApi(await api.post("/api/v1/compliance/check", { files })),
+    async ({ files, projectId }) => fromApi(await api.post("/api/v1/compliance/check", { files, ...(projectId && { projectId }) })),
+  );
+
+  server.registerTool(
+    "get_renovate_config",
+    {
+      title: "Get Renovate config",
+      description:
+        "Returns the renovate.json a project's repository must carry, rendered from the org's upgrade policy with the " +
+        "team and project overrides applied: release-age hold, which upgrades merge on their own (patch-level security " +
+        "fixes by default), OSV and GitHub vulnerability alerts, schedule and grouping. Write `content` to `path` " +
+        "unchanged, set branch protection to require `requiredStatusChecks`, then run check_compliance with projectId.",
+      inputSchema: { projectId: UUID.describe("Project id from list_projects") },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ projectId }) =>
+      fromApi(await api.get(`/api/v1/projects/${projectId}/renovate-config`), (body) => {
+        const b = body as { path: string; content: string; requiredStatusChecks: unknown; policy: unknown; violations: unknown[] };
+        return { path: b.path, content: b.content, requiredStatusChecks: b.requiredStatusChecks, policy: b.policy, violations: b.violations };
+      }),
   );
 
   server.registerTool(

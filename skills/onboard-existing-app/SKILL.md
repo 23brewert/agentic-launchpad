@@ -27,7 +27,7 @@ Find and read, without changing anything yet:
 
 ## 2. Run the check on what exists
 
-Call `check_compliance` with the current Dockerfile(s), .dockerignore and launchpad.yaml (whichever exist). Missing files are reported as findings. This list is your plan.
+Call `check_compliance` with the projectId and the current Dockerfile(s), .dockerignore, launchpad.yaml and Renovate config (whichever exist). Missing files are reported as findings. This list is your plan.
 
 ## 3. Map the existing setup
 
@@ -56,4 +56,4 @@ Load `containerize-app` and adjust the existing Dockerfile rather than replacing
 
 ## 5. Write launchpad.yaml, then check again
 
-Follow steps 6 and 7 of `launchpad-workflow`. Repeat `check_compliance` until `compliant` is true, then summarize for the user: what changed, what policy required it, and any warnings left with the reason.
+Follow steps 6, 7 and 8 of `launchpad-workflow`. An existing Renovate or Dependabot setup is replaced by the renovate.json from `get_renovate_config`; keep the team's own package rules (pins, allowedVersions, labels) only where they do not set auto-merge or release-age options, and tell the user what you dropped. Repeat `check_compliance` until `compliant` is true, then summarize for the user: what changed, what policy required it, and any warnings left with the reason.

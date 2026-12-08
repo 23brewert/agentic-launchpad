@@ -36,7 +36,7 @@ describe("project tools", () => {
     const client = await connect(fakeApi({}).api);
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name)).toEqual(
-      expect.arrayContaining(["whoami", "list_org_units", "list_cost_centers", "list_projects", "get_project", "create_project", "create_org_unit", "create_cost_center", "get_policy", "get_service_catalog", "validate_config", "check_compliance", "register_image", "list_images", "get_image", "get_gate_status", "promote", "get_environments", "deploy", "get_costs", "get_budget_status"]),
+      expect.arrayContaining(["whoami", "list_org_units", "list_cost_centers", "list_projects", "get_project", "create_project", "create_org_unit", "create_cost_center", "get_policy", "get_service_catalog", "validate_config", "check_compliance", "register_image", "list_images", "get_image", "get_gate_status", "promote", "get_environments", "deploy", "get_costs", "get_budget_status", "get_renovate_config"]),
     );
     expect(client.getInstructions()).toContain("any language or runtime");
   });
@@ -205,5 +205,38 @@ describe("project tools", () => {
       `/api/v1/projects/${TEAM}/costs?month=2026-10`,
       "/api/v1/costs/summary",
     ]);
+  });
+});
+
+describe("upgrade policy tools", () => {
+  const PROJECT = "7a2b3c4d-1111-4c39-9d3e-0f0d2a2b8a11";
+
+  it("returns the rendered renovate.json for the agent to write", async () => {
+    const body = {
+      path: "renovate.json",
+      content: '{\n  "extends": ["config:best-practices"]\n}\n',
+      config: { extends: ["config:best-practices"] },
+      requiredStatusChecks: [{ key: "ci", description: "CI passes" }],
+      policy: { autoMerge: "security_patches" },
+      violations: [],
+    };
+    const { api, calls } = fakeApi({ [`GET /api/v1/projects/${PROJECT}/renovate-config`]: { status: 200, body } });
+    const client = await connect(api);
+    const result = await client.callTool({ name: "get_renovate_config", arguments: { projectId: PROJECT } });
+    expect(result.isError).toBeFalsy();
+    const parsed = JSON.parse(text(result));
+    expect(parsed).toMatchObject({ path: "renovate.json", content: body.content, requiredStatusChecks: body.requiredStatusChecks });
+    expect(parsed.config).toBeUndefined();
+    expect(calls).toEqual([{ method: "GET", path: `/api/v1/projects/${PROJECT}/renovate-config` }]);
+  });
+
+  it("passes the project to check_compliance so renovate.json is checked", async () => {
+    const report = { compliant: false, errors: 1, warnings: 0, findings: [{ rule: "deps.renovate_present" }], baseImages: [] };
+    const { api, calls } = fakeApi({ "POST /api/v1/compliance/check": { status: 200, body: report } });
+    const client = await connect(api);
+    const files = { Dockerfile: "FROM scratch" };
+    await client.callTool({ name: "check_compliance", arguments: { files, projectId: PROJECT } });
+    await client.callTool({ name: "check_compliance", arguments: { files } });
+    expect(calls.map((c) => c.body)).toEqual([{ files, projectId: PROJECT }, { files }]);
   });
 });
