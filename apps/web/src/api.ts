@@ -1,4 +1,13 @@
-import type { EnvironmentTier, OrgUnitKind, Role } from "@launchpad/core";
+import type {
+  Branding,
+  BrandingOverrides,
+  CreateRegistryMirrorInput,
+  EnvironmentTier,
+  MirrorKind,
+  OrgUnitKind,
+  Role,
+  UpgradePolicy,
+} from "@launchpad/core";
 import type { ConnectInfo } from "./connect/clients.js";
 
 export interface Me {
@@ -88,6 +97,52 @@ export interface AuditEvent {
   detail: Record<string, unknown>;
 }
 
+export interface BrandingSettings {
+  overrides: BrandingOverrides;
+  defaults: Branding;
+  effective: Branding;
+  updatedBy: string | null;
+  updatedAt: string | null;
+}
+
+export interface UpgradePolicySettings {
+  policy: UpgradePolicy;
+  isDefault: boolean;
+  updatedBy?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface RegistryMirror {
+  id: string;
+  name: string;
+  kind: MirrorKind;
+  endpoint: string;
+  upstream: string;
+  note: string | null;
+  createdBy: string;
+  createdAt: string;
+}
+
+/** A base image allowlist rule, served by the image gates API. */
+export interface BaseImageRule {
+  id: string;
+  repository: string;
+  tags: string[];
+  digests: string[];
+  mirrors: string[];
+  tiers: EnvironmentTier[];
+  expiresAt: string | null;
+  note: string | null;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type BaseImageRuleInput = Pick<BaseImageRule, "repository" | "tags" | "digests" | "mirrors" | "tiers"> & {
+  expiresAt?: string | null;
+  note?: string | null;
+};
+
 /** An HTTP error from the API, with the API's error code and message when it sent them. */
 export class ApiError extends Error {
   constructor(
@@ -143,6 +198,23 @@ export const api = {
   createRoleBinding: (input: NewRoleBinding) =>
     request<RoleBinding>("/api/v1/role-bindings", { method: "POST", body: JSON.stringify(input) }),
   deleteRoleBinding: (id: string) => request<void>(`/api/v1/role-bindings/${id}`, { method: "DELETE" }),
+  brandingSettings: () => request<BrandingSettings>("/api/v1/admin/branding"),
+  saveBranding: (overrides: BrandingOverrides) =>
+    request<Branding>("/api/v1/admin/branding", { method: "PUT", body: JSON.stringify(overrides) }),
+  resetBranding: () => request<void>("/api/v1/admin/branding", { method: "DELETE" }),
+  upgradePolicy: () => request<UpgradePolicySettings>("/api/v1/admin/upgrade-policy"),
+  saveUpgradePolicy: (policy: UpgradePolicy) =>
+    request<UpgradePolicySettings>("/api/v1/admin/upgrade-policy", { method: "PUT", body: JSON.stringify(policy) }),
+  mirrors: () => request<{ items: RegistryMirror[] }>("/api/v1/admin/registry-mirrors"),
+  createMirror: (input: CreateRegistryMirrorInput) =>
+    request<RegistryMirror>("/api/v1/admin/registry-mirrors", { method: "POST", body: JSON.stringify(input) }),
+  deleteMirror: (id: string) => request<void>(`/api/v1/admin/registry-mirrors/${id}`, { method: "DELETE" }),
+  baseImages: () => request<{ items: BaseImageRule[] }>("/api/v1/admin/base-images"),
+  createBaseImage: (input: BaseImageRuleInput) =>
+    request<BaseImageRule>("/api/v1/admin/base-images", { method: "POST", body: JSON.stringify(input) }),
+  updateBaseImage: (id: string, input: BaseImageRuleInput) =>
+    request<BaseImageRule>(`/api/v1/admin/base-images/${id}`, { method: "PUT", body: JSON.stringify(input) }),
+  deleteBaseImage: (id: string) => request<void>(`/api/v1/admin/base-images/${id}`, { method: "DELETE" }),
   audit: (resourceType?: string, resourceId?: string) => {
     const query = new URLSearchParams();
     if (resourceType) query.set("resourceType", resourceType);

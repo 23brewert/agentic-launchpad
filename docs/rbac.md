@@ -27,6 +27,8 @@ Scopes inherit downward: global covers everything, a company covers its departme
 | Action | Checked by | Scope checked |
 | --- | --- | --- |
 | `org.manage` | `POST /api/v1/org-units`, `PATCH /api/v1/org-units/:id` (rename) | The parent unit, or global for the company; the unit itself for a rename |
+| `org.manage` | `PUT`, `DELETE /api/v1/admin/branding`, `POST`, `DELETE /api/v1/admin/registry-mirrors` | Global, so platform admins only |
+| `org.manage` | `PUT /api/v1/admin/upgrade-policy` | The company |
 | `cost_center.manage` | `POST /api/v1/cost-centers` | The owning unit |
 | `project.create` | `POST /api/v1/projects` | The team |
 | `project.read` | `GET /api/v1/projects`, `GET /api/v1/projects/:id`, `GET /api/v1/projects/:id/role-bindings` | The project (the list shows only readable projects) |
@@ -37,7 +39,7 @@ Scopes inherit downward: global covers everything, a company covers its departme
 | `role_binding.manage` | `GET`, `POST`, `DELETE /api/v1/role-bindings` | The binding's scope (listing needs global) |
 | `audit.read` | `GET /api/v1/audit` | The company |
 
-Listing org units and cost centers is open to any signed-in user, so pickers can show the org tree. `GET /api/v1/me/bindings` returns the caller's own bindings (direct and through groups), so the portal shows only what they can use.
+Listing org units and cost centers is open to any signed-in user, so pickers can show the org tree. `GET /api/v1/admin/upgrade-policy` and `GET /api/v1/admin/registry-mirrors` are also open to any signed-in user, so agents and build templates can follow them. `GET /api/v1/me/bindings` returns the caller's own bindings (direct and through groups), so the portal shows only what they can use.
 
 ## Binding fields
 
