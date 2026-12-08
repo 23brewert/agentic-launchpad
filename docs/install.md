@@ -1,5 +1,9 @@
 # Installing Launchpad on RKE2
 
+On AWS, Azure or Google Cloud, [terraform.md](terraform.md) creates the
+cluster, database, TLS and the install below in one step. To deploy Launchpad
+with Harness CD, see [harness.md](harness.md).
+
 The Helm chart in [`deploy/helm/launchpad`](../deploy/helm/launchpad) installs the
 Launchpad control plane. It is written for RKE2 and works on any Kubernetes
 1.33 or newer.
@@ -161,7 +165,15 @@ component by digest with `<component>.image.digest`.
 
 ## 5. Install
 
-From a checkout of the release tag you are installing:
+From the published chart (every release pushes it to ghcr.io, signed):
+
+```sh
+helm install launchpad oci://ghcr.io/23brewert/agentic-launchpad/charts/launchpad \
+  --version 0.2.0 --namespace launchpad -f launchpad-values.yaml
+kubectl -n launchpad rollout status deployment/launchpad-api
+```
+
+Or from a checkout of the release tag you are installing:
 
 ```sh
 helm install launchpad ./deploy/helm/launchpad --namespace launchpad -f launchpad-values.yaml

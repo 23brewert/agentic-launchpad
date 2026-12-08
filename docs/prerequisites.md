@@ -14,6 +14,10 @@ Launchpad has two parts:
 
 The control plane can run in one of the workload clusters or on its own.
 
+On AWS, Azure or Google Cloud, the Terraform examples in
+[terraform.md](terraform.md) create the control plane's cluster, PostgreSQL,
+load balancer and certificate for you.
+
 ## At a glance
 
 | Component | Required? | Needed for | Tested version |

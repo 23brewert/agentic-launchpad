@@ -7,3 +7,12 @@ coverage/
 .env.*
 !.env.example
 agents/cluster-agent/bin/
+
+# Terraform working files. Lock files are left to each install, which records
+# hashes for its own platforms on terraform init.
+.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example

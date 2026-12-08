@@ -5,7 +5,10 @@ name: Release
 #   rc      -> vX.Y.Z-rc.N        (prerelease)
 #   stable  -> vX.Y.Z             (release)
 # X.Y.Z comes from the root package.json version. The images job then builds,
-# signs and attests the container images for that tag (images.yml).
+# signs and attests the container images for that tag (images.yml), and the
+# chart job publishes the Helm chart for the same version to
+# oci://ghcr.io/<owner>/<repo>/charts/launchpad, signed, and attaches it to the
+# GitHub release.
 on:
   push:
     branches: [preview, rc, stable]
@@ -72,3 +75,61 @@ jobs:
     uses: ./.github/workflows/images.yml
     with:
       tag: ${{ needs.tag.outputs.tag }}
+
+  chart:
+    needs: [tag, images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # attach the chart to the GitHub release
+      packages: write # push to ghcr.io
+      id-token: write # keyless signing and attestations
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.tag.outputs.tag }}
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Package
+        id: package
+        env:
+          TAG: ${{ needs.tag.outputs.tag }}
+        run: |
+          VERSION="${TAG#v}"
+          # Chart version and appVersion follow the release, so the chart's
+          # default image tag is exactly the images published for this tag.
+          helm package deploy/helm/launchpad --version "$VERSION" --app-version "$VERSION" --destination "$RUNNER_TEMP"
+          echo "file=$RUNNER_TEMP/launchpad-$VERSION.tgz" >> "$GITHUB_OUTPUT"
+          echo "repo=oci://ghcr.io/${GITHUB_REPOSITORY,,}/charts" >> "$GITHUB_OUTPUT"
+          echo "name=ghcr.io/${GITHUB_REPOSITORY,,}/charts/launchpad" >> "$GITHUB_OUTPUT"
+      - name: Push
+        id: push
+        env:
+          FILE: ${{ steps.package.outputs.file }}
+          REPO: ${{ steps.package.outputs.repo }}
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          helm push "$FILE" "$REPO" 2>&1 | tee "$RUNNER_TEMP/push.log"
+          DIGEST=$(sed -n 's/^Digest: *\(sha256:[0-9a-f]*\).*/\1/p' "$RUNNER_TEMP/push.log" | head -1)
+          test -n "$DIGEST"
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+      - name: Sign
+        env:
+          REF: ${{ steps.package.outputs.name }}@${{ steps.push.outputs.digest }}
+        run: cosign sign --yes "$REF"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.package.outputs.name }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.tag.outputs.tag }}
+          FILE: ${{ steps.package.outputs.file }}
+        run: gh release upload "$TAG" "$FILE" --repo "$GITHUB_REPOSITORY"

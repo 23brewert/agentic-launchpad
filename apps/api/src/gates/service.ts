@@ -1,4 +1,5 @@
 import {
+  parseImageRef,
   type EnvironmentTier,
   evaluateGate,
   type GateResult,
@@ -97,9 +98,11 @@ export function createGateService(gates: GatesRepository, options: GateServiceOp
       options.upgradePolicy?.(image.projectId),
     ]);
     const runtime = await runtimeFor(image, evidence.digest, tier, effective);
+    const tag = parseImageRef(image.ref).tag;
     const result = evaluateGate({
       evidence,
       tier,
+      ...(tag !== undefined && { tag }),
       thresholds: effective,
       baseImageRules: rules.map(toBaseImageRule),
       waivers: waivers.map(toWaiver),

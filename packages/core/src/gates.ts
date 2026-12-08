@@ -202,7 +202,38 @@ export const GATE_KEYS = {
   fixableHigh: "security.vulns.fixable_high",
   /** Set by the upgrade policy, not by thresholds: see compromisedPackages. */
   knownCompromised: "security.known_compromised",
+  /** 0 off, 1 warn, 2 required: the image tag must be a semantic version. */
+  semverTag: "quality.semver_tag",
 } as const;
+
+/** Values of the quality.semver_tag threshold. Higher is stricter, so teams can raise warn to required. */
+export const SEMVER_TAG = { off: 0, warn: 1, required: 2 } as const;
+
+/** Semantic Versioning 2.0.0, with an optional leading v (v1.2.3, 1.2.3-rc.1+build.5). */
+const SEMVER =
+  /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
+
+/** Whether a tag is a semantic version, for example 1.4.2 or v2.0.0-rc.1. */
+export function isSemverTag(tag: string | undefined): boolean {
+  return tag !== undefined && SEMVER.test(tag);
+}
+
+function semverCheck(tag: string | undefined, threshold: EffectiveThreshold): GateCheck | undefined {
+  const level = threshold.direction === "min" ? threshold.value : 0;
+  if (level < SEMVER_TAG.warn) return undefined;
+  const ok = isSemverTag(tag);
+  const bad: CheckStatus = level >= SEMVER_TAG.required ? "fail" : "warn";
+  return {
+    id: GATE_KEYS.semverTag,
+    category: "quality",
+    status: ok ? "pass" : bad,
+    actual: ok ? SEMVER_TAG.required : 0,
+    threshold,
+    message: ok
+      ? `tag ${tag} is a semantic version`
+      : `${tag ? `tag ${tag} is not` : "the image was registered without a tag, so it has no"} semantic version; tag images like 1.4.2 or v1.4.2-rc.1${bad === "warn" ? " (warning only in this tier)" : ""}`,
+  };
+}
 
 const req = (value: number) => ({ value, direction: "min" as const, overridable: false });
 const max = (value: number, overridable = false) => ({ value, direction: "max" as const, overridable });
@@ -225,6 +256,10 @@ export const RECOMMENDED_COMPANY_THRESHOLDS: ThresholdLayer = {
   [`${GATE_KEYS.fixableHigh}@prod`]: max(0, true),
   [`${GATE_KEYS.vulnsHigh}@stage`]: max(10, true),
   "quality.tests_failed": max(0),
+  // Semantic version tags: a warning in dev and test, required from stage up.
+  [GATE_KEYS.semverTag]: { value: SEMVER_TAG.warn, direction: "min", overridable: true },
+  [`${GATE_KEYS.semverTag}@stage`]: { value: SEMVER_TAG.required, direction: "min", overridable: false },
+  [`${GATE_KEYS.semverTag}@prod`]: { value: SEMVER_TAG.required, direction: "min", overridable: false },
 };
 
 /** Picks the thresholds that apply to `tier`, preferring `key@tier` entries. */
@@ -406,6 +441,8 @@ export interface GateResult {
 
 export interface GateInput {
   evidence: ImageEvidence;
+  /** The tag the image was registered with (registry/repo:tag@sha256:...), for the semver check. */
+  tag?: string;
   tier: EnvironmentTier;
   /** Effective thresholds from mergeThresholds, before tier selection. */
   thresholds: Record<string, EffectiveThreshold>;
@@ -519,6 +556,11 @@ export function evaluateGate(input: GateInput): GateResult {
 
   for (const key of Object.keys(thresholds).sort()) {
     const threshold = thresholds[key]!;
+    if (key === GATE_KEYS.semverTag) {
+      const check = semverCheck(input.tag, threshold);
+      if (check) checks.push(check);
+      continue;
+    }
     if (key in booleanFacts) {
       const fact = booleanFacts[key]!;
       // A boolean requirement is on when its threshold is 1 or more.

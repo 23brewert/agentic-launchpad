@@ -57,6 +57,14 @@ gh attestation verify "oci://$IMAGE" --repo 23brewert/agentic-launchpad \
   --format json --jq '.[0].verificationResult.statement.predicate' > sbom.spdx.json
 ```
 
+The Helm chart is signed by the `release.yml` workflow:
+
+```sh
+cosign verify ghcr.io/23brewert/agentic-launchpad/charts/launchpad:0.1.0 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github\.com/23brewert/agentic-launchpad/\.github/workflows/release\.yml@refs/heads/(preview|rc|stable)$'
+```
+
 Tags can move; digests cannot. Resolve the digest once (`docker buildx imagetools inspect "$IMAGE"`), verify `ghcr.io/...@sha256:<digest>`, and deploy that digest (the Helm chart takes `<component>.image.digest`).
 
 Launchpad's own gate worker can check these images too. Add this to its trust policy:

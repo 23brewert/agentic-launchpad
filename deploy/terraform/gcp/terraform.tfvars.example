@@ -1,0 +1,8 @@
+project_id  = "example-project"
+region      = "us-central1"
+hostname    = "launchpad.example.com"
+acme_email  = "platform@example.com"
+admin_email = "admin@example.com"
+
+# Optional: Cloud DNS managed zone (its name) that holds hostname.
+# dns_managed_zone = "example-com"

@@ -1,0 +1,18 @@
+# Values for the launchpad_production environment. Secrets are referenced by
+# name; create them in the namespace first (docs/install.md, step 3).
+appUrl: https://launchpad.example.com
+
+secrets:
+  database: { name: launchpad-database, key: uri }
+  secretKey: { name: launchpad-secret-key, key: LAUNCHPAD_SECRET_KEY }
+  adminPassword: { name: launchpad-admin }
+
+auth:
+  adminEmail: admin@example.com
+
+ingress:
+  className: traefik
+  hosts: [launchpad.example.com]
+  tls:
+    - secretName: launchpad-tls
+      hosts: [launchpad.example.com]

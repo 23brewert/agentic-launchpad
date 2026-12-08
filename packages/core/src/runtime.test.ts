@@ -103,7 +103,7 @@ describe("runtimeEvidence", () => {
 
 describe("runtime gate checks", () => {
   it("blocks prod until stage has soaked for a day without high findings", () => {
-    const early = evaluateGate({
+    const early = evaluateGate({ tag: "1.4.2",
       evidence: evidence(),
       tier: "prod",
       thresholds,
@@ -119,7 +119,7 @@ describe("runtime gate checks", () => {
     const later = status({
       services: [{ name: "web", image: `ghcr.io/acme/web@${DIGEST}`, runningSince: "2026-12-06T04:00:00Z" }],
     });
-    const ok = evaluateGate({
+    const ok = evaluateGate({ tag: "1.4.2",
       evidence: evidence(),
       tier: "prod",
       thresholds,
@@ -130,7 +130,7 @@ describe("runtime gate checks", () => {
     expect(ok.verdict).toBe("pass");
 
     const shell = { ...later, runtime: { findings: { coverageHours: 24, critical: 0, high: 3, medium: 0, low: 0 } } };
-    const blocked = evaluateGate({
+    const blocked = evaluateGate({ tag: "1.4.2",
       evidence: evidence(),
       tier: "prod",
       thresholds,
@@ -143,7 +143,7 @@ describe("runtime gate checks", () => {
   });
 
   it("fails closed without a sensor and ignores CI claims about runtime", () => {
-    const result = evaluateGate({
+    const result = evaluateGate({ tag: "1.4.2",
       evidence: evidence({ [RUNTIME_GATE_KEYS.soakHours]: 999, [RUNTIME_GATE_KEYS.findingsHigh]: 0 }),
       tier: "prod",
       thresholds,
@@ -158,12 +158,12 @@ describe("runtime gate checks", () => {
     ]);
     expect(result.checks.find((c) => c.id === RUNTIME_GATE_KEYS.soakHours)?.message).toContain("enable Tetragon");
 
-    const notConsulted = evaluateGate({ evidence: evidence(), tier: "prod", thresholds, baseImageRules: RULES, now: NOW });
+    const notConsulted = evaluateGate({ tag: "1.4.2", evidence: evidence(), tier: "prod", thresholds, baseImageRules: RULES, now: NOW });
     expect(notConsulted.checks.find((c) => c.id === RUNTIME_GATE_KEYS.findingsHigh)?.message).toContain("not consulted");
   });
 
   it("leaves tiers without runtime thresholds alone", () => {
-    const result = evaluateGate({ evidence: evidence(), tier: "stage", thresholds, baseImageRules: RULES, now: NOW });
+    const result = evaluateGate({ tag: "1.4.2", evidence: evidence(), tier: "stage", thresholds, baseImageRules: RULES, now: NOW });
     expect(result.checks.some((c) => c.id.includes("runtime"))).toBe(false);
   });
 });

@@ -13,7 +13,7 @@ Code moves in one direction: `main` to `preview` to `rc` to `stable`.
 
 1. Run the **Promote** workflow (Actions tab) and pick the target branch. It opens a pull request from the branch one step earlier.
 2. CI must pass. Merge with a **merge commit**, not squash, so the branches keep a shared history.
-3. The **Release** workflow tags the merge and creates a GitHub release with generated notes, then builds, signs and publishes the container images for that tag (see [supply-chain.md](supply-chain.md#launchpads-images)).
+3. The **Release** workflow tags the merge and creates a GitHub release with generated notes, then builds, signs and publishes the container images for that tag (see [supply-chain.md](supply-chain.md#launchpads-images)). Last, it packages the Helm chart with the release version as both chart version and appVersion, pushes it to `oci://ghcr.io/23brewert/agentic-launchpad/charts/launchpad`, signs it with cosign, attests its provenance and attaches the `.tgz` to the GitHub release.
 
 To rebuild the images of an existing release, run the **Images** workflow by hand with the tag.
 

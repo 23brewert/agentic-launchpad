@@ -32,6 +32,7 @@ CI builds the image on every pull request and checks that each tool runs in it.
 | `security.base_image_allowlisted` | security | base image matches an allowlist rule |
 | `security.vulns.critical`, `.high`, `.medium` | security | vulnerability counts |
 | `security.vulns.fixable_critical`, `.fixable_high` | security | counts with a fixed version available |
+| `quality.semver_tag` | quality | the tag the image was registered with is a semantic version, see [Versioning](#versioning) |
 | `quality.*`, `reliability.*` | quality, reliability | numbers CI attests, for example `quality.coverage_pct` |
 | `security.known_compromised` | security | no SBOM component matches an OSV `MAL-` malicious package advisory; blocks or only warns as the project's upgrade policy says ([upgrade-policy.md](upgrade-policy.md)) |
 | `policy:<id>` | any | results from the policy attestation |
@@ -57,9 +58,29 @@ Sample subjects that pass and fail every default policy are in `policies/gates/t
 
 ## Thresholds
 
-Layers are set on the company (`PUT /api/v1/org-units/:companyId/thresholds`), a team (`PUT /api/v1/org-units/:teamId/thresholds`) and a project (`PUT /api/v1/projects/:id/thresholds`). Lower levels may tighten; they may loosen only where the level above marks the threshold `overridable`. A layer that would loosen is rejected with `400 threshold_violation`. Until an admin saves a company layer, `RECOMMENDED_COMPANY_THRESHOLDS` applies: signatures, SBOMs and an approved base everywhere; provenance and a CI build from stage up; no fixable criticals anywhere and no criticals in prod; no failing tests.
+Layers are set on the company (`PUT /api/v1/org-units/:companyId/thresholds`), a team (`PUT /api/v1/org-units/:teamId/thresholds`) and a project (`PUT /api/v1/projects/:id/thresholds`). Lower levels may tighten; they may loosen only where the level above marks the threshold `overridable`. A layer that would loosen is rejected with `400 threshold_violation`. Until an admin saves a company layer, `RECOMMENDED_COMPANY_THRESHOLDS` applies: signatures, SBOMs and an approved base everywhere; provenance and a CI build from stage up; no fixable criticals anywhere and no criticals in prod; no failing tests; semantic version tags warned in dev and test and required from stage up. A company layer saved before a key existed does not gain it: add it to the layer.
 
 `GET /api/v1/projects/:id/thresholds` returns the layers, the effective values with the level that set each one, and any violations.
+
+## Versioning
+
+Images are registered and promoted by digest, so what runs never changes under
+a moving tag. On top of that, `quality.semver_tag` asks that the tag an image is
+registered with (`registry/app:1.4.2@sha256:...`) is a
+[semantic version](https://semver.org/): `1.4.2`, `v1.4.2` or
+`2.0.0-rc.1`. `latest`, `main`, branch names and commit hashes are not.
+
+| Value | Meaning |
+| --- | --- |
+| `0` | off |
+| `1` | warn: the check shows as a warning and does not block |
+| `2` | required: an image without a semantic version tag cannot be promoted |
+
+The recommended company layer warns in dev and test and requires it from
+stage up (`quality.semver_tag@stage` and `@prod` set to `2`, not overridable).
+Teams and projects can raise it, for example to require it in dev as well, but
+cannot turn it off where the company requires it. Like any threshold key, it is
+set per company, team or project and per tier.
 
 ## Base image allowlist
 
