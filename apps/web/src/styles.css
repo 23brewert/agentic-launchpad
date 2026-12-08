@@ -1,0 +1,89 @@
+@import "@fontsource/inter/400.css";
+@import "@fontsource/inter/500.css";
+@import "@fontsource/inter/600.css";
+@import "@fontsource/jetbrains-mono/400.css";
+@import "@launchpad/ui/tokens.css";
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--lp-bg);
+  color: var(--lp-tx);
+  font-family: var(--lp-font-sans);
+  font-size: var(--lp-text-body);
+  line-height: var(--lp-leading-body);
+  -webkit-font-smoothing: antialiased;
+}
+
+code,
+.mono {
+  font-family: var(--lp-font-mono);
+}
+
+.shell-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 56px;
+  padding: 0 var(--lp-space-6);
+  background: var(--lp-sf);
+  border-bottom: 1px solid var(--lp-bd);
+}
+
+.shell-brand {
+  font-weight: 600;
+  font-size: var(--lp-text-h3);
+  line-height: var(--lp-leading-h3);
+}
+
+.shell-main {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: var(--lp-space-7) var(--lp-space-6);
+}
+
+.shell-main h1 {
+  margin: 0 0 var(--lp-space-2);
+  font-size: var(--lp-text-h1);
+  line-height: var(--lp-leading-h1);
+  font-weight: 600;
+}
+
+.shell-lead {
+  margin: 0 0 var(--lp-space-6);
+  color: var(--lp-tx2);
+}
+
+.panel {
+  background: var(--lp-sf);
+  border: 1px solid var(--lp-bd);
+  border-radius: var(--lp-radius-panel);
+  padding: var(--lp-space-5);
+}
+
+.button {
+  height: var(--lp-control-height);
+  padding: 0 var(--lp-space-4);
+  border-radius: var(--lp-radius-button);
+  border: 1px solid var(--lp-bd2);
+  background: var(--lp-sf);
+  color: var(--lp-tx);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.button:hover {
+  background: var(--lp-sf2);
+}
+
+.button:focus-visible {
+  outline: 2px solid var(--lp-ac);
+  outline-offset: 2px;
+}

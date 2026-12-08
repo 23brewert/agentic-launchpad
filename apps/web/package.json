@@ -12,6 +12,9 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
+    "@fontsource/inter": "^5.3.1",
+    "@fontsource/jetbrains-mono": "^5.3.1",
+    "@launchpad/ui": "workspace:*",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

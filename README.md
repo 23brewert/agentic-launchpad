@@ -18,7 +18,8 @@ See [docs/architecture.md](docs/architecture.md) for the design and roadmap.
 | --- | --- |
 | `apps/api` | REST API (Fastify). The single entry point to the core. |
 | `apps/mcp-server` | MCP server over Streamable HTTP. Serves org skills today. |
-| `apps/web` | Developer portal shell. Adopts the Launchpad UI kit next. |
+| `apps/web` | Developer portal shell on the UI kit tokens, with light and dark themes. |
+| `packages/ui` | Design tokens from the Launchpad UI kit: CSS variables (light and dark) and typed TS. |
 | `packages/core` | Shared types and Zod schemas: projects, environments, roles, thresholds. |
 | `agents/cluster-agent` | Go agent that will run in each managed cluster. |
 | `skills/` | Org skills in `SKILL.md` format, served to agents. |
