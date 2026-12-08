@@ -15,6 +15,10 @@ Typical flow:
    On a new install these may be empty: an org admin can create them with create_org_unit
    (company, then departments, then teams) and create_cost_center. Ask the user for real names first.
 4. Create the project with create_project. It gets dev, test, stage and prod environments.
+5. Make the app compliant: read get_policy and get_service_catalog, write or fix the Dockerfile and
+   launchpad.yaml, then call check_compliance with the files until it reports compliant: true.
+   For an app that already exists, load the "onboard-existing-app" skill first: change only what policy
+   requires and keep the app's behavior.
 
 Never guess ids. Read them from the list tools. If a call is not allowed, tell the user which role they need instead of retrying.`;
 
@@ -159,6 +163,66 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     },
     async (input) => fromApi(await api.post("/api/v1/cost-centers", input)),
+  );
+
+  server.registerTool(
+    "get_policy",
+    {
+      title: "Get org policy",
+      description:
+        "Returns the platform's build and runtime rules, the org's allowed base images, and (with projectId) the " +
+        "quality, security and reliability thresholds per environment. Read this before writing or changing a Dockerfile.",
+      inputSchema: { projectId: UUID.optional().describe("Project id, to include its gate thresholds") },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ projectId }) => {
+      const policy = await api.get("/api/v1/policy");
+      if (policy.status !== 200 || !projectId) return fromApi(policy);
+      const thresholds = await api.get(`/api/v1/projects/${projectId}/thresholds`);
+      if (thresholds.status !== 200) return fromApi(thresholds);
+      return json({ ...(policy.body as object), thresholds: thresholds.body });
+    },
+  );
+
+  server.registerTool(
+    "get_service_catalog",
+    {
+      title: "Get service catalog",
+      description:
+        "Lists the managed services (PostgreSQL, Redis, object storage) an app can declare under dependencies in " +
+        "launchpad.yaml, with the environment variables each one injects. Use these instead of running databases yourself.",
+      annotations: { readOnlyHint: true },
+    },
+    async () => fromApi(await api.get("/api/v1/catalog")),
+  );
+
+  server.registerTool(
+    "validate_config",
+    {
+      title: "Validate launchpad.yaml",
+      description: "Validates launchpad.yaml text against the schema and returns each problem with its path.",
+      inputSchema: { text: z.string().max(262_144).describe("The full contents of launchpad.yaml") },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ text }) => fromApi(await api.post("/api/v1/config/validate", { text })),
+  );
+
+  server.registerTool(
+    "check_compliance",
+    {
+      title: "Check compliance",
+      description:
+        "Checks an app's Dockerfiles (or Containerfiles), .dockerignore and launchpad.yaml against platform policy and " +
+        "the org's allowed base images. Works for any language. Returns findings with a file, line and a concrete fix. " +
+        "Send the files' current contents keyed by repository path; fix every error, then check again until compliant is true.",
+      inputSchema: {
+        files: z
+          .record(z.string(), z.string())
+          .describe('Repository path to file contents, for example {"Dockerfile": "...", "launchpad.yaml": "...", ".dockerignore": "..."}'),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ files }) => fromApi(await api.post("/api/v1/compliance/check", { files })),
   );
 
   server.registerTool(

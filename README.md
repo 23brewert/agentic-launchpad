@@ -87,7 +87,14 @@ MCP tools today:
 | `list_org_units`, `list_cost_centers` | Teams, departments and cost centers to pick from |
 | `list_projects`, `get_project` | Projects the developer can read, with their environments |
 | `create_project` | A project in a team with dev, test, stage and prod environments |
+| `create_org_unit`, `create_cost_center` | Set up the company, departments, teams and cost centers (org admins) |
+| `get_policy` | Build and runtime rules, allowed base images, and a project's gate thresholds |
+| `get_service_catalog` | PostgreSQL, Redis and buckets an app can declare, with the variables they inject |
+| `validate_config` | Validates launchpad.yaml and lists each problem by path |
+| `check_compliance` | Checks Dockerfiles, .dockerignore and launchpad.yaml against policy, with a fix for each finding |
 | `list_skills`, `get_skill` | Org skills, also served as `skill://` resources |
+
+Built-in skills: `launchpad-workflow` (the whole process), `onboard-existing-app` (bring existing code in any language into compliance, changing only what policy needs) and `containerize-app` (Dockerfile rules with notes for Node.js, Python, Go, Java, .NET, Rust, Ruby, PHP and static front ends). Compliance checks read the build files, never the source, so they work for any language. The same checks are on the REST API at `POST /api/v1/compliance/check` for CI.
 
 ## Security
 
