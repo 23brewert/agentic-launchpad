@@ -14,6 +14,24 @@ export interface Providers {
   local: boolean;
 }
 
+export interface ConnectedAgent {
+  id: string;
+  clientId: string;
+  clientName: string;
+  scope: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+export interface AgentRequest {
+  clientName: string;
+  clientId: string;
+  verifiedClientId: boolean;
+  redirectTo: string;
+  scope: string;
+  resource: string;
+}
+
 export type LocalLoginResult = { mfa: "verify" } | { mfa: "enroll"; secret: string; otpauthUrl: string };
 
 export interface OrgUnit {
@@ -151,6 +169,14 @@ export const api = {
     return request<{ items: AuditEvent[] }>(`/api/v1/audit${suffix}`);
   },
   connect: () => request<ConnectInfo>("/api/v1/connect"),
+  agents: () => request<{ items: ConnectedAgent[] }>("/api/v1/oauth/agents"),
+  revokeAgent: (id: string) => request<null>(`/api/v1/oauth/agents/${id}`, { method: "DELETE" }),
+  agentRequest: (sealed: string) => request<AgentRequest>(`/api/v1/oauth/request?request=${encodeURIComponent(sealed)}`),
+  agentDecision: (sealed: string, approve: boolean) =>
+    request<{ redirectTo: string }>("/api/v1/oauth/decision", {
+      method: "POST",
+      body: JSON.stringify({ request: sealed, approve }),
+    }),
   localLogin: (email: string, password: string) =>
     request<LocalLoginResult>("/auth/local/login", { method: "POST", body: JSON.stringify({ email, password }) }),
   localMfa: (code: string) => request<{ ok: true }>("/auth/local/mfa", { method: "POST", body: JSON.stringify({ code }) }),

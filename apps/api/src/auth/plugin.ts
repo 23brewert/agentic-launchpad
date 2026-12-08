@@ -1,7 +1,7 @@
 import cookie from "@fastify/cookie";
 import rateLimit from "@fastify/rate-limit";
 import { hash, verify } from "@node-rs/argon2";
-import type { AuthRepository, User } from "@launchpad/db";
+import type { AuthRepository, OAuthRepository, User } from "@launchpad/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { newTotpSecret, randomToken, type Sealer, sha256, verifyTotp } from "./crypto.js";
@@ -13,6 +13,10 @@ export interface Principal {
   name: string;
   groups: string[];
   source: User["source"];
+  /** How the request authenticated: a browser session, or an agent's OAuth access token. */
+  via: "session" | "agent";
+  /** The OAuth client acting for the user, when via is "agent". */
+  clientId?: string;
 }
 
 declare module "fastify" {
@@ -23,6 +27,9 @@ declare module "fastify" {
 
 export interface AuthOptions {
   authRepo: AuthRepository;
+  oauthRepo: OAuthRepository;
+  /** Canonical MCP server URL; agent tokens must have been issued for it. */
+  mcpResource: string;
   sealer: Sealer;
   oidc?: OidcProvider;
   localLogin: boolean;
@@ -80,10 +87,39 @@ export async function registerAuth(app: FastifyInstance, options: AuthOptions): 
     return authRepo.findSession(sha256(token));
   }
 
-  // Every /api route needs a fully signed-in user unless listed as public.
+  // Agents call with OAuth access tokens from the built-in authorization server.
+  // The MCP server forwards them here; both are the same protected resource.
+  async function principalFromToken(request: FastifyRequest): Promise<Principal | undefined | "invalid"> {
+    const header = request.headers.authorization;
+    if (!header) return undefined;
+    const match = /^Bearer (lp_at_[\w-]{20,})$/.exec(header);
+    if (!match) return "invalid";
+    const found = await options.oauthRepo.findAccessToken(sha256(match[1]!));
+    if (!found || found.grant.resource !== options.mcpResource) return "invalid";
+    return {
+      userId: found.user.id,
+      email: found.user.email,
+      name: found.user.name,
+      groups: found.user.groups,
+      source: found.user.source,
+      via: "agent",
+      clientId: found.grant.clientId,
+    };
+  }
+
+  // Every /api route needs a fully signed-in user or a valid agent access
+  // token, unless listed as public. A bad token never falls back to the cookie.
   app.addHook("onRequest", async (request, reply) => {
     const path = request.url.split("?")[0] ?? "";
     if (!path.startsWith("/api/") || options.publicPaths.includes(path)) return;
+    const fromToken = await principalFromToken(request);
+    if (fromToken === "invalid") {
+      return reply.code(401).header("www-authenticate", 'Bearer error="invalid_token"').send({ error: "invalid_token" });
+    }
+    if (fromToken) {
+      request.principal = fromToken;
+      return;
+    }
     const found = await loadSession(request);
     const complete = found && (found.user.source === "oidc" || found.session.mfaVerified);
     if (!found || !complete) {
@@ -95,6 +131,7 @@ export async function registerAuth(app: FastifyInstance, options: AuthOptions): 
       name: found.user.name,
       groups: found.user.groups,
       source: found.user.source,
+      via: "session",
     };
   });
 
