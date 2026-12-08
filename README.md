@@ -92,9 +92,13 @@ MCP tools today:
 | `get_service_catalog` | PostgreSQL, Redis and buckets an app can declare, with the variables they inject |
 | `validate_config` | Validates launchpad.yaml and lists each problem by path |
 | `check_compliance` | Checks Dockerfiles, .dockerignore and launchpad.yaml against policy, with a fix for each finding |
+| `register_image`, `list_images`, `get_image` | Register a built, digest-pinned image for verification and see its evidence and history |
+| `get_gate_status` | The gate verdict for an image and environment, with each check and the blocking ones |
+| `promote` | Move an image to the next environment if its gate passes |
+| `deploy`, `get_environments` | Deploy launchpad.yaml to an environment through GitOps, then see health and URLs |
 | `list_skills`, `get_skill` | Org skills, also served as `skill://` resources |
 
-Built-in skills: `launchpad-workflow` (the whole process), `onboard-existing-app` (bring existing code in any language into compliance, changing only what policy needs) and `containerize-app` (Dockerfile rules with notes for Node.js, Python, Go, Java, .NET, Rust, Ruby, PHP and static front ends). Compliance checks read the build files, never the source, so they work for any language. The same checks are on the REST API at `POST /api/v1/compliance/check` for CI.
+Built-in skills: `launchpad-workflow` (the whole process), `ship-a-release` (build, sign, register, promote and deploy), `onboard-existing-app` (bring existing code in any language into compliance, changing only what policy needs) and `containerize-app` (Dockerfile rules with notes for Node.js, Python, Go, Java, .NET, Rust, Ruby, PHP and static front ends). Compliance checks read the build files, never the source, so they work for any language. The same checks are on the REST API at `POST /api/v1/compliance/check` for CI.
 
 ## Security
 

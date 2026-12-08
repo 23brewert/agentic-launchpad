@@ -36,7 +36,7 @@ describe("project tools", () => {
     const client = await connect(fakeApi({}).api);
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name)).toEqual(
-      expect.arrayContaining(["whoami", "list_org_units", "list_cost_centers", "list_projects", "get_project", "create_project", "create_org_unit", "create_cost_center", "get_policy", "get_service_catalog", "validate_config", "check_compliance"]),
+      expect.arrayContaining(["whoami", "list_org_units", "list_cost_centers", "list_projects", "get_project", "create_project", "create_org_unit", "create_cost_center", "get_policy", "get_service_catalog", "validate_config", "check_compliance", "register_image", "list_images", "get_image", "get_gate_status", "promote", "get_environments", "deploy"]),
     );
     expect(client.getInstructions()).toContain("any language or runtime");
   });
@@ -96,6 +96,33 @@ describe("project tools", () => {
     const policy = await client.callTool({ name: "get_policy", arguments: { projectId: TEAM } });
     expect(JSON.parse(text(policy))).toEqual({ rules: [], thresholds: { prod: {} } });
     expect(calls[0]).toEqual({ method: "POST", path: "/api/v1/compliance/check", body: { files } });
+  });
+
+  it("returns failing gate checks so the agent can fix them", async () => {
+    const IMAGE = "22222222-2222-4222-8222-222222222222";
+    const blocking = [{ id: "security.signature_required", status: "fail", message: "signature not verified" }];
+    const { api, calls } = fakeApi({
+      [`POST /api/v1/projects/${TEAM}/promotions`]: {
+        status: 409,
+        body: { error: "gate_failed", message: "promotion to dev blocked by 1 failing check(s)", blocking },
+      },
+    });
+    const client = await connect(api);
+    const result = await client.callTool({ name: "promote", arguments: { projectId: TEAM, imageId: IMAGE, to: "dev" } });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain("blocked by 1 failing check");
+    expect(text(result)).toContain("security.signature_required");
+    expect(calls).toEqual([{ method: "POST", path: `/api/v1/projects/${TEAM}/promotions`, body: { imageId: IMAGE, to: "dev" } }]);
+  });
+
+  it("deploys launchpad.yaml to one environment", async () => {
+    const { api, calls } = fakeApi({
+      [`POST /api/v1/projects/${TEAM}/environments/dev/deploy`]: { status: 201, body: { commit: "abc" } },
+    });
+    const client = await connect(api);
+    const spec = "apiVersion: launchpad/v1alpha1\n";
+    expect((await client.callTool({ name: "deploy", arguments: { projectId: TEAM, tier: "dev", spec } })).isError).toBeFalsy();
+    expect(calls[0]).toEqual({ method: "POST", path: `/api/v1/projects/${TEAM}/environments/dev/deploy`, body: { spec } });
   });
 
   it("explains a permission denial instead of failing silently", async () => {

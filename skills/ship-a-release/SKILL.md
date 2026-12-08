@@ -1,0 +1,59 @@
+---
+name: ship-a-release
+description: Take a compliant app from built image to running environment through Launchpad's gates, one environment at a time
+---
+# Ship a release through the gates
+
+Use this once `check_compliance` reports `compliant: true` and the project exists. Launchpad never builds images: the developer's machine or the org's CI builds, signs and pushes them. Launchpad verifies, promotes and deploys.
+
+## 1. Build, sign and push (outside Launchpad)
+
+The gates check what the image proves about itself. Make sure the build produces:
+
+- **A signature**: `cosign sign <image>@<digest>` with the org's trusted identity (keyless in CI, or the org key).
+- **SLSA provenance**: from CI (GitHub Actions `actions/attest-build-provenance`, GitLab, Bitbucket, Harness). Builds from a laptop are fine for dev, but stage and prod usually require a CI build.
+- **An SBOM**: CycloneDX or SPDX, attested with `cosign attest --type cyclonedx`. Without one the worker generates it, which is slower.
+- **The base image annotation**: the `org.opencontainers.image.base.name` label from the Dockerfile.
+- Optionally, **quality and reliability metrics** (test results, coverage) attested by CI, if the org's thresholds need them.
+
+If the user has no CI pipeline yet, offer to write one for their CI system that does all of the above. Use their CI system; do not switch systems.
+
+Push, then get the digest: `docker buildx imagetools inspect <image:tag>` or the CI output. Always use the `registry/repo@sha256:...` form from here on.
+
+## 2. Register the image
+
+`register_image` with the project id and the digest-pinned reference. Verification for dev starts right away. Registering the same digest again is harmless.
+
+## 3. Read the gate
+
+`get_gate_status` for `dev`. If it returns `no_evidence`, verification is still running: wait a little and ask again, or check `get_image`.
+
+- `verdict: pass`: go on.
+- `verdict: fail`: read `blocking`. Fix the cause in the code, Dockerfile or pipeline, then build a new image. Common fixes:
+  - signature or provenance not verified: sign with the trusted identity, attest provenance in CI.
+  - vulnerabilities: update the base image digest or the vulnerable dependency.
+  - base image not allowed: switch to a base from `get_policy`.
+  - `policy:kyverno/...`: the org's own rule; the message says what it checks.
+- Only when a fix is impossible right now, tell the user a waiver exists. Waivers are requested and approved by people, by someone other than the requester, and never cover signatures in prod.
+
+## 4. Promote, one environment at a time
+
+`promote` to `dev`, then later `test`, `stage`, `prod`. The order is enforced.
+
+- `201`: admitted.
+- `202 evaluating`: evidence was stale and is being re-verified. Wait and call `promote` again.
+- `409 gate_failed`: the failing checks are listed. Do not retry the same image; fix and rebuild.
+- `409 out_of_order`: promote to the tier named in the message first.
+- Promoting to prod needs the promotion approver role. Always confirm with the user before stage and prod.
+
+## 5. Deploy
+
+`deploy` with the tier and the full launchpad.yaml. Each service runs the newest image admitted to that tier, pinned by digest. Launchpad commits the manifests to the GitOps repository and Fleet applies them.
+
+- `not_placed`: an admin must place the environment on a cluster first.
+- `images_not_admitted`: promote an image for the listed services to this tier.
+- `gitops_not_configured`: the platform has no GitOps repository yet; tell an admin.
+
+## 6. Confirm it is running
+
+`get_environments` shows the cluster, what is running, health and URLs reported by the cluster agent. Report the URL and health to the user. If it is unhealthy, check the health check path and port in launchpad.yaml against what the app serves.

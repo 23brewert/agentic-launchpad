@@ -19,6 +19,8 @@ Typical flow:
    launchpad.yaml, then call check_compliance with the files until it reports compliant: true.
    For an app that already exists, load the "onboard-existing-app" skill first: change only what policy
    requires and keep the app's behavior.
+6. Ship: the developer or CI builds, signs and pushes the image. Then register_image, check get_gate_status,
+   promote one environment at a time, and deploy. Load the "ship-a-release" skill for details.
 
 Never guess ids. Read them from the list tools. If a call is not allowed, tell the user which role they need instead of retrying.`;
 
@@ -263,6 +265,111 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     },
     async (input) => fromApi(await api.post("/api/v1/projects", input)),
+  );
+
+  const TIER = z.enum(["dev", "test", "stage", "prod"]);
+  const PROJECT = UUID.describe("Project id from list_projects");
+  const IMAGE = UUID.describe("Image id from register_image or list_images");
+
+  server.registerTool(
+    "register_image",
+    {
+      title: "Register image",
+      description:
+        "Registers a built, pushed image with a project so the platform can verify it (signature, provenance, SBOM, " +
+        "vulnerabilities, base image) for dev. The reference must be pinned by digest: registry/repo@sha256:... " +
+        "Images are built on the developer's machine or in CI, never by Launchpad.",
+      inputSchema: {
+        projectId: PROJECT,
+        ref: z.string().describe("Digest-pinned image reference, for example ghcr.io/example/orders@sha256:<64 hex>"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    async ({ projectId, ref }) => fromApi(await api.post(`/api/v1/projects/${projectId}/images`, { ref })),
+  );
+
+  server.registerTool(
+    "list_images",
+    {
+      title: "List images",
+      description: "Lists a project's registered images with the environment each one has reached.",
+      inputSchema: { projectId: PROJECT },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ projectId }) => fromApi(await api.get(`/api/v1/projects/${projectId}/images`), items),
+  );
+
+  server.registerTool(
+    "get_image",
+    {
+      title: "Get image",
+      description: "Returns one image with its verification evidence, gate evaluations and promotion history.",
+      inputSchema: { projectId: PROJECT, imageId: IMAGE },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ projectId, imageId }) => fromApi(await api.get(`/api/v1/projects/${projectId}/images/${imageId}`)),
+  );
+
+  server.registerTool(
+    "get_gate_status",
+    {
+      title: "Get gate status",
+      description:
+        "Evaluates the quality, security and reliability gate for an image and environment from stored evidence, " +
+        "without promoting. Returns the verdict, each check, and the blocking ones. Call before promote.",
+      inputSchema: { projectId: PROJECT, imageId: IMAGE, tier: TIER },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ projectId, imageId, tier }) =>
+      fromApi(await api.get(`/api/v1/projects/${projectId}/images/${imageId}/gates/${tier}`)),
+  );
+
+  server.registerTool(
+    "promote",
+    {
+      title: "Promote image",
+      description:
+        "Moves an image to the next environment (dev, then test, stage, prod) if its gate passes. " +
+        "A blocked promotion returns the failing checks: fix the cause and build a new image rather than retrying. " +
+        "If evidence is stale it is re-verified first; call again after a short wait. Promoting to prod needs the " +
+        "promotion approver role. Confirm with the user before promoting to stage or prod.",
+      inputSchema: { projectId: PROJECT, imageId: IMAGE, to: TIER.describe("The next environment for this image") },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    async ({ projectId, imageId, to }) =>
+      fromApi(await api.post(`/api/v1/projects/${projectId}/promotions`, { imageId, to })),
+  );
+
+  server.registerTool(
+    "get_environments",
+    {
+      title: "Get environments",
+      description:
+        "Shows each environment of a project: the cluster it is placed on, what is running, health and URLs reported " +
+        "by the cluster agent.",
+      inputSchema: { projectId: PROJECT },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ projectId }) => fromApi(await api.get(`/api/v1/projects/${projectId}/environments`)),
+  );
+
+  server.registerTool(
+    "deploy",
+    {
+      title: "Deploy environment",
+      description:
+        "Deploys launchpad.yaml to one environment. Each service runs the newest image the gates admitted to that " +
+        "environment, pinned by digest; the rendered manifests are committed to the GitOps repository and Fleet " +
+        "applies them. Promote an image to the environment first. Confirm with the user before deploying stage or prod.",
+      inputSchema: {
+        projectId: PROJECT,
+        tier: TIER,
+        spec: z.string().max(262_144).describe("The full contents of launchpad.yaml"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    async ({ projectId, tier, spec }) =>
+      fromApi(await api.post(`/api/v1/projects/${projectId}/environments/${tier}/deploy`, { spec })),
   );
 
   return server;
