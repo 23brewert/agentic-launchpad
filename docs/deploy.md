@@ -89,6 +89,11 @@ GitRepo in `fleet-local` watch `fleet/gitrepos`.
 
 `cluster-agent --once --print` runs one sync and prints the report.
 
+Optionally the agent also reports inbound traffic, Tetragon runtime findings
+and Hubble policy drops per environment, and each service's `runningSince`.
+See [runtime.md](runtime.md) for the `LAUNCHPAD_TRAFFIC_*`,
+`LAUNCHPAD_RUNTIME_*` and `LAUNCHPAD_PROMETHEUS_*` variables.
+
 ## Registering a cluster
 
 The easiest way is the portal: **Admin > Clusters > Add a cluster** walks a

@@ -179,6 +179,7 @@ export interface ServiceStatus {
   ready: boolean;
   failed: boolean;
   message?: string;
+  runningSince?: string;
 }
 
 export interface DependencyStatus {
@@ -201,7 +202,33 @@ export interface EnvironmentView {
     urls: Record<string, string>;
     services: ServiceStatus[];
     dependencies: DependencyStatus[];
+    traffic?: EnvironmentTraffic;
+    runtime?: EnvironmentRuntime;
   };
+}
+
+/** Inbound traffic the cluster agent saw; absent fields are unknown. */
+export interface EnvironmentTraffic {
+  source: string;
+  lastRequestAt?: string;
+  requests24h?: number;
+}
+
+export type RuntimeSeverity = "critical" | "high" | "medium" | "low";
+
+/** Runtime monitoring: Tetragon findings and Hubble policy drops over the window. */
+export interface EnvironmentRuntime {
+  windowHours: number;
+  findings?: {
+    source: string;
+    coverageHours: number;
+    critical: number;
+    high: number;
+    medium: number;
+    low: number;
+    rules: { policy: string; severity: RuntimeSeverity; count: number; lastSeenAt?: string }[];
+  };
+  policyDrops?: { source: string; coverageHours: number; ingress: number; egress: number };
 }
 
 /** An HTTP error from the API, with the API's error code and message when it sent them. */

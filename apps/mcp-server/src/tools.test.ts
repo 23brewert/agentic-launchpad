@@ -125,6 +125,29 @@ describe("project tools", () => {
     expect(calls[0]).toEqual({ method: "POST", path: `/api/v1/projects/${TEAM}/environments/dev/deploy`, body: { spec } });
   });
 
+  it("returns traffic and runtime findings with each environment", async () => {
+    const projectId = "0d6c2b8e-5f41-4a8e-9d7b-2a4f7c1e9b10";
+    const stage = {
+      tier: "stage",
+      namespace: "shop-stage",
+      cluster: { name: "rke2-stage", baseDomain: "apps.example.internal" },
+      status: {
+        phase: "ready",
+        stale: false,
+        traffic: { source: "hubble", requests24h: 12 },
+        runtime: { windowHours: 24, findings: { source: "tetragon", coverageHours: 24, critical: 0, high: 1, medium: 0, low: 0, rules: [{ policy: "launchpad-shell-exec", severity: "high", count: 1 }] } },
+      },
+    };
+    const { api } = fakeApi({ [`GET /api/v1/projects/${projectId}/environments`]: { status: 200, body: { items: [stage] } } });
+    const client = await connect(api);
+    const { tools } = await client.listTools();
+    expect(tools.find((t) => t.name === "get_environments")?.description).toContain("runtime_soak_hours");
+    const result = await client.callTool({ name: "get_environments", arguments: { projectId } });
+    const body = JSON.parse(text(result));
+    expect(body.items[0].status.runtime.findings.rules[0].policy).toBe("launchpad-shell-exec");
+    expect(body.items[0].status.traffic.requests24h).toBe(12);
+  });
+
   it("explains a permission denial instead of failing silently", async () => {
     const { api } = fakeApi({ "POST /api/v1/projects": { status: 403, body: { error: "forbidden", action: "project.create" } } });
     const client = await connect(api);
