@@ -30,7 +30,7 @@ Agentic Launchpad is a control plane with one REST API at its center. Agents rea
 
 - OIDC is primary: PingOne for business deployments, authentik for local development. A local admin account exists for first setup and break-glass use, with MFA and audit.
 - Hierarchy: company, department, team, project. Every project has a cost center for quotas, budgets and spend reporting.
-- RBAC roles: platform admin, security admin, department or team admin, project maintainer, developer, approver, viewer. Checked by OpenFGA on every API and MCP call. Agents never exceed the developer they act for.
+- RBAC roles: platform admin, security admin, department or team admin, project maintainer, developer, approver, viewer. Checked on every API and MCP call. Bindings live in PostgreSQL and inherit down the org tree; the authorizer sits behind one interface so it can move to OpenFGA if relationships outgrow it. Agents never exceed the developer they act for.
 - Zero trust: short-lived tokens, workload identity for services, mutual TLS, default-deny network policy, least-privilege service accounts, step-up MFA for prod promotions and waivers, append-only audit of every allow and deny.
 
 ## Gate thresholds

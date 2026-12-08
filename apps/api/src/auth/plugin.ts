@@ -48,11 +48,11 @@ export async function hashPassword(password: string): Promise<string> {
 }
 
 /** Creates the built-in local admin on first start if it does not exist yet. */
-export async function ensureLocalAdmin(repo: AuthRepository, email: string, password: string): Promise<boolean> {
+export async function ensureLocalAdmin(repo: AuthRepository, email: string, password: string): Promise<User> {
   if (password.length < 14) throw new Error("LAUNCHPAD_ADMIN_PASSWORD must be at least 14 characters");
-  if (await repo.findLocalUser(email)) return false;
-  await repo.createLocalUser({ email, name: "Local admin", passwordHash: await hashPassword(password) });
-  return true;
+  const existing = await repo.findLocalUser(email);
+  if (existing) return existing;
+  return repo.createLocalUser({ email, name: "Local admin", passwordHash: await hashPassword(password) });
 }
 
 function safeReturnTo(value: unknown): string {

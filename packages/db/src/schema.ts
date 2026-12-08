@@ -2,12 +2,14 @@ import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
   bigserial,
+  check,
   index,
   jsonb,
   pgEnum,
   pgTable,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
@@ -136,4 +138,44 @@ export const sessions = pgTable(
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
   },
   (t) => [index("sessions_user_idx").on(t.userId)],
+);
+
+export const subjectType = pgEnum("subject_type", ["user", "group"]);
+export const scopeType = pgEnum("scope_type", ["global", "org_unit", "project"]);
+export const role = pgEnum("role", [
+  "platform_admin",
+  "security_admin",
+  "org_unit_admin",
+  "project_maintainer",
+  "developer",
+  "approver",
+  "viewer",
+]);
+
+/** A role granted to a user or an IdP group at a scope, inherited downward. */
+export const roleBindings = pgTable(
+  "role_bindings",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    subjectType: subjectType("subject_type").notNull(),
+    subject: text("subject").notNull(),
+    role: role("role").notNull(),
+    scopeType: scopeType("scope_type").notNull(),
+    orgUnitId: uuid("org_unit_id").references(() => orgUnits.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
+    createdBy: text("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("role_bindings_subject_idx").on(t.subjectType, t.subject),
+    unique("role_bindings_unique")
+      .on(t.subjectType, t.subject, t.role, t.scopeType, t.orgUnitId, t.projectId)
+      .nullsNotDistinct(),
+    check(
+      "role_bindings_scope_check",
+      sql`(${t.scopeType} = 'global' and ${t.orgUnitId} is null and ${t.projectId} is null)
+        or (${t.scopeType} = 'org_unit' and ${t.orgUnitId} is not null and ${t.projectId} is null)
+        or (${t.scopeType} = 'project' and ${t.projectId} is not null and ${t.orgUnitId} is null)`,
+    ),
+  ],
 );
