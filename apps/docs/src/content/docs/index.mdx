@@ -3,6 +3,10 @@ title: Agentic Launchpad
 description: Open source control plane that lets AI coding agents ship apps to Kubernetes inside the guardrails your organization sets.
 template: splash
 hero:
+  image:
+    light: ../../assets/brand/hero-light.svg
+    dark: ../../assets/brand/hero-dark.svg
+    alt: An agent session ships an image through Launchpad's promotion gates to a monitored deployment.
   tagline: An open source control plane that lets AI coding agents take an app from source to a running, monitored Kubernetes deployment, inside the guardrails your organization sets.
   actions:
     - text: Read the prerequisites
@@ -12,6 +16,20 @@ hero:
       link: https://github.com/23brewert/agentic-launchpad
       variant: minimal
 ---
+
+import agentsLight from "../../assets/brand/icons-light/agents.svg";
+import agentsDark from "../../assets/brand/icons-dark/agents.svg";
+import verified_imagesLight from "../../assets/brand/icons-light/verified-images.svg";
+import verified_imagesDark from "../../assets/brand/icons-dark/verified-images.svg";
+import gatesLight from "../../assets/brand/icons-light/gates.svg";
+import gatesDark from "../../assets/brand/icons-dark/gates.svg";
+import gitopsLight from "../../assets/brand/icons-light/gitops.svg";
+import gitopsDark from "../../assets/brand/icons-dark/gitops.svg";
+import runtimeLight from "../../assets/brand/icons-light/runtime.svg";
+import runtimeDark from "../../assets/brand/icons-dark/runtime.svg";
+import costLight from "../../assets/brand/icons-light/cost.svg";
+import costDark from "../../assets/brand/icons-dark/cost.svg";
+
 
 ## Why it exists
 
@@ -30,26 +48,38 @@ company, the team and the project.
 
 <div class="lp-grid">
 <div>
+<img class="lp-icon dark:sl-hidden" src={agentsLight.src} alt="" width="48" height="48" />
+<img class="lp-icon light:sl-hidden" src={agentsDark.src} alt="" width="48" height="48" />
 <h3>Agents and people</h3>
 <p>An MCP server with OAuth and an org skill library for agents; a REST API and web portal for people. Both go through the same RBAC.</p>
 </div>
 <div>
+<img class="lp-icon dark:sl-hidden" src={verified_imagesLight.src} alt="" width="48" height="48" />
+<img class="lp-icon light:sl-hidden" src={verified_imagesDark.src} alt="" width="48" height="48" />
 <h3>Images are verified, not built</h3>
 <p>Teams build on their machines or in CI. Launchpad checks signatures, provenance, SBOMs, scans and base images before an image may deploy.</p>
 </div>
 <div>
+<img class="lp-icon dark:sl-hidden" src={gatesLight.src} alt="" width="48" height="48" />
+<img class="lp-icon light:sl-hidden" src={gatesDark.src} alt="" width="48" height="48" />
 <h3>Gates between environments</h3>
 <p>Dev, test, stage and prod, with thresholds at company, team and project level. Lower levels tighten; waivers expire and need a second person.</p>
 </div>
 <div>
+<img class="lp-icon dark:sl-hidden" src={gitopsLight.src} alt="" width="48" height="48" />
+<img class="lp-icon light:sl-hidden" src={gitopsDark.src} alt="" width="48" height="48" />
 <h3>GitOps deploys</h3>
 <p>Each environment is rendered from a small launchpad.yaml and committed to the repository Fleet watches, with databases, caches and storage from a service catalog.</p>
 </div>
 <div>
+<img class="lp-icon dark:sl-hidden" src={runtimeLight.src} alt="" width="48" height="48" />
+<img class="lp-icon light:sl-hidden" src={runtimeDark.src} alt="" width="48" height="48" />
 <h3>Runtime watching</h3>
 <p>Cilium, Hubble and Tetragon report traffic, connections, policy drops and suspicious behavior. Prod promotions can require a clean soak in stage.</p>
 </div>
 <div>
+<img class="lp-icon dark:sl-hidden" src={costLight.src} alt="" width="48" height="48" />
+<img class="lp-icon light:sl-hidden" src={costDark.src} alt="" width="48" height="48" />
 <h3>Cost and lifecycle</h3>
 <p>Spend per project and budgets from OpenCost, and idle environments hibernated after a warning instead of running forever.</p>
 </div>

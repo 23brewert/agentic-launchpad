@@ -15,6 +15,13 @@ export default defineConfig({
     starlight({
       title: "Agentic Launchpad",
       description: "Open source control plane that lets AI coding agents ship apps to Kubernetes inside the guardrails your organization sets.",
+      // The default brand. A white-label fork replaces these files and keeps the diagrams.
+      logo: { light: "./src/assets/brand/lockup-light.svg", dark: "./src/assets/brand/lockup-dark.svg", replacesTitle: true },
+      favicon: "/favicon.svg",
+      head: [
+        { tag: "meta", attrs: { property: "og:image", content: `${process.env.DOCS_SITE ?? "https://23brewert.github.io"}${process.env.DOCS_BASE ?? "/agentic-launchpad"}/og-card.png` } },
+        { tag: "meta", attrs: { name: "twitter:card", content: "summary_large_image" } },
+      ],
       social: [{ icon: "github", label: "GitHub", href: "https://github.com/23brewert/agentic-launchpad" }],
       customCss: ["@fontsource/inter/400.css", "@fontsource/inter/600.css", "@fontsource/jetbrains-mono/400.css", "./src/styles/theme.css"],
       lastUpdated: false,

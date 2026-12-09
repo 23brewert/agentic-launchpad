@@ -46,6 +46,11 @@ function initialTheme(): Theme {
 function BrandMark({ branding, theme }: { branding: Branding; theme: Theme }) {
   const logo = theme === "dark" ? (branding.logoDarkUrl ?? branding.logoUrl) : branding.logoUrl;
   if (logo) return <img className="shell-logo" src={logo} alt={branding.productName} />;
+  // The bundled Agentic Launchpad logo only while the product keeps its default
+  // name; a white-labeled install without a logo shows its own name instead.
+  if (branding.productName === DEFAULT_BRANDING.productName) {
+    return <img className="shell-logo" src={`/brand/lockup-${theme}.svg`} alt={branding.productName} />;
+  }
   return <span className="shell-brand">{branding.productName}</span>;
 }
 

@@ -2,3 +2,4 @@
 src/content/docs/guides/
 dist/
 .astro/
+public/images/

@@ -30,3 +30,14 @@ test("links named after a file read as that page's title", () => {
   assert.match(page, /\[Installing Launchpad\]\(\.\.\/install\/#step\)/);
   assert.match(page, /\[the guide\]\(\.\.\/install\/\)/);
 });
+
+test("docs/images pictures load from the site and keep their theme", () => {
+  const page = toPage(
+    "# A\n\nIntro.\n\n![Flow](images/flow-light.svg#gh-light-mode-only)\n![Flow](images/flow-dark.svg#gh-dark-mode-only)\n![Logo](https://example.com/x.png)\n",
+    {},
+    "/agentic-launchpad",
+  );
+  assert.match(page, /<img src="\/agentic-launchpad\/images\/flow-light\.svg" alt="Flow" class="dark:sl-hidden" \/>/);
+  assert.match(page, /<img src="\/agentic-launchpad\/images\/flow-dark\.svg" alt="Flow" class="light:sl-hidden" \/>/);
+  assert.match(page, /!\[Logo\]\(https:\/\/example\.com\/x\.png\)/);
+});
