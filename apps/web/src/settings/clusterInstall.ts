@@ -42,8 +42,15 @@ export interface Provider {
 
 const v = (values: Record<string, string>, key: string, fallback: string) => values[key]?.trim() || fallback;
 
-const RANCHER_IMPORT =
+export const RANCHER_IMPORT =
   "Import the cluster into Rancher (Cluster Management, Import Existing) under the same name you give it here, so Fleet can deploy to it. Clusters Rancher created are already imported.";
+
+/** The Rancher prerequisite for each way Fleet can reach the cluster. */
+export function rancherPrerequisite(mode: "central" | "standalone"): string {
+  return mode === "standalone"
+    ? "Rancher runs on this cluster, where Fleet calls it local. Once registered, apply the root GitRepo shown at the end (and on the cluster's Fleet tab) on this cluster, with a Git read secret in fleet-local, so its Fleet deploys only the environments placed here."
+    : RANCHER_IMPORT + " Apply the central root GitRepo once on the Rancher cluster (shown at the end, and on each cluster's Fleet tab).";
+}
 const OPERATORS =
   "Install the catalog operators once if projects will use PostgreSQL, Redis or buckets: CloudNativePG, the OT-Container-Kit Redis operator and the MinIO operator (see docs/deploy.md). If projects read secrets from a secret manager, also install the External Secrets Operator (see Admin, Secret stores).";
 const EGRESS = "The cluster can reach this Launchpad URL over HTTPS (port 443) from its pods.";

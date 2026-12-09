@@ -1,14 +1,17 @@
 import { type ReactNode, useEffect, useState } from "react";
-import { api, type Cluster } from "../api.js";
+import { api, type Cluster, type FleetMode } from "../api.js";
 import { CopyButton } from "../connect/CopyButton.js";
 import { Link, navigate } from "../lib/router.js";
 import { formatDateTime } from "../lib/model.js";
 import { Badge, describeError, Field, PageHeader } from "../lib/ui.js";
 import { clusterState } from "./ClustersPage.js";
+import { FLEET_MODES, RootGitRepo } from "./FleetPanel.js";
 import {
   AGENT_IMAGE,
   agentManifest,
   DEFAULT_AGENT_IMAGE,
+  RANCHER_IMPORT,
+  rancherPrerequisite,
   CLUSTER_NAME,
   type Command,
   installCommands,
@@ -77,6 +80,9 @@ export function ClusterWizard() {
   const [ingressClass, setIngressClass] = useState(providerById("rke2").ingressClass);
   const [apiUrl, setApiUrl] = useState(window.location.origin);
   const [agentImage, setAgentImage] = useState(DEFAULT_AGENT_IMAGE);
+  const [fleetMode, setFleetMode] = useState<FleetMode>("central");
+  const [fleetName, setFleetName] = useState("");
+  const [rootGitRepo, setRootGitRepo] = useState<string | undefined>();
   const [values, setValues] = useState<Record<string, string>>({});
   const [registered, setRegistered] = useState<{ cluster: string; manifest: string } | undefined>();
   const [busy, setBusy] = useState(false);
@@ -118,7 +124,13 @@ export function ClusterWizard() {
         name: name.trim(),
         baseDomain: baseDomain.trim(),
         ...(ingressClass.trim() ? { ingressClassName: ingressClass.trim() } : {}),
+        fleet: { mode: fleetMode, ...(fleetName.trim() ? { clusterName: fleetName.trim() } : {}) },
       });
+      // The root GitRepo needs the server's GitOps settings; deploys may not be configured yet.
+      void api.clusterFleet(result.cluster.name).then(
+        (f) => setRootGitRepo(f.rootGitRepo),
+        () => undefined,
+      );
       setRegistered({
         cluster: result.cluster.name,
         manifest: agentManifest({ cluster: result.cluster.name, apiUrl: apiUrl.trim(), token: result.token, image: agentImage }),
@@ -182,7 +194,7 @@ export function ClusterWizard() {
           <Field
             label="Cluster name"
             htmlFor="w-name"
-            hint="Use the same name the cluster has in Rancher, because Fleet targets it by that name. Lowercase letters, digits and dashes."
+            hint="How Launchpad and its users refer to this cluster. With a central Rancher, use the name Rancher shows for it. Lowercase letters, digits and dashes."
           >
             <input id="w-name" className="mono" required pattern="[a-z0-9]([\-a-z0-9]{0,61}[a-z0-9])?" value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
@@ -205,6 +217,25 @@ export function ClusterWizard() {
           ))}
           <Field label="Launchpad URL the agent calls" htmlFor="w-url" hint="The address of this Launchpad as seen from inside the cluster.">
             <input id="w-url" className="mono" required value={apiUrl} onChange={(e) => setApiUrl(e.target.value)} />
+          </Field>
+          <fieldset className="radio-list stack-tight">
+            <legend className="strong">Which Rancher deploys to it?</legend>
+            {FLEET_MODES.map((m) => (
+              <label key={m.id} className="radio-card">
+                <input type="radio" name="fleet-mode" checked={fleetMode === m.id} onChange={() => setFleetMode(m.id)} />
+                <span>
+                  <strong>{m.title}</strong>
+                  <span className="hint">{m.text}</span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+          <Field
+            label="Fleet cluster name (optional)"
+            htmlFor="w-fleet-name"
+            hint={fleetMode === "standalone" ? "Leave empty: its own Rancher calls it local." : "Leave empty when Rancher uses the same name as above."}
+          >
+            <input id="w-fleet-name" className="mono" maxLength={253} value={fleetName} onChange={(e) => setFleetName(e.target.value)} />
           </Field>
           <Field
             label="Agent image"
@@ -229,9 +260,10 @@ export function ClusterWizard() {
         <section className="panel stack">
           <h2>Before you install on {provider.name}</h2>
           <ol className="connect-steps">
-            {provider.prerequisites.map((item) => (
-              <li key={item}>{item}</li>
-            ))}
+            {provider.prerequisites.map((item) => {
+              const text = item === RANCHER_IMPORT ? rancherPrerequisite(fleetMode) : item;
+              return <li key={text}>{text}</li>;
+            })}
           </ol>
           <h3>Connect kubectl to {clusterName}</h3>
           {provider.connect(values, clusterName).map((c) => (
@@ -304,6 +336,7 @@ export function ClusterWizard() {
               {installCommands(registered.cluster).map((c) => (
                 <CommandBlock key={c.label} command={c} />
               ))}
+              {rootGitRepo && <RootGitRepo yaml={rootGitRepo} mode={fleetMode} cluster={registered.cluster} />}
               <details>
                 <summary>Show the manifest</summary>
                 <pre className="secret mono wizard-manifest">{registered.manifest}</pre>

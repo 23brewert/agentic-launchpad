@@ -180,6 +180,8 @@ export interface Cluster {
   /** Whether the agent's version is supported by this control plane (docs/upgrading.md). */
   agentCompatibility?: "supported" | "outdated" | "ahead" | "unknown";
   lastReportAt: string | null;
+  /** central: a Rancher that manages many clusters; standalone: the cluster's own Rancher. */
+  fleetMode?: FleetMode;
   /** OpenCost API base URL the cost collector reads. */
   opencostUrl?: string | null;
   /** More than five minutes since the last report. */
@@ -425,6 +427,22 @@ export interface ChainVerification {
   problems: { chainSeq: number; id: number; problem: "hash_mismatch" | "prev_mismatch" | "gap" }[];
 }
 
+export type FleetMode = "central" | "standalone";
+
+export interface FleetSettings {
+  mode: FleetMode;
+  clusterName: string | null;
+  workspace: string | null;
+  clientSecretName: string | null;
+}
+
+export interface ClusterFleet {
+  settings: FleetSettings;
+  configured: boolean;
+  target?: { clusterName: string; workspace: string; gitRepoDir: string; clientSecretName: string | null };
+  rootGitRepo?: string;
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -513,7 +531,10 @@ export const api = {
   deploy: (projectId: string, tier: EnvironmentTier, spec: string) =>
     request<DeployResult>(`/api/v1/projects/${projectId}/environments/${tier}/deploy`, { method: "POST", body: JSON.stringify({ spec }) }),
   clusters: () => request<{ items: Cluster[]; controlPlaneVersion?: string }>("/api/v1/clusters"),
-  createCluster: (input: { name: string; baseDomain: string; ingressClassName?: string }) =>
+  clusterFleet: (name: string) => request<ClusterFleet>(`/api/v1/clusters/${encodeURIComponent(name)}/fleet`),
+  saveClusterFleet: (name: string, settings: FleetSettings) =>
+    request<{ cluster: Cluster }>(`/api/v1/clusters/${encodeURIComponent(name)}/fleet`, { method: "PUT", body: JSON.stringify(settings) }),
+  createCluster: (input: { name: string; baseDomain: string; ingressClassName?: string; fleet?: Partial<FleetSettings> & { mode: FleetMode } }) =>
     request<{ cluster: Cluster; token: string }>("/api/v1/clusters", { method: "POST", body: JSON.stringify(input) }),
   rotateClusterToken: (name: string) =>
     request<{ token: string }>(`/api/v1/clusters/${encodeURIComponent(name)}/token`, { method: "POST", body: "{}" }),

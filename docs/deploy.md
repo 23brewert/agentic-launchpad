@@ -83,13 +83,34 @@ creates any that are missing with random values. CloudNativePG creates its own.
 ```
 projects/<project>/<tier>/fleet.yaml       bundle options (default namespace, labels)
 projects/<project>/<tier>/manifests.yaml   rendered objects
-fleet/gitrepos/<project>-<tier>.yaml        GitRepo pinned to one cluster
+fleet/gitrepos/<project>-<tier>.yaml        GitRepo, for clusters a central Rancher manages
+fleet/clusters/<cluster>/gitrepos/...        GitRepo, for a cluster that runs its own Rancher
 ```
 
-One GitRepo per environment targets exactly one cluster by name, with drift
-correction on, so dev and prod of one project can run on different clusters.
-Apply the GitRepo objects to the Fleet management cluster, or let a root
-GitRepo in `fleet-local` watch `fleet/gitrepos`.
+One GitRepo per environment targets exactly one cluster, with drift correction
+on, so dev and prod of one project can run on different clusters. A root
+GitRepo on each Fleet manager applies one of those folders.
+
+### One Rancher, or one per cluster
+
+Each registered cluster says how Fleet reaches it (its **Fleet** tab, or
+`fleet` when registering through the API). Both kinds can be mixed.
+
+| | Central | Standalone |
+| --- | --- | --- |
+| Rancher | One Rancher imports many clusters | Each cluster runs its own Rancher |
+| Fleet cluster name | The Launchpad name, unless set | `local`, unless set |
+| Workspace | `gitops.fleetWorkspace` (default `fleet-default`), unless set | `fleet-local`, unless set |
+| GitRepo folder | `fleet/gitrepos` | `fleet/clusters/<launchpad name>/gitrepos` |
+| Root GitRepo | One, on the central Rancher | One per cluster, on that cluster |
+
+Launchpad names stay unique (for example `home-a`, `home-b`) even when every
+Rancher calls its cluster `local`. When an environment moves to another
+cluster, its next deploy writes the GitRepo to the new folder and deletes it
+from every other folder in the same commit, so the old cluster stops running
+it. Changing a cluster's Fleet settings also takes effect on each environment's
+next deploy. The Fleet tab shows the root GitRepo to apply, with the right
+folder, workspace and credentials secret.
 
 ## Cluster agent
 
@@ -107,7 +128,7 @@ GitRepo in `fleet-local` watch `fleet/gitrepos`.
 
 | Variable | Meaning |
 | --- | --- |
-| `LAUNCHPAD_CLUSTER_NAME` | Required. The cluster's name in Launchpad and Fleet. |
+| `LAUNCHPAD_CLUSTER_NAME` | Required. The cluster's name in Launchpad, which may differ from Fleet's name for it. |
 | `LAUNCHPAD_API_URL` | Control plane base URL. When unset the agent only logs. |
 | `LAUNCHPAD_AGENT_TOKEN_FILE` | File with the agent's bearer token, re-read on every sync. |
 | `LAUNCHPAD_SYNC_INTERVAL` | Time between syncs, default `30s`. |
@@ -125,8 +146,10 @@ The easiest way is the portal: **Admin > Clusters > Add a cluster** walks a
 platform admin through GKE, EKS, AKS, RKE2 on premises or any other cluster. It
 lists the provider's prerequisites and kubectl access commands, registers the
 cluster, hands over one manifest (namespace, RBAC, token secret and agent) to
-`kubectl apply`, and waits until the agent's first report arrives. Cloud clusters
-must also be imported into Rancher under the same name so Fleet can deploy to them.
+`kubectl apply`, and waits until the agent's first report arrives. It also asks
+which Rancher deploys to the cluster: a central one, where the cluster must be
+imported under the same name (or set its Fleet cluster name), or the cluster's
+own (see [One Rancher, or one per cluster](#one-rancher-or-one-per-cluster)).
 
 With the API instead, a platform admin registers each cluster and gets its agent token once:
 

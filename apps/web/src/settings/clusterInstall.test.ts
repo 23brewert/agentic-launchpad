@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import agentYaml from "../../../../deploy/cluster-agent/agent.yaml?raw";
-import { AGENT_IMAGE, agentDeployment, agentManifest, CLUSTER_NAME, DEFAULT_AGENT_IMAGE, installCommands, manifestFileName, PROVIDERS, provider, rotateCommands } from "./clusterInstall.js";
+import { AGENT_IMAGE, agentDeployment, agentManifest, rancherPrerequisite, CLUSTER_NAME, DEFAULT_AGENT_IMAGE, installCommands, manifestFileName, PROVIDERS, provider, rotateCommands } from "./clusterInstall.js";
 
 const manifest = agentManifest({ cluster: "gke-prod", apiUrl: "https://launchpad.example.com/", token: "lp_ca_secret123" });
 
@@ -109,5 +109,13 @@ describe("commands", () => {
     expect(CLUSTER_NAME.test("rke2-dev")).toBe(true);
     expect(CLUSTER_NAME.test("RKE2")).toBe(false);
     expect(CLUSTER_NAME.test("-dev")).toBe(false);
+  });
+});
+
+describe("Rancher prerequisite", () => {
+  it("asks for an import under the same name only with a central Rancher", () => {
+    expect(rancherPrerequisite("central")).toContain("under the same name");
+    expect(rancherPrerequisite("standalone")).not.toContain("under the same name");
+    expect(rancherPrerequisite("standalone")).toContain("fleet-local");
   });
 });

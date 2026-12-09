@@ -170,6 +170,15 @@ downstream clusters in `fleet-default`. If your apps run on a downstream
 cluster instead, put the Secret and root GitRepo in `fleet-default` and leave
 `gitops.fleetWorkspace` empty below.
 
+**Several clusters, each with its own Rancher?** Then each one is `local` in
+its own Fleet. Register each in Launchpad under a unique name (step 6) and pick
+**Runs its own Rancher**. Its environments go to
+`fleet/clusters/<name>/gitrepos`, so instead of the root GitRepo above, apply
+the one the cluster's **Fleet** tab shows on that cluster (with the
+`gitops-read` Secret in its `fleet-local`). You can mix both kinds: clusters
+one Rancher manages keep using `fleet/gitrepos`. See
+[deploy.md](deploy.md#one-rancher-or-one-per-cluster).
+
 ## 5. Values and install
 
 ```yaml
@@ -241,9 +250,12 @@ local admin for break-glass access; it enrolls a TOTP authenticator on first use
 ## 6. Register the cluster
 
 In the portal, open **Admin > Clusters > Add a cluster** and pick RKE2 on
-premises. Name the cluster exactly as Fleet knows it (`local` for Rancher's own
-cluster), set the base domain to `apps.example.internal`, and apply the
-manifest the wizard gives you. The page turns green when the agent's first
+premises. Give it a unique name (for example `home-a`) and set the base domain
+to `apps.example.internal`. Under **Which Rancher deploys to it?** pick **Runs
+its own Rancher** when Rancher runs on this cluster: Launchpad then targets
+`local` in `fleet-local` for you. Pick the central option only when another
+Rancher imported the cluster, and give its name there. Apply the manifest the
+wizard gives you, and the root GitRepo it shows if you have not yet. The page turns green when the agent's first
 report arrives.
 
 Give hosted apps the CA too, so services that set `trustCA: true` in

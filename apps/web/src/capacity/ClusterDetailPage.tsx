@@ -14,6 +14,7 @@ import {
   storageUsage,
 } from "./capacity.js";
 import { TrendChart } from "./TrendChart.js";
+import { FleetPanel } from "../settings/FleetPanel.js";
 import { PercentBadge, UsageMeter } from "./UsageMeter.js";
 
 const TABS = [
@@ -23,6 +24,7 @@ const TABS = [
   ["trends", "Trends"],
   ["components", "Components"],
   ["alerts", "Alerts"],
+  ["fleet", "Fleet"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -387,6 +389,7 @@ export function ClusterDetailPage({ name }: { name: string }) {
       {load.state === "ready" && (
         <div role="tabpanel">
           {tab === "trends" && <Trends cluster={name} />}
+          {tab === "fleet" && <FleetPanel cluster={name} />}
           {tab === "components" && <Components comps={load.data.components} />}
           {tab === "alerts" &&
             (load.data.openAlerts.length ? <AlertTable items={load.data.openAlerts} onChanged={reload} /> : <EmptyState title="No open alerts on this cluster" />)}
