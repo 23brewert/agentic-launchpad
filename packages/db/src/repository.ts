@@ -169,6 +169,9 @@ export function createRepository(db: Database) {
         ...env,
         namespace: `${input.slug}-${env.name}`,
       }));
+      // A taken slug is the clearer error; check it before the namespaces it implies.
+      const [existing] = await db.select({ id: projects.id }).from(projects).where(eq(projects.slug, input.slug));
+      if (existing) throw new DomainError("conflict", `project ${input.slug} already exists`);
       await checkNamespaces(chosen.map((env) => env.namespace));
 
       try {
