@@ -18,7 +18,7 @@ spec:
       containers:
         - name: api
           image: {{ include "launchpad.image" (merge (dict "image" .Values.api.image) $c) }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          imagePullPolicy: {{ include "launchpad.pullPolicy" (merge (dict "image" .Values.api.image) $c) }}
           securityContext:
             {{- toYaml .Values.containerSecurityContext | nindent 12 }}
           ports:

@@ -18,7 +18,9 @@ image:
   registry: ghcr.io
   repositoryPrefix: 23brewert/agentic-launchpad
   # Defaults to the chart's appVersion. Must be a version, such as 0.2.0 or a
-  # main build such as 0.2.0-main.42; moving tags like main and latest are refused.
+  # main build such as 0.2.0-main.42 (recommended). main and latest also work and
+  # are pulled on every pod start, so pods can drift between builds; pin a version
+  # for anything with more than one environment.
   tag: ""
   pullPolicy: IfNotPresent
 

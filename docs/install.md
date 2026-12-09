@@ -166,8 +166,9 @@ Images default to the chart's `appVersion`. Every image Launchpad publishes
 has a version tag: releases are `X.Y.Z` (preview and rc builds `X.Y.Z-preview.N`
 and `X.Y.Z-rc.N`), and each build from `main` is `X.Y.Z-main.<run>`. Set
 `image.tag` to one of those to run something other than the chart's release.
-The moving tags `main` and `latest` are still published for convenience, but
-the chart refuses them: environments you compare must run versions you can
+The moving tags `main` and `latest` also install, pulled on every pod start
+(`imagePullPolicy: Always`), and Helm's notes warn about them: fine for a
+single lab install, but environments you compare should run versions you can
 name. For production, also pin each component by digest with
 `<component>.image.digest`.
 

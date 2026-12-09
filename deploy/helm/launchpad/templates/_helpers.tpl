@@ -45,7 +45,24 @@ app.kubernetes.io/component: {{ .component }}
 {{- printf "%s-%s" (include "launchpad.fullname" .root) .component | trunc 63 | trimSuffix "-" }}
 {{- end }}
 
-{{/* Image reference for one component. Call with (dict "root" $ "component" "api" "image" .Values.api.image). */}}
+{{/* Tag for one component's image: its own, then image.tag, then the chart's appVersion. Empty when pinned by digest. */}}
+{{- define "launchpad.imageTag" -}}
+{{- $i := .image | default dict -}}
+{{- if not (get $i "digest") -}}
+{{- get $i "tag" | default .root.Values.image.tag | default .root.Chart.AppVersion | toString -}}
+{{- end -}}
+{{- end }}
+
+{{/* True ("true") when a component runs a moving tag: main or latest. */}}
+{{- define "launchpad.movingTag" -}}
+{{- $tag := include "launchpad.imageTag" . -}}
+{{- if has $tag (list "main" "latest") }}true{{ end -}}
+{{- end }}
+
+{{/*
+Image reference for one component. Call with (dict "root" $ "component" "api" "image" .Values.api.image).
+A version (0.2.0, 0.2.0-main.42), a digest, or the moving tags main and latest.
+*/}}
 {{- define "launchpad.image" -}}
 {{- $g := .root.Values.image -}}
 {{- $i := .image | default dict -}}
@@ -53,12 +70,17 @@ app.kubernetes.io/component: {{ .component }}
 {{- with get $i "digest" -}}
 {{- printf "%s@%s" $repo . -}}
 {{- else -}}
-{{- $tag := get $i "tag" | default $g.tag | default $.root.Chart.AppVersion | toString -}}
-{{- if not (regexMatch "^v?(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$" $tag) -}}
-{{- fail (printf "image tag %q for %s is not a version. Use a release such as 0.2.0, a main build such as 0.2.0-main.42, or pin %s.image.digest. Moving tags like main and latest are not installed; deploy/helm/update-launchpad.sh picks the newest main build." $tag .component .component) -}}
+{{- $tag := include "launchpad.imageTag" $ -}}
+{{- if not (or (has $tag (list "main" "latest")) (regexMatch "^v?(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$" $tag)) -}}
+{{- fail (printf "image tag %q for %s is not a version. Use a release such as 0.2.0, a main build such as 0.2.0-main.42, main or latest, or pin %s.image.digest." $tag .component .component) -}}
 {{- end -}}
 {{- printf "%s:%s" $repo $tag -}}
 {{- end -}}
+{{- end }}
+
+{{/* Pull policy: Always for main and latest so a restart picks up the newest build, else image.pullPolicy. */}}
+{{- define "launchpad.pullPolicy" -}}
+{{- if include "launchpad.movingTag" . }}Always{{ else }}{{ .root.Values.image.pullPolicy }}{{ end -}}
 {{- end }}
 
 {{- define "launchpad.serviceAccountName" -}}

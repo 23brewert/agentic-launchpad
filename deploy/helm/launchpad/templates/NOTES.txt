@@ -12,3 +12,14 @@ and register each workload cluster under Admin > Clusters > Add a cluster.
 
 Deploys answer 503 until gitops.repository and secrets.gitops are set.
 {{- end }}
+{{- $moving := list }}
+{{- range $name, $image := dict "api" .Values.api.image "web" .Values.web.image "mcp" .Values.mcp.image "worker" .Values.worker.image }}
+{{- if include "launchpad.movingTag" (dict "root" $ "image" $image) }}{{ $moving = append $moving $name }}{{ end }}
+{{- end }}
+{{- if $moving }}
+
+Warning: {{ join ", " $moving }} run{{ if eq (len $moving) 1 }}s{{ end }} the moving tag {{ include "launchpad.imageTag" (dict "root" $ "image" dict) | default "main" }}, pulled on every pod start.
+Pods can end up on different builds, and a rollback cannot return to the
+previous one. For anything beyond a single lab install, pin a version such as
+0.2.0 or 0.2.0-main.42 (deploy/helm/update-launchpad.sh picks the newest main build).
+{{- end }}

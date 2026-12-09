@@ -186,7 +186,7 @@ one Rancher manages keep using `fleet/gitrepos`. See
 appUrl: https://launchpad.example.internal
 
 image:
-  # A version is required. Until the first release, use the newest main build's
+  # A version is recommended (main also works, see Upgrading). Until the first release, use the newest main build's
   # version from the Images workflow summary or the package page, such as
   # 0.1.0-main.42; after it, remove this block to follow the chart's appVersion.
   tag: 0.1.0-main.42
@@ -357,7 +357,9 @@ deploys. Fleet applies the commit within a minute or so, and the app answers at
 
 ## Upgrading
 
-Launchpad installs and upgrades by version, never by `main` or `latest`. Until
+Install and upgrade by version. `image.tag: main` also works (pulled on every
+pod start), but pods can then drift between builds and a rollback has nothing
+to return to, so pin a version once you run more than one environment. Until
 the first release, every build from main has a version such as
 `0.1.0-main.42`, listed in the Images workflow summary and on each package
 page. Back up the database, then from your checkout:

@@ -216,16 +216,18 @@ need nothing beyond this guide.
 
 ### Unreleased
 
-- **Moving off `image.tag: main`.** The chart now refuses `main` and
-  `latest` (`image tag "main" for gate-worker is not a version`). Set
-  `image.tag` to a main build such as `0.1.0-main.42` (the Images workflow
-  summary lists them), or run `deploy/helm/update-launchpad.sh`, which picks
-  the newest main build, checks that every image has it and upgrades. Leaving
-  `image.tag` empty uses the chart's appVersion, which from a git checkout is
-  the next release (`0.1.0`) and has no images until that release is cut; the
-  chart published with each main build (`oci://ghcr.io/23brewert/agentic-launchpad/charts/launchpad`,
-  version `X.Y.Z-main.N`) defaults to its own images instead. Per-component
-  `<component>.image.tag` values set to `main` need the same change.
+- **`image.tag: main` works again, with a warning.** For a short while the
+  chart refused `main` and `latest`. Both install again, with
+  `imagePullPolicy: Always` so a pod restart picks up the newest build, and
+  Helm's notes warn that pods can drift between builds. Versions stay the
+  recommended path: set `image.tag` to a main build such as `0.1.0-main.42`
+  (the Images workflow summary lists them), or run
+  `deploy/helm/update-launchpad.sh`, which picks the newest main build, checks
+  that every image has it and upgrades. Leaving `image.tag` empty uses the
+  chart's appVersion, which from a git checkout is the next release (`0.1.0`)
+  and has no images until that release is cut; the chart published with each
+  main build (`oci://ghcr.io/23brewert/agentic-launchpad/charts/launchpad`,
+  version `X.Y.Z-main.N`) defaults to its own images instead.
 
 - **Catalog services work without setup.** Redis dependencies used to fail
   with `render_failed` unless the chart's `catalogImages` named an image, and
@@ -258,9 +260,9 @@ need nothing beyond this guide.
   argument like the API.
 
 - **Version tags are required.** Every Launchpad image now has a version:
-  builds from `main` are `X.Y.Z-main.<run>`, releases `X.Y.Z`. The chart
-  refuses `image.tag: main` or `latest`; set a version instead (the Images
-  workflow summary lists each build's tags). The agent manifest pins a
+  builds from `main` are `X.Y.Z-main.<run>`, releases `X.Y.Z`. Install by
+  version (the Images workflow summary lists each build's tags); `main` and
+  `latest` still work, see the note above. The agent manifest pins a
   version, and the add-cluster wizard defaults to the agent matching the
   server. For hosted apps, `register_image` now needs a semantic version tag
   with the digest (`repo:1.4.2@sha256:...`); `latest` or `main` may be extra

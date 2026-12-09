@@ -19,7 +19,7 @@ spec:
       containers:
         - name: web
           image: {{ include "launchpad.image" (merge (dict "image" .Values.web.image) $c) }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          imagePullPolicy: {{ include "launchpad.pullPolicy" (merge (dict "image" .Values.web.image) $c) }}
           securityContext:
             {{- toYaml .Values.containerSecurityContext | nindent 12 }}
           ports:
