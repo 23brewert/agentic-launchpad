@@ -30,7 +30,32 @@ function isUniqueViolation(error: unknown): boolean {
   return e.code === "23505" || e.cause?.code === "23505";
 }
 
+/** Kubernetes limits namespace names to 63 characters (RFC 1123 labels). */
+const MAX_NAMESPACE_LENGTH = 63;
+
 export function createRepository(db: Database) {
+  /**
+   * Refuses namespaces Kubernetes would reject, and namespaces another project
+   * already has. With custom environment names, `app` + `qa-x` and `app-qa` +
+   * `x` both make `app-qa-x`; two projects must never share a namespace.
+   */
+  async function checkNamespaces(namespaces: string[]): Promise<void> {
+    for (const ns of namespaces) {
+      if (ns.length > MAX_NAMESPACE_LENGTH) {
+        throw new DomainError(
+          "invalid",
+          `namespace ${ns} is ${ns.length} characters and Kubernetes allows ${MAX_NAMESPACE_LENGTH}; use a shorter project slug or environment name`,
+        );
+      }
+    }
+    const [taken] = await db
+      .select({ namespace: environments.namespace })
+      .from(environments)
+      .where(inArray(environments.namespace, namespaces))
+      .limit(1);
+    if (taken) throw new DomainError("conflict", `namespace ${taken.namespace} is already used by another project`);
+  }
+
   async function audit(
     tx: Database,
     actor: Actor,
@@ -140,6 +165,11 @@ export function createRepository(db: Database) {
       if (!team) throw new DomainError("not_found", "team not found");
       const [costCenter] = await db.select().from(costCenters).where(eq(costCenters.code, input.costCenter));
       if (!costCenter) throw new DomainError("not_found", `cost center ${input.costCenter} not found`);
+      const chosen = (input.environments ?? ENVIRONMENT_TIERS.map((tier) => ({ name: tier, tier }))).map((env) => ({
+        ...env,
+        namespace: `${input.slug}-${env.name}`,
+      }));
+      await checkNamespaces(chosen.map((env) => env.namespace));
 
       try {
         return await db.transaction(async (tx) => {
@@ -156,12 +186,7 @@ export function createRepository(db: Database) {
           const envs = await tx
             .insert(environments)
             .values(
-              (input.environments ?? ENVIRONMENT_TIERS.map((tier) => ({ name: tier, tier }))).map((env) => ({
-                projectId: project!.id,
-                tier: env.tier,
-                name: env.name,
-                namespace: `${input.slug}-${env.name}`,
-              })),
+              chosen.map((env) => ({ projectId: project!.id, tier: env.tier, name: env.name, namespace: env.namespace })),
             )
             .returning();
           await audit(tx, actor, "project.create", "project", project!.id, {
@@ -189,11 +214,13 @@ export function createRepository(db: Database) {
           `the project already has ${clash.name ?? clash.tier} on the ${env.tier} level; a project has one environment per level`,
         );
       }
+      const namespace = `${project.slug}-${env.name}`;
+      await checkNamespaces([namespace]);
       try {
         return await db.transaction(async (tx) => {
           const [row] = await tx
             .insert(environments)
-            .values({ projectId, tier: env.tier, name: env.name, namespace: `${project.slug}-${env.name}` })
+            .values({ projectId, tier: env.tier, name: env.name, namespace })
             .returning();
           await audit(tx, actor, "environment.add", "project", projectId, { name: env.name, tier: env.tier });
           return row!;

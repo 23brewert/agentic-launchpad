@@ -104,6 +104,30 @@ describe("company environments", () => {
     expect(unknown.body.message).toContain("unknown environment perf");
   });
 
+  it("refuses namespaces that are too long or that another project already has", async () => {
+    const catalog = {
+      environments: [
+        { name: "dev", label: "Dev", tier: "dev" },
+        { name: "qa-x", label: "QA X", tier: "test", default: false },
+        { name: "x", label: "X", tier: "stage", default: false },
+        { name: "prod", label: "Prod", tier: "prod" },
+      ],
+    };
+    expect((await call(admin, "PUT", "/api/v1/admin/environments", catalog)).status).toBe(200);
+    // app + qa-x and app-qa + x both make app-qa-x.
+    expect((await createProject("app", ["dev", "qa-x"])).status).toBe(201);
+    const clash = await createProject("app-qa", ["x"]);
+    expect(clash.status).toBe(409);
+    expect(clash.body.message).toContain("namespace app-qa-x is already used by another project");
+    const other = (await createProject("app-qa", ["dev"])).body;
+    const added = await call(admin, "POST", `/api/v1/projects/${other.id}/environments`, { name: "x" });
+    expect(added.status).toBe(409);
+    // 60 characters plus -prod is 65, over the Kubernetes limit of 63.
+    const long = await createProject("a".repeat(60), ["prod"]);
+    expect(long.status).toBe(400);
+    expect(long.body.message).toContain("Kubernetes allows 63");
+  });
+
   it("adds and removes a project's environments", async () => {
     await call(admin, "PUT", "/api/v1/admin/environments", CATALOG);
     const project = (await createProject("orders", ["dev", "prod"])).body;
