@@ -1,0 +1,50 @@
+# Example launchpad.yaml: a browser front end, an API behind it on the same
+# host under /api, and a background worker, with PostgreSQL and Redis.
+#
+# Routing:
+#   https://app-todo-dev.<base domain>/      -> web
+#   https://app-todo-dev.<base domain>/api   -> api (path kept: the API serves /api/...)
+#   worker                               -> not reachable; reads jobs from Redis
+# Inside the namespace, services call each other at http://<name> (port 80):
+# web's server code can call http://api, also given as LAUNCHPAD_API_URL.
+apiVersion: launchpad/v1alpha1
+kind: App
+metadata:
+  name: todo
+services:
+  - name: web
+    image: ghcr.io/example/todo-web
+    port: 8080
+    healthCheck:
+      path: /healthz
+    ingress:
+      host: app
+      path: /
+    env:
+      # The browser calls the API on the same origin, so no CORS and no
+      # per-tier URL in the bundle.
+      API_BASE_PATH: /api
+  - name: api
+    image: ghcr.io/example/todo-api
+    port: 9000
+    healthCheck:
+      path: /api/healthz
+    ingress:
+      host: app
+      path: /api
+    replicas:
+      dev: 1
+      prod: 3
+    uses: [todo-db, jobs]
+  - name: worker
+    image: ghcr.io/example/todo-worker
+    # No port: a background worker gets no Service, ingress or probes.
+    uses: [todo-db, jobs]
+dependencies:
+  - name: todo-db
+    kind: postgres
+    storage:
+      dev: 1Gi
+      prod: 20Gi
+  - name: jobs
+    kind: redis

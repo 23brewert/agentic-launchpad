@@ -38,7 +38,7 @@ describe("MCP server", () => {
   it("serves skills as resources", async () => {
     const client = await connect();
     const { resources } = await client.listResources();
-    expect(resources.map((r) => r.uri)).toEqual(["skill://write-healthchecks"]);
+    expect(resources.map((r) => r.uri)).toEqual(["launchpad://config/reference", "launchpad://config/schema.json", "skill://write-healthchecks"]);
     const read = await client.readResource({ uri: "skill://write-healthchecks" });
     expect((read.contents[0] as { text: string }).text).toContain("# Health checks");
   });

@@ -215,6 +215,14 @@ need nothing beyond this guide.
 
 ### Unreleased
 
+- **Service URLs in every pod.** Deployed services now get
+  `LAUNCHPAD_<NAME>_URL` and `LAUNCHPAD_<NAME>_PUBLIC_URL` for each service of
+  their app, so each environment rolls its pods once on its next deploy. An
+  app that sets one of those names itself is refused, and two services may no
+  longer claim the same ingress host and path (one of them never received
+  traffic); check apps with
+  `validate_config` before upgrading. `services[].port` is now optional, for
+  background workers.
 - **Cluster agent trusts a private CA.** When Launchpad is served with a
   certificate from an internal CA, the agent failed every report with
   `x509: certificate signed by unknown authority`. The agent now trusts PEM

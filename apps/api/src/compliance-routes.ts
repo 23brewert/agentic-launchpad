@@ -1,5 +1,5 @@
 import { type ComplianceInput, POLICY_RULES, catalogForAgents, checkCompliance } from "@launchpad/compliance";
-import { parseSpec, SPEC_API_VERSION } from "@launchpad/deploy";
+import { configReference, parseSpec, SPEC_API_VERSION, specWarnings } from "@launchpad/deploy";
 import { type GatesRepository, toBaseImageRule } from "@launchpad/db";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -56,8 +56,13 @@ export function registerComplianceRoutes(
     const parsed = ValidateInput.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "invalid_request", issues: parsed.error.issues });
     const result = parseSpec(parsed.data.text);
-    return result.ok ? { valid: true, spec: result.spec } : { valid: false, issues: result.issues };
+    return result.ok
+      ? { valid: true, spec: result.spec, warnings: specWarnings(result.spec) }
+      : { valid: false, issues: result.issues, reference: "Call get_config_reference (GET /api/v1/config/reference) for every field, routing rules and examples." };
   });
+
+  const reference = configReference();
+  app.get("/api/v1/config/reference", async () => reference);
 
   app.post("/api/v1/compliance/check", { bodyLimit: 4 * 1024 * 1024 }, async (request, reply) => {
     const parsed = CheckInput.safeParse(request.body);

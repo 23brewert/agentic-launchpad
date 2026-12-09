@@ -47,6 +47,26 @@ describe("policy and compliance API", () => {
       payload: { text: "apiVersion: launchpad/v1alpha1\nkind: App\nmetadata: { name: Bad }\nservices: []\n" },
     });
     expect(invalid.json()).toMatchObject({ valid: false });
+
+    const typo = await t.app.inject({
+      method: "POST",
+      url: "/api/v1/config/validate",
+      headers: { cookie },
+      payload: { text: "apiVersion: launchpad/v1alpha1\nkind: App\nmetadata: { name: shop }\nservices:\n  - { name: web, image: x, ports: [8080] }\n" },
+    });
+    expect(typo.json().issues[0]).toMatchObject({ path: "services[0].ports", fix: expect.stringMatching(/^use port/) });
+
+    const routed = await t.app.inject({
+      method: "POST",
+      url: "/api/v1/config/validate",
+      headers: { cookie },
+      payload: { text: "apiVersion: launchpad/v1alpha1\nkind: App\nmetadata: { name: shop }\nservices:\n  - { name: web, image: x, port: 8080, ingress: {}, env: { API: http://api:9000 } }\n  - { name: api, image: y, port: 9000 }\n" },
+    });
+    expect(routed.json()).toMatchObject({ valid: true, warnings: [{ rule: "config.service_url", path: "services[0].env.API" }] });
+
+    const reference = await t.app.inject({ method: "GET", url: "/api/v1/config/reference", headers: { cookie } });
+    expect(reference.json().reference).toContain("## Routing between services");
+    expect(reference.json().examples.map((e: { name: string }) => e.name)).toEqual(["minimal", "fullstack", "shop"]);
   });
 
   it("requires sign-in", async () => {

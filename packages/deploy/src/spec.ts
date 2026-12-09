@@ -123,7 +123,12 @@ export const Service = z
      * digest written here is used only when the platform has none.
      */
     image: z.string().min(1),
-    port: z.number().int().min(1).max(65535),
+    /**
+     * Port the container listens on. Other services reach it at
+     * http://<name> (port 80). Leave it out for a background worker that
+     * serves nothing: it then gets no Service, no ingress and no probes.
+     */
+    port: z.number().int().min(1).max(65535).optional(),
     command: z.array(z.string()).optional(),
     args: z.array(z.string()).optional(),
     replicas: perTier(z.number().int().min(0).max(50)).optional(),
@@ -271,6 +276,47 @@ export const LaunchpadSpec = z
         }
       }
     });
+    const urlVars = new Map<string, string>();
+    spec.services.forEach((svc, i) => {
+      for (const name of [`${svc.name}`, `${svc.name}-public`]) {
+        const owner = urlVars.get(name);
+        if (owner !== undefined && owner !== svc.name) {
+          ctx.addIssue({ code: "custom", path: ["services", i, "name"], message: `"${svc.name}" and "${owner}" would get the same LAUNCHPAD_*_URL variable; rename one` });
+        }
+        urlVars.set(name, svc.name);
+      }
+    });
+    const platformVars = new Set(
+      spec.services.flatMap((s) => {
+        const prefix = `LAUNCHPAD_${s.name.toUpperCase().replace(/-/g, "_")}`;
+        return [`${prefix}_URL`, `${prefix}_PUBLIC_URL`];
+      }),
+    );
+    const routes = new Map<string, number>();
+    spec.services.forEach((svc, i) => {
+      if (svc.port === undefined && svc.ingress) {
+        ctx.addIssue({ code: "custom", path: ["services", i, "ingress"], message: `"${svc.name}" has an ingress but no port; set port to the port the app listens on` });
+      }
+      if (svc.port === undefined && svc.healthCheck && svc.healthCheck.port === undefined) {
+        ctx.addIssue({ code: "custom", path: ["services", i, "healthCheck"], message: `"${svc.name}" has a healthCheck but no port; set port, or healthCheck.port, or remove healthCheck for a worker` });
+      }
+      for (const envName of [...Object.keys(svc.env), ...Object.keys(svc.secretEnv), ...Object.keys(svc.inputEnv)]) {
+        if (platformVars.has(envName)) {
+          ctx.addIssue({ code: "custom", path: ["services", i, "env", envName], message: `${envName} is set by the platform to a service URL; use another name` });
+        }
+      }
+      if (svc.ingress) {
+        const key = `${svc.ingress.host ?? svc.name} ${svc.ingress.path}`;
+        const other = routes.get(key);
+        if (other !== undefined) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["services", i, "ingress"],
+            message: `"${svc.name}" and "${spec.services[other]!.name}" both claim host "${svc.ingress.host ?? svc.name}" path ${svc.ingress.path}; give one a different path, such as /api`,
+          });
+        } else routes.set(key, i);
+      }
+    });
     const deps = new Set(spec.dependencies.map((d) => d.name));
     spec.services.forEach((svc, i) => {
       svc.uses.forEach((use, j) => {
@@ -306,6 +352,8 @@ export interface SpecIssue {
   /** Dotted path into the document, for example services[0].port. */
   path: string;
   message: string;
+  /** How to fix it, when there is a likely fix. */
+  fix?: string;
 }
 
 export type ParseResult = { ok: true; spec: LaunchpadSpec } | { ok: false; issues: SpecIssue[] };
@@ -322,10 +370,141 @@ function formatPath(path: readonly PropertyKey[]): string {
 export function validateSpec(input: unknown): ParseResult {
   const result = LaunchpadSpec.safeParse(input);
   if (result.success) return { ok: true, spec: result.data };
-  return {
-    ok: false,
-    issues: result.error.issues.map((issue) => ({ path: formatPath(issue.path), message: issue.message })),
-  };
+  return { ok: false, issues: result.error.issues.flatMap((issue) => explainIssue(issue, input)) };
+}
+
+/** Fields each object in launchpad.yaml accepts, by path with indexes removed. */
+const FIELDS: Record<string, readonly string[]> = {
+  "": Object.keys(LaunchpadSpec.shape),
+  metadata: ["name"],
+  services: Object.keys(Service.shape),
+  "services.ingress": Object.keys(Ingress.shape),
+  "services.healthCheck": Object.keys(HealthCheck.shape),
+  "services.resources": Object.keys(Resources.shape),
+  dependencies: Object.keys(Dependency.shape),
+  egress: Object.keys(EgressRule.shape),
+  secrets: Object.keys(SecretRef.shape),
+  inputs: Object.keys(InputRef.shape),
+};
+
+/** Field names agents often borrow from Compose, Kubernetes or other platforms, and what Launchpad calls them. */
+const ALIASES: Record<string, Record<string, string>> = {
+  services: {
+    ports: "port (one number)",
+    containerPort: "port",
+    targetPort: "port",
+    expose: "ingress",
+    exposed: "ingress",
+    public: "ingress",
+    route: "ingress",
+    routes: "ingress",
+    routing: "ingress",
+    host: "ingress.host",
+    hostname: "ingress.host",
+    domain: "ingress.host",
+    path: "ingress.path",
+    environment: "env",
+    envFrom: "env, secretEnv or inputEnv",
+    secrets: "secretEnv (declare the secret under the top-level secrets list)",
+    depends_on: "uses (for catalog dependencies); services reach each other at http://<name> without declaring anything",
+    dependsOn: "uses (for catalog dependencies); services reach each other at http://<name> without declaring anything",
+    links: "nothing: services reach each other at http://<name>",
+    healthcheck: "healthCheck",
+    health: "healthCheck",
+    livenessProbe: "healthCheck",
+    readinessProbe: "healthCheck",
+    replica: "replicas",
+    instances: "replicas",
+    cpu: "resources.cpu",
+    memory: "resources.memory",
+    entrypoint: "command",
+    build: "nothing: build and push the image yourself or in CI, then register_image",
+    volumes: "a catalog dependency (postgres, redis or bucket); /tmp is writable scratch space sized by tmpSize",
+  },
+  "": {
+    name: "metadata.name",
+    version: "apiVersion",
+    databases: "dependencies",
+    env: "services[].env",
+    ingress: "services[].ingress",
+  },
+  "services.ingress": { hostname: "host", domain: "host", prefix: "path", port: "the service's port (ingress always targets it)" },
+  "services.healthCheck": { url: "path", endpoint: "path", httpGet: "path" },
+  dependencies: { type: "kind", image: "kind and version (the platform picks the image)", size: "storage" },
+};
+
+function shapeOf(path: readonly PropertyKey[]): string {
+  return path.filter((p) => typeof p === "string").join(".");
+}
+
+function distance(a: string, b: string): number {
+  const x = a.toLowerCase();
+  const y = b.toLowerCase();
+  const row = Array.from({ length: y.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= x.length; i++) {
+    let prev = row[0]!;
+    row[0] = i;
+    for (let j = 1; j <= y.length; j++) {
+      const cur = row[j]!;
+      row[j] = Math.min(row[j]! + 1, row[j - 1]! + 1, prev + (x[i - 1] === y[j - 1] ? 0 : 1));
+      prev = cur;
+    }
+  }
+  return row[y.length]!;
+}
+
+function suggestField(shape: string, key: string): string | undefined {
+  const alias = ALIASES[shape]?.[key];
+  if (alias) return alias;
+  const fields = FIELDS[shape] ?? [];
+  const close = fields.filter((f) => distance(f, key) <= Math.max(1, Math.floor(key.length / 4)));
+  return close[0];
+}
+
+function valueAt(input: unknown, path: readonly PropertyKey[]): unknown {
+  let cur = input;
+  for (const part of path) {
+    if (cur === null || typeof cur !== "object") return undefined;
+    cur = (cur as Record<PropertyKey, unknown>)[part];
+  }
+  return cur;
+}
+
+/** Type mistakes with a known fix, by field shape. */
+const TYPE_FIXES: Record<string, (value: unknown) => string | undefined> = {
+  "services.ingress": (v) => (v === true ? "write ingress: { path: / } to expose the service, or leave ingress out" : undefined),
+  "services.env": (v) => (Array.isArray(v) ? "env is a map, not a list: write NAME: value on each line" : undefined),
+  "services.port": (v) =>
+    Array.isArray(v) || typeof v === "string" ? "port is one number, the port the app listens on, for example port: 8080" : undefined,
+  "services.uses": (v) => (typeof v === "string" ? `uses is a list: write uses: [${v}]` : undefined),
+  "services.healthCheck": (v) => (typeof v === "string" ? `write healthCheck: { path: ${v} }` : undefined),
+  services: (v) => (v && typeof v === "object" && !Array.isArray(v) ? "services is a list: start each service with - name: <name>" : undefined),
+  dependencies: (v) => (v && typeof v === "object" && !Array.isArray(v) ? "dependencies is a list: start each with - name: <name>" : undefined),
+};
+
+function explainIssue(issue: z.core.$ZodIssue, input: unknown): SpecIssue[] {
+  const shape = shapeOf(issue.path);
+  if (issue.code === "unrecognized_keys") {
+    const allowed = FIELDS[shape];
+    return issue.keys.map((key) => {
+      const suggestion = suggestField(shape, key);
+      return {
+        path: formatPath([...issue.path, key]),
+        message: `unknown field "${key}"`,
+        fix: [suggestion ? `use ${suggestion}` : undefined, allowed ? `fields here: ${allowed.join(", ")}` : undefined]
+          .filter(Boolean)
+          .join(". "),
+      };
+    });
+  }
+  const out: SpecIssue = { path: formatPath(issue.path), message: issue.message };
+  if (issue.code === "invalid_type" || issue.code === "invalid_union") {
+    const fix = TYPE_FIXES[shape]?.(valueAt(input, issue.path));
+    if (fix) out.fix = fix;
+  }
+  if (shape === "apiVersion") out.fix = `use apiVersion: ${SPEC_API_VERSION}`;
+  if (shape === "kind" && issue.path.length === 1) out.fix = "use kind: App";
+  return [out];
 }
 
 /** Parses launchpad.yaml text and returns either the spec or readable issues an agent can fix. */

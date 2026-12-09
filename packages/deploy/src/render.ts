@@ -7,7 +7,7 @@ import {
   type K8sObject,
   type RenderContext,
 } from "./context.js";
-import { LABELS, commonLabels, namespaceName } from "./labels.js";
+import { LABELS, commonLabels, envPrefix, namespaceName } from "./labels.js";
 import { forTier, type LaunchpadSpec, type Service } from "./spec.js";
 import { secretEnvVars, secretObjects } from "./secrets.js";
 
@@ -41,6 +41,39 @@ function resolveImage(svc: Service, ctx: RenderContext): string {
     );
   }
   return image;
+}
+
+/** Env var prefix for one service's URLs, for example LAUNCHPAD_WEB_APP for service web-app. */
+export function serviceUrlPrefix(name: string): string {
+  return `LAUNCHPAD_${envPrefix(name)}`;
+}
+
+/** In-cluster URL of a service: its Kubernetes Service listens on port 80 in the same namespace. */
+export function internalUrl(name: string): string {
+  return `http://${name}`;
+}
+
+/** Public URL of a service with an ingress, as the platform serves it in this environment. */
+export function publicUrl(svc: Service, ctx: RenderContext): string | undefined {
+  if (!svc.ingress) return undefined;
+  const path = svc.ingress.path === "/" ? "" : svc.ingress.path.replace(/\/+$/, "");
+  return `${ctx.tlsClusterIssuer ? "https" : "http"}://${hostFor(svc, ctx)}${path}`;
+}
+
+/**
+ * Every service gets the URLs of the app's services, so a front end never
+ * hard-codes a hostname that changes per tier: LAUNCHPAD_<NAME>_URL inside
+ * the cluster and LAUNCHPAD_<NAME>_PUBLIC_URL for those with an ingress.
+ */
+function serviceUrlEnv(spec: LaunchpadSpec, ctx: RenderContext): EnvVar[] {
+  return spec.services.flatMap((s) => {
+    const prefix = serviceUrlPrefix(s.name);
+    const pub = publicUrl(s, ctx);
+    return [
+      ...(s.port !== undefined ? [{ name: `${prefix}_URL`, value: internalUrl(s.name) }] : []),
+      ...(pub ? [{ name: `${prefix}_PUBLIC_URL`, value: pub }] : []),
+    ];
+  });
 }
 
 function hostFor(svc: Service, ctx: RenderContext): string {
@@ -224,6 +257,7 @@ function serviceObjects(
     ...svc.uses.flatMap((dep) => connections[dep] ?? []),
     ...secretEnvVars(svc, spec),
     ...inputEnvVars(svc, ctx, spec),
+    ...serviceUrlEnv(spec, ctx),
     ...(svc.trustCA
       ? [
           { name: "NODE_EXTRA_CA_CERTS", value: `${CA_BUNDLE_MOUNT}/ca.crt` },
@@ -231,9 +265,14 @@ function serviceObjects(
         ]
       : []),
   ];
-  const probe = svc.healthCheck
-    ? { httpGet: { path: svc.healthCheck.path, port: svc.healthCheck.port ?? svc.port } }
-    : { tcpSocket: { port: svc.port } };
+  const probePort = svc.healthCheck?.port ?? svc.port;
+  // A worker without a port gets no probes: Kubernetes restarts it when it exits.
+  const probe =
+    probePort === undefined
+      ? undefined
+      : svc.healthCheck
+        ? { httpGet: { path: svc.healthCheck.path, port: probePort } }
+        : { tcpSocket: { port: probePort } };
 
   const objects: K8sObject[] = [
     {
@@ -277,15 +316,19 @@ function serviceObjects(
                 imagePullPolicy: "IfNotPresent",
                 ...(svc.command ? { command: svc.command } : {}),
                 ...(svc.args ? { args: svc.args } : {}),
-                ports: [{ name: "http", containerPort: svc.port, protocol: "TCP" }],
+                ...(svc.port !== undefined ? { ports: [{ name: "http", containerPort: svc.port, protocol: "TCP" }] } : {}),
                 ...(env.length > 0 ? { env } : {}),
                 resources: {
                   requests: { cpu: svc.resources.cpu, memory: svc.resources.memory },
                   limits: { cpu: svc.resources.cpu, memory: svc.resources.memory },
                 },
-                readinessProbe: { ...probe, periodSeconds: 5, failureThreshold: 3 },
-                livenessProbe: { ...probe, periodSeconds: 10, failureThreshold: 6 },
-                startupProbe: { ...probe, periodSeconds: 2, failureThreshold: 60 },
+                ...(probe
+                  ? {
+                      readinessProbe: { ...probe, periodSeconds: 5, failureThreshold: 3 },
+                      livenessProbe: { ...probe, periodSeconds: 10, failureThreshold: 6 },
+                      startupProbe: { ...probe, periodSeconds: 2, failureThreshold: 60 },
+                    }
+                  : {}),
                 securityContext: {
                   allowPrivilegeEscalation: false,
                   readOnlyRootFilesystem: true,
@@ -317,7 +360,9 @@ function serviceObjects(
         },
       },
     },
-    {
+  ];
+  if (svc.port !== undefined) {
+    objects.push({
       apiVersion: "v1",
       kind: "Service",
       metadata: { name: svc.name, namespace: ns, labels },
@@ -326,8 +371,8 @@ function serviceObjects(
         selector,
         ports: [{ name: "http", port: 80, targetPort: "http", protocol: "TCP" }],
       },
-    },
-  ];
+    });
+  }
 
   if (replicas > 1) {
     objects.push({

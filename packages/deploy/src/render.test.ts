@@ -108,6 +108,9 @@ describe("renderEnvironment", () => {
       "UPLOADS_BUCKET",
       "UPLOADS_ACCESS_KEY_ID",
       "UPLOADS_SECRET_ACCESS_KEY",
+      "LAUNCHPAD_WEB_URL",
+      "LAUNCHPAD_WEB_PUBLIC_URL",
+      "LAUNCHPAD_API_URL",
     ]);
     expect(c.env[0].valueFrom.secretKeyRef).toEqual({ name: "orders-db-app", key: "uri" });
   });
@@ -205,5 +208,39 @@ describe("renderFleet", () => {
       metadata: { name: "shop-test", namespace: "fleet-default" },
       spec: { paths: ["projects/shop/test"], targets: [{ clusterName: "rke2-dev" }], correctDrift: { enabled: true } },
     });
+  });
+});
+
+describe("multi-service apps", () => {
+  const full = parseSpec(readFileSync(new URL("../examples/fullstack.launchpad.yaml", import.meta.url), "utf8"));
+  if (!full.ok) throw new Error(JSON.stringify(full.issues));
+  const spec = full.spec;
+  const digests = { web: "ghcr.io/example/todo-web@sha256:" + "a".repeat(64), api: "ghcr.io/example/todo-api@sha256:" + "b".repeat(64), worker: "ghcr.io/example/todo-worker@sha256:" + "c".repeat(64) };
+  const out = renderEnvironment(spec, ctx({ project: "todo", images: digests, tlsClusterIssuer: "letsencrypt" }));
+  const find = (kind: string, name: string) => out.objects.find((o: any) => o.kind === kind && o.metadata.name === name) as any;
+
+  it("routes both services on one host by path", () => {
+    expect(find("Ingress", "web").spec.rules[0].host).toBe("app-todo-dev.apps.example.internal");
+    expect(find("Ingress", "api").spec.rules[0]).toMatchObject({ host: "app-todo-dev.apps.example.internal", http: { paths: [{ path: "/api" }] } });
+  });
+
+  it("gives every service the in-cluster and public URLs", () => {
+    const env = Object.fromEntries(find("Deployment", "web").spec.template.spec.containers[0].env.map((e: any) => [e.name, e.value]));
+    expect(env).toMatchObject({
+      LAUNCHPAD_WEB_URL: "http://web",
+      LAUNCHPAD_WEB_PUBLIC_URL: "https://app-todo-dev.apps.example.internal",
+      LAUNCHPAD_API_URL: "http://api",
+      LAUNCHPAD_API_PUBLIC_URL: "https://app-todo-dev.apps.example.internal/api",
+    });
+    expect(env).not.toHaveProperty("LAUNCHPAD_WORKER_URL");
+  });
+
+  it("runs a worker without a Service, ingress or probes", () => {
+    expect(find("Service", "worker")).toBeUndefined();
+    expect(find("Ingress", "worker")).toBeUndefined();
+    const c = find("Deployment", "worker").spec.template.spec.containers[0];
+    expect(c.ports).toBeUndefined();
+    expect(c.readinessProbe).toBeUndefined();
+    expect(c.env.map((e: any) => e.name)).toContain("TODO_DB_URL");
   });
 });

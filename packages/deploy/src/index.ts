@@ -7,3 +7,5 @@ export * from "./fleet.js";
 export * from "./status.js";
 export * from "./hibernate.js";
 export * from "./secrets.js";
+export * from "./advice.js";
+export * from "./reference.js";

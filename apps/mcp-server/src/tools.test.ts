@@ -299,3 +299,20 @@ describe("upgrade policy tools", () => {
     ]);
   });
 });
+
+describe("launchpad.yaml reference", () => {
+  it("serves the reference, examples and schema without calling the API", async () => {
+    const { api, calls } = fakeApi({});
+    const client = await connect(api);
+    const all = await client.callTool({ name: "get_config_reference", arguments: {} });
+    const parts = (all as { content: Array<{ text: string }> }).content.map((c) => c.text);
+    expect(parts[0]).toContain("## Routing between services");
+    expect(parts.some((p) => p.includes("## Example: fullstack") && p.includes("path: /api"))).toBe(true);
+    const schema = JSON.parse(text(await client.callTool({ name: "get_config_reference", arguments: { part: "schema" } })));
+    expect(schema.required).toContain("services");
+    const resource = await client.readResource({ uri: "launchpad://config/reference" });
+    expect((resource.contents[0] as { text: string }).text).toContain("LAUNCHPAD_<NAME>_URL");
+    expect(calls).toEqual([]);
+    expect(client.getInstructions()).toContain("get_config_reference");
+  });
+});

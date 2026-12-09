@@ -156,6 +156,7 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
           error: "images_not_admitted",
           message: `no image admitted to ${tier.data} for: ${missing.join(", ")}`,
           services: missing,
+          fix: `Each service's image repository needs a digest that passed the gates for ${tier.data}: build and push it, register_image the digest, check get_gate_status, then promote it to ${tier.data}. Services that share one image repository need it only once.`,
         });
       }
 

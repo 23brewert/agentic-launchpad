@@ -30,7 +30,7 @@ Pick the allowed images for your runtime from `get_policy`. The examples use pub
 - **Rust**: `cargo build --release --locked`, copy the binary to distroless `cc` or `static` (musl).
 - **Ruby**: `bundle config set deployment true` and `bundle install` in the build stage, copy `vendor/bundle` and the app into a slim Ruby image. Precompile assets in the build stage.
 - **PHP**: install with `composer install --no-dev --classmap-authoritative`, run php-fpm behind a web server in the same image, or a single-process server such as FrankenPHP, as a non-root user.
-- **Static front ends** (React, Vue, Angular): build in a Node stage, serve the output with an unprivileged web server image listening on a port above 1024 (for example 8080).
+- **Static front ends** (React, Vue, Angular): build in a Node stage, serve the output with an unprivileged web server image listening on a port above 1024 (for example 8080). Call the API with relative URLs (`/api/...`) and route `/api` to the API service on the same host; a static bundle cannot read environment variables at runtime. See the `multi-service-app` skill. Single-page apps need the web server to fall back to `index.html` for unknown paths.
 
 ## Example
 

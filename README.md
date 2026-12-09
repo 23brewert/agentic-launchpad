@@ -107,7 +107,8 @@ MCP tools today:
 | `create_org_unit`, `create_cost_center` | Set up the company, departments, teams and cost centers (org admins) |
 | `get_policy` | Build and runtime rules, allowed base images, and a project's gate thresholds |
 | `get_service_catalog` | PostgreSQL, Redis and buckets an app can declare, with the variables they inject |
-| `validate_config` | Validates launchpad.yaml and lists each problem by path |
+| `get_config_reference` | Every launchpad.yaml field, routing between services, common app shapes, a JSON Schema and examples (also `launchpad://config/reference`) |
+| `validate_config` | Validates launchpad.yaml: each problem by path with a fix, and warnings for routing mistakes |
 | `check_compliance` | Checks Dockerfiles, .dockerignore and launchpad.yaml against policy, and with a project id renovate.json against the upgrade policy, with a fix for each finding |
 | `get_renovate_config` | The renovate.json a project's repository must carry, rendered from its upgrade policy |
 | `get_lifecycle` | Whether auto-teardown warned or hibernated a project's environments, and when its renewal is due |
@@ -121,7 +122,7 @@ MCP tools today:
 | `get_connections` | An environment's connection map: what each workload talks to, on which port and protocol, and what network policy dropped |
 | `list_skills`, `get_skill` | Org skills, also served as `skill://` resources |
 
-Built-in skills: `launchpad-workflow` (the whole process), `ship-a-release` (build, sign, register, promote and deploy), `onboard-existing-app` (bring existing code in any language into compliance, changing only what policy needs), `check-capacity-before-deploy` (check that an environment fits before deploying, and what to do when it does not) and `containerize-app` (Dockerfile rules with notes for Node.js, Python, Go, Java, .NET, Rust, Ruby, PHP and static front ends). Compliance checks read the build files, never the source, so they work for any language. The same checks are on the REST API at `POST /api/v1/compliance/check` for CI.
+Built-in skills: `launchpad-workflow` (the whole process), `ship-a-release` (build, sign, register, promote and deploy), `onboard-existing-app` (bring existing code in any language into compliance, changing only what policy needs), `multi-service-app` (front end and API, workers: how services reach each other and which are public), `check-capacity-before-deploy` (check that an environment fits before deploying, and what to do when it does not) and `containerize-app` (Dockerfile rules with notes for Node.js, Python, Go, Java, .NET, Rust, Ruby, PHP and static front ends). Compliance checks read the build files, never the source, so they work for any language. The same checks are on the REST API at `POST /api/v1/compliance/check` for CI.
 
 ## Security
 
