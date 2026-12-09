@@ -90,4 +90,4 @@ Call `check_compliance` with the projectId and the Dockerfile(s), `.dockerignore
 
 ## 9. Hand off
 
-Builds run on the developer's machine or in the org's CI, never on Launchpad. Tell the user to build, sign and push the image, then register it on the project. The gates check signature, provenance, SBOM, vulnerabilities and the base image before each promotion.
+Builds run on the developer's machine or in the org's CI, never on Launchpad. Tell the user to build, tag with a semantic version (such as `1.4.2`, or `1.5.0-main.42` for a branch build), sign and push the image, then register it on the project by version tag and digest. Images without a version tag are refused; `latest` or `main` may be extra tags but are never used. The gates check signature, provenance, SBOM, vulnerabilities and the base image before each promotion.

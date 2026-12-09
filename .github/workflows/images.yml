@@ -5,9 +5,12 @@ name: Images
 # and publishes them to ghcr.io/<owner>/<repo>/<name>.
 #
 # - Pull requests build every image for linux/amd64 without pushing.
-# - Pushes to main publish the :main and :sha-<commit> tags.
+# - Pushes to main publish a version tag X.Y.Z-main.<run number> (X.Y.Z from
+#   package.json), plus the moving :main and :sha-<commit> tags. Install and
+#   deploy by the version tag: every build has one.
 # - The Release workflow calls this one with the new tag (vX.Y.Z, vX.Y.Z-rc.N or
-#   vX.Y.Z-preview.N) and publishes X.Y.Z (plus X.Y for stable releases).
+#   vX.Y.Z-preview.N) and publishes X.Y.Z (plus X.Y and :latest for stable
+#   releases).
 #   Tags created by the Release workflow's token do not start other workflows,
 #   which is why it calls this file instead of relying on a tag push.
 # - Run it by hand with a tag to rebuild that release.
@@ -121,17 +124,26 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           NAME: ${{ matrix.name }}
           TAG: ${{ inputs.tag }}
-          SHA: ${{ github.sha }}
+          RUN: ${{ github.run_number }}
         run: |
           # ghcr.io needs lower case names.
           echo "name=ghcr.io/${REPOSITORY,,}/$NAME" >> "$GITHUB_OUTPUT"
-          echo "version=${TAG:-main-${SHA::12}}" >> "$GITHUB_OUTPUT"
+          # Every image carries a semantic version. Builds from main are
+          # prereleases of the next version, numbered by workflow run.
+          if [ -n "$TAG" ]; then
+            VERSION="${TAG#v}"
+          else
+            VERSION="$(node -p "require('./package.json').version")-main.$RUN"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
       - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         id: meta
         with:
           images: ${{ steps.image.outputs.name }}
           tags: |
+            type=raw,value=${{ steps.image.outputs.version }},enable=${{ inputs.tag == '' }}
             type=raw,value=main,enable=${{ inputs.tag == '' && github.ref == 'refs/heads/main' }}
+            type=raw,value=latest,enable=${{ inputs.tag != '' && !contains(inputs.tag, '-') }}
             type=sha,format=long,enable=${{ inputs.tag == '' }}
             type=semver,pattern={{version}},value=${{ inputs.tag }},enable=${{ inputs.tag != '' }}
             type=semver,pattern={{major}}.{{minor}},value=${{ inputs.tag }},enable=${{ inputs.tag != '' }}

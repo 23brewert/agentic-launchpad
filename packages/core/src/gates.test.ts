@@ -10,6 +10,7 @@ import {
   matchBaseImage,
   parseImageRef,
   PinnedImageRef,
+  RegisterImageInput,
   RECOMMENDED_COMPANY_THRESHOLDS,
   thresholdsForTier,
   type Waiver,
@@ -289,21 +290,30 @@ describe("semver tags", () => {
     for (const tag of ["1.4.2", "v1.4.2", "2.0.0-rc.1", "1.0.0+build.5", "0.1.0-preview.3"]) expect(isSemverTag(tag)).toBe(true);
     for (const tag of [undefined, "latest", "main", "1.4", "01.2.3", "sha-abc123", "v1.2.3.4"]) expect(isSemverTag(tag)).toBe(false);
   });
-  it("warns in dev and test and blocks from stage up by default", () => {
-    expect(gate("dev", "main")?.status).toBe("warn");
-    expect(gate("test")?.status).toBe("warn");
-    expect(gate("stage", "main")?.status).toBe("fail");
-    expect(gate("prod")?.status).toBe("fail");
-    expect(gate("prod", "v1.4.2")?.status).toBe("pass");
+  it("is required in every tier by default", () => {
+    for (const tier of ["dev", "test", "stage", "prod"] as const) {
+      expect(gate(tier, "main")?.status).toBe("fail");
+      expect(gate(tier)?.status).toBe("fail");
+      expect(gate(tier, "v1.4.2")?.status).toBe("pass");
+    }
   });
-  it("lets a team require it in dev but not turn it off in prod", () => {
+  it("does not let a team turn it off below the company default", () => {
     const { effective, violations } = mergeThresholds({
       company: RECOMMENDED_COMPANY_THRESHOLDS,
-      team: { [GATE_KEYS.semverTag]: { value: SEMVER_TAG.required, direction: "min", overridable: false }, [`${GATE_KEYS.semverTag}@prod`]: { value: SEMVER_TAG.off, direction: "min", overridable: false } },
+      team: { [GATE_KEYS.semverTag]: { value: SEMVER_TAG.warn, direction: "min", overridable: false } },
     });
-    expect(violations.map((v) => v.key)).toEqual([`${GATE_KEYS.semverTag}@prod`]);
+    expect(violations.map((v) => v.key)).toEqual([GATE_KEYS.semverTag]);
     const dev = evaluateGate({ evidence: evidence(), tier: "dev", thresholds: effective, baseImageRules: RULES, now: NOW, tag: "main" });
     expect(dev.blocking).toContain(GATE_KEYS.semverTag);
+  });
+  it("registers only version-tagged, digest-pinned images", () => {
+    const digest = "sha256:" + "a".repeat(64);
+    expect(RegisterImageInput.safeParse({ ref: `ghcr.io/acme/shop:1.4.2@${digest}` }).success).toBe(true);
+    const message = (ref: string) => RegisterImageInput.safeParse({ ref }).error?.issues.map((i) => i.message).join("; ");
+    expect(message(`ghcr.io/acme/shop:latest@${digest}`)).toMatch(/"latest" moves with every build.*ghcr\.io\/acme\/shop:1\.4\.2@sha256/);
+    expect(message(`ghcr.io/acme/shop@${digest}`)).toMatch(/needs a version tag/);
+    expect(message(`ghcr.io/acme/shop:build-42@${digest}`)).toMatch(/not a semantic version/);
+    expect(message("ghcr.io/acme/shop:1.4.2")).toMatch(/pinned by digest/);
   });
   it("is left out when turned off", () => {
     const { effective } = mergeThresholds({ company: { [GATE_KEYS.semverTag]: { value: SEMVER_TAG.off, direction: "min", overridable: true } } });

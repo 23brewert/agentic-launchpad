@@ -149,7 +149,8 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
           continue;
         }
         const ref = parseImageRef(match.ref);
-        images[svc.name] = formatImageRef({ registry: ref.registry, repository: ref.repository, digest: match.digest });
+        // Version tag and digest: the digest is what runs, the tag shows people which release it is.
+        images[svc.name] = formatImageRef({ registry: ref.registry, repository: ref.repository, ...(ref.tag ? { tag: ref.tag } : {}), digest: match.digest });
       }
       if (missing.length) {
         return reply.code(409).send({

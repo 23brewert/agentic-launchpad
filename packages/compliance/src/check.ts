@@ -35,6 +35,7 @@ export const POLICY_RULES: PolicyRule[] = [
   { id: "deps.renovate_present", severity: "error", title: "The repository has a Renovate config (checked when a project is given)", why: "Renovate opens the upgrade and security fix PRs the org's upgrade policy describes." },
   { id: "deps.renovate_policy", severity: "error", title: "The Renovate config matches the project's upgrade policy", why: "Release-age holds and auto-merge limits only protect the app if the repository's config carries them; get_renovate_config renders it." },
   { id: "config.exposed", severity: "warning", title: "Some service has an ingress", why: "Without one, nothing in the app is reachable from outside the cluster." },
+  { id: "config.image_repository", severity: "warning", title: "launchpad.yaml names image repositories, not tags", why: "Each environment runs the version that passed its gate; a tag in launchpad.yaml is ignored and misleads readers." },
   { id: "config.service_url", severity: "warning", title: "Services call each other at http://<name>", why: "Each service runs in its own pod behind a Service on port 80; localhost, container ports and unknown names fail at runtime." },
   { id: "config.prod_replicas", severity: "warning", title: "Production runs at least 2 replicas", why: "One replica means downtime on every deploy and node drain." },
 ];

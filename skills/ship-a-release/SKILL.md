@@ -18,11 +18,11 @@ The gates check what the image proves about itself. Make sure the build produces
 
 If the user has no CI pipeline yet, offer to write one for their CI system that does all of the above. Use their CI system; do not switch systems.
 
-Tag the image with a semantic version such as `1.4.2` or `1.5.0-rc.1` (the `quality.semver_tag` gate warns in dev and test and blocks from stage up without one). Push, then get the digest: `docker buildx imagetools inspect <image:tag>` or the CI output.
+Every build gets a version tag: a semantic version such as `1.4.2`, `1.5.0-rc.1`, or for a build from a branch, a prerelease such as `1.5.0-main.42` (CI run number) or `1.5.0-dev.20261209.3`. `register_image` refuses an image without one, and the `quality.semver_tag` gate requires it in every environment. The same image may also carry `latest` or `main`, but Launchpad never registers, deploys or promotes by those. Never reuse a version for a different build: bump it. Push, then get the digest: `docker buildx imagetools inspect <image:version>` or the CI output.
 
 ## 2. Register the image
 
-`register_image` with the project id and the reference with both tag and digest, `registry/repo:1.4.2@sha256:...`, so the gate can see the version. Verification for dev starts right away. Registering the same digest again is harmless.
+`register_image` with the project id and the reference with both version tag and digest, `registry/repo:1.4.2@sha256:...`. Promotion moves that exact version and digest from environment to environment, so what you tested in dev is what reaches prod. Verification for dev starts right away. Registering the same digest again is harmless.
 
 ## 3. Read the gate
 

@@ -186,8 +186,10 @@ one Rancher manages keep using `fleet/gitrepos`. See
 appUrl: https://launchpad.example.internal
 
 image:
-  tag: main            # until the first release; then remove both lines
-  pullPolicy: Always
+  # A version is required. Until the first release, use the newest main build's
+  # version from the Images workflow summary or the package page, such as
+  # 0.1.0-main.42; after it, remove this block to follow the chart's appVersion.
+  tag: 0.1.0-main.42
 
 trustedCA:
   secret: { name: launchpad-ca, key: ca.crt }

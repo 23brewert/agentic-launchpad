@@ -7,6 +7,7 @@ import {
   CreateProjectInput,
   DEFAULT_BRANDING,
   HUMAN_ONLY_ACTIONS,
+  LAUNCHPAD_VERSION,
 } from "@launchpad/core";
 import {
   type Actor,
@@ -51,6 +52,8 @@ import { registerSecurityRoutes } from "./security/routes.js";
 import { effectiveUpgradePolicy, registerUpgradePolicyRoutes, renovateConfigResponse } from "./upgrade-policy-routes.js";
 
 export interface AppOptions {
+  /** Tag of the image this API runs from (LAUNCHPAD_IMAGE_VERSION); for tests. */
+  imageVersion?: string;
   repo: Repository;
   rbac: RbacRepository;
   clusters: ClusterRepository;
@@ -204,6 +207,13 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   // Public: the sign-in page needs the product name and logo before login.
   const branding = options.branding ?? DEFAULT_BRANDING;
   app.get("/api/v1/branding", async () => effectiveBranding(options.settings, branding));
+
+  // Signed-in users only: the release this server runs and its image tag, so
+  // the cluster wizard pins the matching agent version.
+  app.get("/api/v1/version", async () => ({
+    version: LAUNCHPAD_VERSION,
+    imageVersion: options.imageVersion ?? process.env.LAUNCHPAD_IMAGE_VERSION ?? null,
+  }));
 
   // Signed-in users only: what the "Connect an agent" page needs to fill in client configs.
   app.get("/api/v1/connect", async () => ({ mcpUrl: mcpResource, serverName: "launchpad", oauth: true }));

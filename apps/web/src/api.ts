@@ -563,6 +563,7 @@ export const api = {
     return request<{ items: AuditEvent[] }>(`/api/v1/audit${suffix}`);
   },
   connect: () => request<ConnectInfo>("/api/v1/connect"),
+  version: () => request<{ version: string; imageVersion: string | null }>("/api/v1/version"),
   agents: () => request<{ items: ConnectedAgent[] }>("/api/v1/oauth/agents"),
   revokeAgent: (id: string) => request<null>(`/api/v1/oauth/agents/${id}`, { method: "DELETE" }),
   agentRequest: (sealed: string) => request<AgentRequest>(`/api/v1/oauth/request?request=${encodeURIComponent(sealed)}`),

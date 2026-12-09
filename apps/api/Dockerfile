@@ -24,7 +24,8 @@ LABEL org.opencontainers.image.base.name="${NODE_IMAGE}" \
       org.opencontainers.image.source="https://github.com/23brewert/agentic-launchpad" \
       org.opencontainers.image.licenses="Apache-2.0"
 COPY --from=build /out /app
-ENV NODE_ENV=production HOST=0.0.0.0 PORT=8080
+ARG VERSION=dev
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=8080 LAUNCHPAD_IMAGE_VERSION=${VERSION}
 WORKDIR /app
 EXPOSE 8080
 USER 10001:10001

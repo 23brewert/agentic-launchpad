@@ -53,7 +53,11 @@ app.kubernetes.io/component: {{ .component }}
 {{- with get $i "digest" -}}
 {{- printf "%s@%s" $repo . -}}
 {{- else -}}
-{{- printf "%s:%s" $repo (get $i "tag" | default $g.tag | default $.root.Chart.AppVersion) -}}
+{{- $tag := get $i "tag" | default $g.tag | default $.root.Chart.AppVersion | toString -}}
+{{- if not (regexMatch "^v?(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$" $tag) -}}
+{{- fail (printf "image tag %q for %s is not a version. Use a release such as 0.2.0, a main build such as 0.2.0-main.42, or pin %s.image.digest. Moving tags like main and latest are not installed." $tag .component .component) -}}
+{{- end -}}
+{{- printf "%s:%s" $repo $tag -}}
 {{- end -}}
 {{- end }}
 

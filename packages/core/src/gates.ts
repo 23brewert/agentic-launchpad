@@ -69,6 +69,40 @@ export function formatImageRef(ref: ImageRef): string {
   return `${ref.registry}/${ref.repository}${ref.tag ? `:${ref.tag}` : ""}${ref.digest ? `@${ref.digest}` : ""}`;
 }
 
+/** Tags that name a moving target. An image may carry them too, but is registered by a version tag. */
+export const MOVING_TAGS = ["latest", "main", "master", "develop", "dev", "edge", "nightly", "stable", "staging", "prod", "production"] as const;
+
+/**
+ * Images are registered by version tag and digest, such as
+ * ghcr.io/acme/shop:1.4.2@sha256:...: the digest is what runs, the version is
+ * what people and promotions refer to. An image that is also tagged latest or
+ * main is fine; register it by its version tag.
+ */
+export const VersionedImageRef = z.string().superRefine((value, ctx) => {
+  let ref: ImageRef;
+  try {
+    ref = parseImageRef(value);
+  } catch (error) {
+    ctx.addIssue({ code: "custom", message: (error as Error).message });
+    return;
+  }
+  const example = `${ref.registry}/${ref.repository}:1.4.2@${ref.digest ?? "sha256:<digest>"}`;
+  if (!ref.digest) {
+    ctx.addIssue({ code: "custom", message: `image reference must be pinned by digest; use ${example}` });
+  }
+  if (!ref.tag) {
+    ctx.addIssue({ code: "custom", message: `image reference needs a version tag; tag the build with a semantic version and register ${example}` });
+  } else if (!isSemverTag(ref.tag)) {
+    const moving = (MOVING_TAGS as readonly string[]).includes(ref.tag.toLowerCase());
+    ctx.addIssue({
+      code: "custom",
+      message: moving
+        ? `"${ref.tag}" moves with every build, so it cannot identify a release; push the same image with a version tag too and register ${example}`
+        : `tag "${ref.tag}" is not a semantic version; tag the build like 1.4.2 or 1.4.2-rc.1 and register ${example}`,
+    });
+  }
+});
+
 /** Images are registered by digest only: tags move, digests do not. */
 export const PinnedImageRef = z.string().refine(
   (value) => {
@@ -257,9 +291,9 @@ export const RECOMMENDED_COMPANY_THRESHOLDS: ThresholdLayer = {
   [`${GATE_KEYS.vulnsHigh}@stage`]: max(10, true),
   "quality.tests_failed": max(0),
   // Semantic version tags: a warning in dev and test, required from stage up.
-  [GATE_KEYS.semverTag]: { value: SEMVER_TAG.warn, direction: "min", overridable: true },
-  [`${GATE_KEYS.semverTag}@stage`]: { value: SEMVER_TAG.required, direction: "min", overridable: false },
-  [`${GATE_KEYS.semverTag}@prod`]: { value: SEMVER_TAG.required, direction: "min", overridable: false },
+  // Every tier: promotion moves one tag and digest from dev to prod, so the
+  // version has to be there from the first environment.
+  [GATE_KEYS.semverTag]: { value: SEMVER_TAG.required, direction: "min", overridable: false },
 };
 
 /** Picks the thresholds that apply to `tier`, preferring `key@tier` entries. */
@@ -641,7 +675,7 @@ export const BaseImageRuleInput = z.object({
 });
 export type BaseImageRuleInput = z.infer<typeof BaseImageRuleInput>;
 
-export const RegisterImageInput = z.object({ ref: PinnedImageRef });
+export const RegisterImageInput = z.object({ ref: VersionedImageRef });
 export type RegisterImageInput = z.infer<typeof RegisterImageInput>;
 
 export const PromotionInput = z.object({ imageId: z.string().uuid(), to: EnvironmentTier });

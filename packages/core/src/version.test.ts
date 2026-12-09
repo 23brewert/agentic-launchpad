@@ -8,6 +8,8 @@ describe("LAUNCHPAD_VERSION", () => {
     const chart = readFileSync(new URL("../../../deploy/helm/launchpad/Chart.yaml", import.meta.url), "utf8");
     expect(LAUNCHPAD_VERSION).toBe(pkg.version);
     expect(chart).toMatch(new RegExp(`^appVersion: "?${LAUNCHPAD_VERSION.replace(/\./g, "\\.")}"?$`, "m"));
+    const agent = readFileSync(new URL("../../../deploy/cluster-agent/agent.yaml", import.meta.url), "utf8");
+    expect(agent).toContain(`/cluster-agent:${LAUNCHPAD_VERSION}\n`);
   });
 });
 

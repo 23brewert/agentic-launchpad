@@ -4,10 +4,10 @@ Code moves in one direction: `main` to `preview` to `rc` to `stable`.
 
 | Branch | Purpose | What lands here | Tag |
 | --- | --- | --- | --- |
-| `main` | Integration. Default branch. | Every reviewed feature and fix | none |
+| `main` | Integration. Default branch. | Every reviewed feature and fix | none; images are `X.Y.Z-main.<run>` (plus the moving `main`) |
 | `preview` | Early access for testers | Promotions from `main` | `vX.Y.Z-preview.N` (prerelease) |
 | `rc` | Release candidate, feature frozen | Promotions from `preview`, then fixes only | `vX.Y.Z-rc.N` (prerelease) |
-| `stable` | Supported release | Promotions from `rc` | `vX.Y.Z` |
+| `stable` | Supported release | Promotions from `rc` | `vX.Y.Z` (images also `X.Y` and the moving `latest`) |
 
 ## Promoting
 

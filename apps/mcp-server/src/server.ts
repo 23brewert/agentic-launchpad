@@ -369,11 +369,12 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
       title: "Register image",
       description:
         "Registers a built, pushed image with a project so the platform can verify it (signature, provenance, SBOM, " +
-        "vulnerabilities, base image) for dev. The reference must be pinned by digest: registry/repo@sha256:... " +
+        "vulnerabilities, base image) for dev. The reference needs a semantic version tag and the digest: " +
+        "registry/repo:1.4.2@sha256:... (latest or main may also be on the image, but are never registered). " +
         "Images are built on the developer's machine or in CI, never by Launchpad.",
       inputSchema: {
         projectId: PROJECT,
-        ref: z.string().describe("Digest-pinned image reference, for example ghcr.io/example/orders@sha256:<64 hex>"),
+        ref: z.string().describe("Version tag and digest, for example ghcr.io/example/orders:1.4.2@sha256:<64 hex>"),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },

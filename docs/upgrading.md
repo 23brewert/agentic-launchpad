@@ -146,7 +146,8 @@ kubectl -n launchpad-system set image deployment/cluster-agent \
 
 The control plane checks this on every report (`agentCompatibility` in
 `@launchpad/core`) and answers with `agent.compatibility`. Development builds
-(`dev`, `main-<sha>`) are not checked.
+(`dev`) are not checked; builds from `main` are versioned `X.Y.Z-main.<run>` and
+are checked like `X.Y.Z`.
 
 ## Rolling back
 
@@ -215,6 +216,18 @@ need nothing beyond this guide.
 
 ### Unreleased
 
+- **Version tags are required.** Every Launchpad image now has a version:
+  builds from `main` are `X.Y.Z-main.<run>`, releases `X.Y.Z`. The chart
+  refuses `image.tag: main` or `latest`; set a version instead (the Images
+  workflow summary lists each build's tags). The agent manifest pins a
+  version, and the add-cluster wizard defaults to the agent matching the
+  server. For hosted apps, `register_image` now needs a semantic version tag
+  with the digest (`repo:1.4.2@sha256:...`); `latest` or `main` may be extra
+  tags on the image but are never registered. The `quality.semver_tag` gate is
+  required in every tier by default (it warned in dev and test before): images
+  already admitted keep their verdicts, and saved company thresholds that set
+  it lower still apply. Deployed images now show the tag with the digest, so
+  each environment rolls its pods once on the next deploy.
 - **Service URLs in every pod.** Deployed services now get
   `LAUNCHPAD_<NAME>_URL` and `LAUNCHPAD_<NAME>_PUBLIC_URL` for each service of
   their app, so each environment rolls its pods once on its next deploy. An

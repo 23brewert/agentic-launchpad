@@ -31,6 +31,16 @@ export function specWarnings(spec: LaunchpadSpec): SpecWarning[] {
   }
 
   spec.services.forEach((svc, i) => {
+    const lastSlash = svc.image.lastIndexOf("/");
+    const tagged = svc.image.indexOf(":", lastSlash) > -1 && !svc.image.includes("@");
+    if (tagged) {
+      out.push({
+        rule: "config.image_repository",
+        path: `services[${i}].image`,
+        message: `${svc.image} names a tag, which deploys ignore: each environment runs the version tag and digest that passed its gate.`,
+        fix: `Write the repository only (${svc.image.slice(0, svc.image.indexOf(":", lastSlash))}); pick the version with register_image and promote.`,
+      });
+    }
     for (const [name, value] of Object.entries(svc.env)) {
       const path = `services[${i}].env.${name}`;
       if (LOCALHOST.test(value)) {

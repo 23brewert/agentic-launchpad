@@ -17,7 +17,8 @@ image:
   # Images are <registry>/<repository prefix>/<component>:<tag>.
   registry: ghcr.io
   repositoryPrefix: 23brewert/agentic-launchpad
-  # Defaults to the chart's appVersion.
+  # Defaults to the chart's appVersion. Must be a version, such as 0.2.0 or a
+  # main build such as 0.2.0-main.42; moving tags like main and latest are refused.
   tag: ""
   pullPolicy: IfNotPresent
 
