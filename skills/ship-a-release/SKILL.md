@@ -57,8 +57,9 @@ One job per service. Read each service's `build` from launchpad.yaml (or its dir
 name: release
 on:
   push:
-    tags: ["v*"]
     branches: [main]
+  # Tag builds (tags: ["v*"]) only pass the signature gate if the org's trusted
+  # identity allows refs/tags/...; check get_policy -> signing.trusted first.
 permissions:
   contents: read
   packages: write
@@ -78,8 +79,7 @@ jobs:
       - name: Version
         id: v
         run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-          else echo "version=$(jq -r .version ${{ matrix.service.context }}/package.json)-main.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"; fi
+          echo "version=$(jq -r .version ${{ matrix.service.context }}/package.json)-main.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
@@ -109,7 +109,7 @@ jobs:
             --predicate metrics.json "$IMAGE"
 ```
 
-Then `register_image` with `<repo>:<version>@<digest>` for each service. The signing identity must match the org's trusted identity in `get_policy`; adapt registry, test command and counting line to the project. For GitLab, Bitbucket or Harness, keep the same steps in that system.
+Then `register_image` with `<repo>:<version>@<digest>` for each service. The signing identity must match one of `get_policy` -> `signing.trusted`: for GitHub Actions keyless signing that is `https://github.com/<owner>/<repo>/.github/workflows/<file>@<ref>`, so the workflow file and the branch or tag both matter. Builds from `main` with prerelease versions (`1.5.0-main.42`) are the path that works with the default trust; releases from tags need the org to trust `refs/tags/v*`. If `security.signature_required` fails, the message lists the trusted signers next to what was found; adapt registry, test command and counting line to the project. For GitLab, Bitbucket or Harness, keep the same steps in that system.
 
 If the user has no CI pipeline yet, offer to write one for their CI system that does all of the above. Use their CI system; do not switch systems.
 
@@ -154,6 +154,8 @@ Then call `check_placement` with the tier and the full launchpad.yaml. If the re
 - `not_placed`: an admin must place the environment on a cluster first.
 - `images_not_admitted`: promote an image for the listed services to this tier.
 - `gitops_not_configured`: the platform has no GitOps repository yet; tell an admin.
+- `gitops_permission_denied`: Launchpad's GitOps credentials cannot write the GitOps repository. Stop and tell the user that a platform admin must grant the token Contents: read and write on the repository named in the message; nothing in the app can fix it.
+- `gitops_failed`: the commit to the GitOps repository failed for another reason (the message has GitHub's answer). Try once more; if it fails again, tell the user.
 - `inputs_required`: launchpad.yaml declares `inputs` (plain settings such as a partner account id) that a person has not set for this tier. Show the user the names and descriptions from `get_environment_inputs` and the portal link in the message. You cannot set them. Deploy again once they say they are filled in.
 - An answer with `approval` instead of `commit`: the agent policy holds deploys to this tier for a person. Give the user the link, then check `get_approval`. When it is `executed`, the deploy ran; `rejected` comes with the reviewer's reason. Never send the same deploy again while it is pending.
 - `secretsWaiting` in a successful answer: the cluster could not read those secrets from the store at its last report. Ask the user to put the values in their secret manager at the key shown by `list_secret_stores`. The environment shows "Waiting for secret values" until they sync.

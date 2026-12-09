@@ -1,3 +1,4 @@
+import type { SigningTrust } from "./deploy/config.js";
 import { type ComplianceInput, POLICY_RULES, catalogForAgents, checkCompliance } from "@launchpad/compliance";
 import { CATALOG_KINDS, catalogImageIssues, configReference, parseSpec, type RenderContext, SPEC_API_VERSION, resolvedRoutes, specWarnings, withResolvedHosts } from "@launchpad/deploy";
 import { type GatesRepository, toBaseImageRule } from "@launchpad/db";
@@ -39,6 +40,8 @@ export function registerComplianceRoutes(
     renovateConfigFor?: (request: FastifyRequest, projectId: string) => Promise<Record<string, unknown> | undefined>;
     /** Allowed catalog images (chart plus portal), so agents learn early what the org can run. */
     catalogImages?: () => Promise<RenderContext["catalogImages"]>;
+    /** Signers the gate worker trusts. */
+    signingTrust?: SigningTrust[];
   },
 ) {
   async function baseImageRules() {
@@ -50,6 +53,14 @@ export function registerComplianceRoutes(
     rules: POLICY_RULES,
     runtime: RUNTIME_CONTRACT,
     baseImages: await baseImageRules(),
+    baseImageMatching:
+      "Empty tags, digests, mirrors or tiers mean any. In repository, * matches within one path segment, so dhi.io/* matches dhi.io/node but not dhi.io/team/node.",
+    signing: {
+      trusted: options.signingTrust ?? [],
+      note: options.signingTrust?.length
+        ? "Images and their attestations must be signed by one of these. For a GitHub Actions keyless signer, the identity is the workflow file at the ref that ran it, such as .../.github/workflows/ci.yml@refs/heads/main: a build from a tag (refs/tags/v1.2.3) only verifies if identityRegexp allows tags."
+        : "The trusted signers are not published by this install; ask a platform admin which CI identity or key signs images.",
+    },
   }));
 
   app.get("/api/v1/catalog", async () => {

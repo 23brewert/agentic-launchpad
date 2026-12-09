@@ -23,7 +23,11 @@ export function applyBranding(branding: Branding): void {
       link.rel = "icon";
       document.head.append(link);
     }
+    link.removeAttribute("type");
     link.href = branding.faviconUrl;
+  } else if (branding.productName !== DEFAULT_BRANDING.productName) {
+    // White-labeled without its own favicon: drop the Agentic Launchpad one.
+    document.querySelector("link[rel='icon'][href='/favicon.svg']")?.remove();
   }
 
   // Colors are validated as six-digit hex with 4.5:1 contrast before they reach CSS.

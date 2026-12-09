@@ -30,8 +30,9 @@ describe("cluster agent install manifest", () => {
     expect(mirrored).not.toContain(DEFAULT_AGENT_IMAGE);
     expect(AGENT_IMAGE.test(DEFAULT_AGENT_IMAGE)).toBe(true);
     expect(AGENT_IMAGE.test("ghcr.io/acme/agent@sha256:" + "a".repeat(64))).toBe(true);
-    expect(AGENT_IMAGE.test("agent:latest")).toBe(false);
-    expect(AGENT_IMAGE.test("ghcr.io/acme/agent:main")).toBe(false);
+    expect(AGENT_IMAGE.test("agent:nightly")).toBe(false);
+    expect(AGENT_IMAGE.test("ghcr.io/acme/agent:main")).toBe(true);
+    expect(agentDeployment(agentYaml, { cluster: "lab", apiUrl: "https://launchpad.example.com", image: "ghcr.io/acme/agent:main" })).toContain("imagePullPolicy: Always");
     expect(AGENT_IMAGE.test("ghcr.io/acme/agent:0.2.0-main.42")).toBe(true);
     expect(AGENT_IMAGE.test("ghcr.io/acme/agent:1.2.3@sha256:" + "b".repeat(64))).toBe(true);
     expect(agentImageFor("0.2.0-main.42")).toBe(DEFAULT_AGENT_IMAGE.replace(/:[^:/]+$/, ":0.2.0-main.42"));

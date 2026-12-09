@@ -323,3 +323,24 @@ func TestComponents(t *testing.T) {
 		t.Error("want an error")
 	}
 }
+
+func TestImageVersionPrefersTheComponentContainer(t *testing.T) {
+	tetragon := []corev1.Container{
+		{Name: "export-stdout", Image: "quay.io/cilium/hubble-export-stdout:v1.1.0"},
+		{Name: "tetragon", Image: "quay.io/cilium/tetragon:v1.8.0@sha256:" + strings.Repeat("a", 64)},
+	}
+	if got := imageVersion(tetragon, "tetragon", "tetragon"); got != "v1.8.0" {
+		t.Fatalf("tetragon version = %q, want v1.8.0", got)
+	}
+	cilium := []corev1.Container{{Name: "cilium-agent", Image: "quay.io/cilium/cilium:v1.18.4"}}
+	if got := imageVersion(cilium, "cilium", "cilium"); got != "v1.18.4" {
+		t.Fatalf("cilium version = %q", got)
+	}
+	byImage := []corev1.Container{{Name: "sidecar", Image: "busybox:1.37"}, {Name: "controller", Image: "registry.example.com:5000/opencost/opencost:1.121.0"}}
+	if got := imageVersion(byImage, "opencost"); got != "1.121.0" {
+		t.Fatalf("opencost version = %q", got)
+	}
+	if got := imageVersion([]corev1.Container{{Name: "x", Image: "repo/thing"}}, "y"); got != "" {
+		t.Fatalf("untagged version = %q", got)
+	}
+}

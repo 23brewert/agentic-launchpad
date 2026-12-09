@@ -128,6 +128,20 @@ describe("image registration", () => {
     expect(res.status).toBe(400);
   });
 
+  it("says whether a pending verification is queued or the worker is silent", async () => {
+    const registered = await call(admin, "POST", `/api/v1/projects/${projectId}/images`, { ref: REF });
+    const imageId = registered.body.image.id as string;
+    const queued = await call(admin, "GET", `/api/v1/projects/${projectId}/images/${imageId}`);
+    expect(queued.body.verification).toMatchObject({ queued: 1, running: 0, ahead: 0, workerSilent: false });
+    await t.conn.db.execute(`update image_evaluations set requested_at = now() - interval '10 minutes'`);
+    const silent = await call(admin, "GET", `/api/v1/projects/${projectId}/images/${imageId}`);
+    expect(silent.body.verification).toMatchObject({ workerSilent: true });
+    expect(silent.body.verification.hint).toContain("not running");
+    await drain(evidence());
+    const done = await call(admin, "GET", `/api/v1/projects/${projectId}/images/${imageId}`);
+    expect(done.body.verification).toBeUndefined();
+  });
+
   it("verifies a new image and admits it to dev when the dev gate passes", async () => {
     const imageId = await registerAndVerify();
     const detail = await call(admin, "GET", `/api/v1/projects/${projectId}/images/${imageId}`);

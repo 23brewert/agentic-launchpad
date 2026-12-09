@@ -223,7 +223,7 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
       } catch (error) {
         if (error instanceof GitOpsError) {
           request.log.error(error);
-          return reply.code(502).send({ error: "gitops_failed", message: error.message });
+          return reply.code(502).send({ error: error.code, message: error.message });
         }
         throw error;
       }

@@ -19,7 +19,7 @@ spec:
       containers:
         - name: mcp-server
           image: {{ include "launchpad.image" (merge (dict "image" .Values.mcp.image) $c) }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          imagePullPolicy: {{ include "launchpad.pullPolicy" (merge (dict "image" .Values.mcp.image) $c) }}
           securityContext:
             {{- toYaml .Values.containerSecurityContext | nindent 12 }}
           ports:

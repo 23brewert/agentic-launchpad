@@ -12,6 +12,9 @@ Agentic Launchpad is a control plane with one REST API at its center. Agents rea
 6. **Promote.** The same digest moves dev, test, stage, prod only when its quality, security and reliability gates pass.
 7. **Watch.** Runtime sensors record process, network and performance behavior, and findings feed back into the gates.
 
+![Architecture: agents and people use the Launchpad control plane, which deploys to RKE2 clusters through Fleet](images/architecture-light.svg#gh-light-mode-only)
+![Architecture: agents and people use the Launchpad control plane, which deploys to RKE2 clusters through Fleet](images/architecture-dark.svg#gh-dark-mode-only)
+
 ## Components
 
 | Component | Responsibility |
@@ -51,7 +54,7 @@ Hosted apps take dependency and base image upgrades through Renovate, under an u
 
 ## Branding
 
-The product is white-label. It is branded "Agentic Launchpad" by default; an org can set its own product name, logos for light and dark themes, favicon, accent colors and support link. Settings come from `LAUNCHPAD_BRAND_*` environment variables today and from an admin page later, are validated (https or same-host URLs, hex colors), and are served publicly at `/api/v1/branding` so the sign-in page can use them. A custom name shows "Powered by Agentic Launchpad" unless the admin turns it off.
+The product is white-label. It is branded "Agentic Launchpad" by default; an org can set its own product name, logos for light and dark themes, favicon, accent colors and support link. Settings come from `LAUNCHPAD_BRAND_*` environment variables today and from an admin page later, are validated (https or same-host URLs, hex colors), and are served publicly at `/api/v1/branding` so the sign-in page can use them. A custom name shows "Powered by Agentic Launchpad" unless the admin turns it off. The default monogram logo and favicon are used only while the product name is the default: set `LAUNCHPAD_BRAND_LOGO_URL` (and the dark and favicon variants) or a custom name and the portal stops showing them. The docs site keeps its own logo in `apps/docs/src/assets/brand/`; a fork replaces those files and keeps the diagrams.
 
 ## Service catalog
 

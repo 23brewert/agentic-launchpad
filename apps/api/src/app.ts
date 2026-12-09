@@ -1,3 +1,4 @@
+import type { SigningTrust } from "./deploy/config.js";
 import {
   type Action,
   type Branding,
@@ -66,6 +67,8 @@ export interface AppOptions {
   catalogImages?: RenderContext["catalogImages"];
   /** cert-manager ClusterIssuer for environment ingresses (LAUNCHPAD_TLS_CLUSTER_ISSUER). */
   tlsClusterIssuer?: string;
+  /** Signers the gate worker trusts (LAUNCHPAD_SIGNING_TRUST), shown in get_policy. */
+  signingTrust?: SigningTrust[];
   settings: SettingsRepository;
   auth: Omit<AuthOptions, "publicPaths" | "oauthRepo" | "mcpResource">;
   oauthRepo: OAuthRepository;
@@ -304,6 +307,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   const catalogImages = catalogImageSource(options.settings, options.catalogImages);
   registerComplianceRoutes(app, {
     catalogImages: () => catalogImages.effective(),
+    ...(options.signingTrust ? { signingTrust: options.signingTrust } : {}),
     ...(options.gates ? { gates: options.gates } : {}),
     ...(policies && {
       renovateConfigFor: async (request: FastifyRequest, projectId: string) => {

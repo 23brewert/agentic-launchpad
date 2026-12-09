@@ -11,6 +11,9 @@ The platform never builds application images. Developers build them on their mac
 
 `GET /api/v1/projects/:id/images/:imageId/gates/:tier` previews a tier's gate without promoting, so agents can fix problems before they ask.
 
+![Promotion gates between dev, test, stage and prod](images/promotion-gates-light.svg#gh-light-mode-only)
+![Promotion gates between dev, test, stage and prod](images/promotion-gates-dark.svg#gh-dark-mode-only)
+
 ## Running the worker
 
 The worker ships as its own image, built from `apps/api/worker.Dockerfile`: Node 26 plus cosign, syft, grype, trivy and crane, compiled from source with every module checked against the Go checksum database. It runs as uid 10001 and needs `DATABASE_URL` and `LAUNCHPAD_VERIFIER_CONFIG` (a trust policy file, see `packages/verifier/README.md`). Mount a volume at `/home/launchpad/.cache` to keep scanner databases between restarts, and point `TRIVY_DB_REPOSITORY` at a mirror in air-gapped clusters. Run as many replicas as needed; evaluations are claimed with `SKIP LOCKED`.

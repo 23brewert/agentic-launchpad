@@ -85,3 +85,7 @@ Each service is its own image: register and promote each image (`register_image`
 ## Not supported yet
 
 Scheduled jobs (CronJobs), exposing TCP or UDP ports outside the cluster, path rewriting, and sharing a database between two apps. If the user needs one of these, say so plainly and offer the closest option: a worker that runs the job on a timer, an HTTP endpoint, a base path in the app, or one app with both services.
+
+## Long-lived connections
+
+Server-sent events and WebSockets go through the cluster's ingress controller, with its timeouts; launchpad.yaml has no setting for them. Traefik (RKE2's default) streams responses unbuffered and keeps WebSockets open without a read timeout. ingress-nginx buffers responses and closes idle connections after 60 seconds, so make the app safe for both: for SSE send a comment line (`: ping`) at least every 30 seconds and the response header `X-Accel-Buffering: no`; for WebSockets send pings more often than every 30 seconds and reconnect on close.

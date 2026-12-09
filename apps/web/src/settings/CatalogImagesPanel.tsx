@@ -84,7 +84,7 @@ export function CatalogImagesPanel({ canEdit }: { canEdit: boolean }) {
                   <th scope="col">Version</th>
                   <th scope="col">Image</th>
                   <th scope="col">Set in</th>
-                  {canEdit && <th scope="col" className="visually-hidden">Actions</th>}
+                  {canEdit && <th scope="col"><span className="visually-hidden">Actions</span></th>}
                 </tr>
               </thead>
               <tbody>

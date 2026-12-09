@@ -68,3 +68,16 @@
   font-size: 0.875rem;
   color: var(--sl-color-gray-3);
 }
+
+.lp-grid .lp-icon {
+  display: block;
+  width: 48px;
+  height: 48px;
+  margin: 0 0 0.75rem;
+}
+
+/* Show one icon per theme. Starlight's own sl-hidden rules lose to display: block above. */
+:root[data-theme="light"] .lp-grid .lp-icon.light\:sl-hidden,
+:root[data-theme="dark"] .lp-grid .lp-icon.dark\:sl-hidden {
+  display: none;
+}

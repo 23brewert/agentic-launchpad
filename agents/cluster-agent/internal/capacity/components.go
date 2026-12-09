@@ -184,14 +184,14 @@ func (c *Collector) probe(ctx context.Context, p Probe) Component {
 			if !ready {
 				message = fmt.Sprintf("%d of %d pods ready", ds.Status.NumberReady, ds.Status.DesiredNumberScheduled)
 			}
-			version = imageVersion(ds.Spec.Template.Spec.Containers)
+			version = imageVersion(ds.Spec.Template.Spec.Containers, p.Name, w.Name)
 		default:
 			d, err := c.Client.AppsV1().Deployments(w.Namespace).Get(ctx, w.Name, metav1.GetOptions{})
 			if err != nil {
 				continue
 			}
 			ready, message = deploymentReady(d)
-			version = imageVersion(d.Spec.Template.Spec.Containers)
+			version = imageVersion(d.Spec.Template.Spec.Containers, p.Name, w.Name)
 		}
 		return Component{Name: p.Name, Namespace: w.Namespace, Installed: true, Ready: ready, Version: version, Message: message}
 	}
@@ -212,12 +212,45 @@ func deploymentReady(d *appsv1.Deployment) (bool, string) {
 	return true, ""
 }
 
-// imageVersion is the tag of the first container image, without a digest.
-func imageVersion(containers []corev1.Container) string {
+// imageVersion is the image tag of the component's main container, without
+// a digest. Charts often put a helper first (Tetragon's DaemonSet starts with
+// export-stdout, a Hubble exporter with its own version), so the container
+// named like the component wins, then one whose image is named like it, then
+// the first.
+func imageVersion(containers []corev1.Container, names ...string) string {
 	if len(containers) == 0 {
 		return ""
 	}
-	ref := containers[0].Image
+	pick := containers[0]
+	match := func(f func(corev1.Container, string) bool) bool {
+		for _, c := range containers {
+			for _, n := range names {
+				if n != "" && f(c, n) {
+					pick = c
+					return true
+				}
+			}
+		}
+		return false
+	}
+	_ = match(func(c corev1.Container, n string) bool { return c.Name == n }) ||
+		match(func(c corev1.Container, n string) bool { return imageName(c.Image) == n })
+	return imageTag(pick.Image)
+}
+
+// imageName is the last path segment of an image reference, without tag or digest.
+func imageName(ref string) string {
+	if at := strings.Index(ref, "@"); at >= 0 {
+		ref = ref[:at]
+	}
+	slash := strings.LastIndex(ref, "/")
+	if colon := strings.LastIndex(ref, ":"); colon > slash {
+		ref = ref[:colon]
+	}
+	return ref[slash+1:]
+}
+
+func imageTag(ref string) string {
 	if at := strings.Index(ref, "@"); at >= 0 {
 		ref = ref[:at]
 	}

@@ -575,12 +575,26 @@ a.button {
 
 .portal .shell-main {
   width: 100%;
-  max-width: 1240px;
+  /* Use the width wide and 4K screens have: tables and grids stretch, while
+     paragraphs keep a readable measure (below). The cap only stops lines of
+     table text drifting apart on ultrawide monitors. */
+  max-width: 2560px;
   margin: 0;
   padding: var(--lp-space-6) var(--lp-space-8) var(--lp-space-10);
   display: flex;
   flex-direction: column;
   gap: var(--lp-space-5);
+}
+
+/* Readable line length for prose, however wide the content area is. */
+.portal .shell-main p:not(.padded),
+.portal .shell-main .hint:not(.padded) {
+  max-width: 110ch;
+}
+
+.portal .shell-main td .hint,
+.portal .shell-main td p {
+  max-width: none;
 }
 
 .portal .shell-footer {

@@ -101,6 +101,22 @@ describe("GitHubGitOpsWriter", () => {
   });
 });
 
+describe("GitOps permissions", () => {
+  it("names the repository and the missing permission on a 403", async () => {
+    const forbidden: typeof fetch = async (input, init) => {
+      const method = init?.method ?? "GET";
+      if (method === "GET") return new Response(JSON.stringify({ object: { sha: "a".repeat(40) }, tree: { sha: "b".repeat(40) } }), { status: 200 });
+      return new Response(JSON.stringify({ message: "Resource not accessible by personal access token" }), { status: 403 });
+    };
+    const w = new GitHubGitOpsWriter({ repository: "platform/deployments", branch: "main", token: "t0ken", fetch: forbidden });
+    const error = (await w.commit({ "x.yaml": "1" }, "Deploy").catch((e: unknown) => e)) as GitOpsError;
+    expect(error).toBeInstanceOf(GitOpsError);
+    expect(error.code).toBe("gitops_permission_denied");
+    expect(error.message).toContain("platform/deployments");
+    expect(error.message).toContain("Contents: read and write");
+  });
+});
+
 describe("deploy config", () => {
   it("is off until a repository is set, and then needs a token", () => {
     expect(gitopsFromEnv({})).toEqual({});

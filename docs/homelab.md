@@ -186,7 +186,7 @@ one Rancher manages keep using `fleet/gitrepos`. See
 appUrl: https://launchpad.example.internal
 
 image:
-  # A version is required. Until the first release, use the newest main build's
+  # A version is recommended (main also works, see Upgrading). Until the first release, use the newest main build's
   # version from the Images workflow summary or the package page, such as
   # 0.1.0-main.42; after it, remove this block to follow the chart's appVersion.
   tag: 0.1.0-main.42
@@ -222,6 +222,8 @@ worker:
     trust:
       # Keyless signatures from your GitHub Actions workflows (step 8).
       - kind: keyless
+        # Builds from main only. To also trust release tags, end with
+        # @refs/(heads/main|tags/v[0-9].*)$ and protect v* tags in the repository.
         identityRegexp: "^https://github\\.com/example-org/.+/\\.github/workflows/.+@refs/heads/main$"
         issuer: https://token.actions.githubusercontent.com
     scanner: trivy
@@ -354,6 +356,34 @@ Then ask for something like: *"Onboard this repo to Launchpad as project
 `launchpad.yaml`, registers the image, reads the gate, promotes to dev and
 deploys. Fleet applies the commit within a minute or so, and the app answers at
 `https://<service>-hello-dev.apps.example.internal`.
+
+## Upgrading
+
+Install and upgrade by version. `image.tag: main` also works (pulled on every
+pod start), but pods can then drift between builds and a rollback has nothing
+to return to, so pin a version once you run more than one environment. Until
+the first release, every build from main has a version such as
+`0.1.0-main.42`, listed in the Images workflow summary and on each package
+page. Back up the database, then from your checkout:
+
+```sh
+VALUES=homelab-values.yaml deploy/helm/update-launchpad.sh               # newest main build
+VALUES=homelab-values.yaml deploy/helm/update-launchpad.sh 0.1.0-main.42 # or a specific one
+```
+
+The script pulls the checkout, checks that every Launchpad image has that
+version, runs `helm upgrade` with `image.tag` set to it and waits for the API.
+Each main build also publishes the chart under the same version, so without a
+checkout:
+
+```sh
+helm upgrade launchpad oci://ghcr.io/23brewert/agentic-launchpad/charts/launchpad \
+  --version 0.1.0-main.42 -n launchpad -f homelab-values.yaml
+```
+
+That chart defaults to its own build's images, so `image.tag` can come out of
+your values. Then upgrade the cluster agents (Admin > Clusters shows which are
+behind). [upgrading.md](upgrading.md) has the full procedure and rollback.
 
 ## When something is stuck
 
