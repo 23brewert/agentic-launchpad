@@ -963,6 +963,10 @@ select.input {
   align-items: start;
 }
 
+.form-layout-wide {
+  grid-template-columns: minmax(0, 560px) minmax(0, 520px);
+}
+
 @media (max-width: 1000px) {
   .form-layout {
     grid-template-columns: 1fr;
