@@ -38,7 +38,7 @@ export interface CapacityRouteDeps {
   authorize(request: FastifyRequest, action: Action, resource: Resource): Promise<void>;
   can(request: FastifyRequest, action: Action, resource: Resource): Promise<boolean>;
   actorOf(request: FastifyRequest): Actor;
-  catalogImages?: RenderContext["catalogImages"];
+  catalogImages?: () => Promise<RenderContext["catalogImages"]>;
 }
 
 const UUID = /^[0-9a-f-]{36}$/i;
@@ -282,6 +282,7 @@ export function registerCapacityRoutes(app: FastifyInstance, deps: CapacityRoute
       if (!parsed.ok) return reply.code(422).send({ error: "invalid_spec", issues: parsed.issues });
       const target = input.cluster ? await clusters.getCluster(input.cluster) : undefined;
       const images = Object.fromEntries(parsed.spec.services.map((s) => [s.name, `${s.image.split("@")[0]}@sha256:${"0".repeat(64)}`]));
+      const catalogImages = deps.catalogImages ? await deps.catalogImages() : undefined;
       try {
         const rendered = renderEnvironment(parsed.spec, {
           project: project.slug,
@@ -290,11 +291,11 @@ export function registerCapacityRoutes(app: FastifyInstance, deps: CapacityRoute
           costCenter: project.costCenterId ?? "",
           images,
           baseDomain: target?.baseDomain ?? "example.internal",
-          ...(deps.catalogImages ? { catalogImages: deps.catalogImages } : {}),
+          ...(catalogImages ? { catalogImages } : {}),
         } as RenderContext);
         need = reservationFromObjects(rendered.objects);
       } catch (error) {
-        return reply.code(422).send({ error: "render_failed", message: (error as Error).message });
+        return reply.code(422).send({ error: (error as { code?: string }).code ?? "render_failed", message: (error as Error).message });
       }
     }
     const full = await can(request, "cluster.read", GLOBAL);

@@ -28,9 +28,14 @@ variable "chart_path" {
 }
 
 variable "image_tag" {
-  description = "Launchpad image tag, for example 0.2.0 or 0.2.0-rc.1. Empty uses the chart's appVersion; use main to follow the main branch."
+  description = "Launchpad image version, for example 0.2.0, 0.2.0-rc.1 or a main build such as 0.2.0-main.42. Empty uses the chart's appVersion. Moving tags (main, latest) are refused."
   type        = string
   default     = ""
+
+  validation {
+    condition     = var.image_tag == "" || can(regex("^v?[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$", var.image_tag))
+    error_message = "image_tag must be a version such as 0.2.0 or 0.2.0-main.42, not a moving tag like main or latest."
+  }
 }
 
 variable "database_uri" {

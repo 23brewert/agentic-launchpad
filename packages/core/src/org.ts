@@ -35,13 +35,35 @@ export const Project = z.object({
 });
 export type Project = z.infer<typeof Project>;
 
+const SCP_SSH = /^[A-Za-z0-9._-]+@([A-Za-z0-9.-]+):(?!\/)([A-Za-z0-9._~\/-]+?)(\.git)?\/?$/;
+const URL_SSH = /^ssh:\/\/(?:[A-Za-z0-9._-]+@)?([A-Za-z0-9.-]+)(?::\d+)?\/([A-Za-z0-9._~\/-]+?)(\.git)?\/?$/;
+
+/**
+ * Turns an SSH remote (git@github.com:owner/repo.git or
+ * ssh://git@host/owner/repo.git) into its HTTPS URL. Other values come back
+ * unchanged.
+ */
+export function normalizeRepoUrl(value: string): string {
+  const trimmed = value.trim();
+  const match = SCP_SSH.exec(trimmed) ?? URL_SSH.exec(trimmed);
+  return match ? `https://${match[1]}/${match[2]}` : trimmed;
+}
+
+/** A repository URL: https, or an SSH remote that normalizeRepoUrl turns into https. */
+export const RepoUrl = z
+  .string()
+  .min(1)
+  .max(500)
+  .refine((value) => z.string().url().safeParse(normalizeRepoUrl(value)).success, {
+    message: "a repository URL such as https://github.com/owner/repo or git@github.com:owner/repo.git",
+  });
+
 export const CreateProjectInput = Project.pick({
   slug: true,
   name: true,
   teamId: true,
   costCenter: true,
-  repoUrl: true,
-});
+}).extend({ repoUrl: RepoUrl });
 export type CreateProjectInput = z.infer<typeof CreateProjectInput>;
 
 export const OrgUnitKind = z.enum(["company", "department", "team"]);

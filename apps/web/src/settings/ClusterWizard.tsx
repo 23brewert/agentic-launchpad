@@ -8,6 +8,7 @@ import { clusterState } from "./ClustersPage.js";
 import { FLEET_MODES, RootGitRepo } from "./FleetPanel.js";
 import {
   AGENT_IMAGE,
+  agentImageFor,
   agentManifest,
   pemCertificates,
   DEFAULT_AGENT_IMAGE,
@@ -95,6 +96,18 @@ export function ClusterWizard() {
   const clusterName = name.trim() || "CLUSTER_NAME";
 
   // Verify: poll until the agent's first report arrives.
+  useEffect(() => {
+    let live = true;
+    api
+      .version()
+      .then((v) => {
+        if (live) setAgentImage((current) => (current === DEFAULT_AGENT_IMAGE ? agentImageFor(v.imageVersion) : current));
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
   useEffect(() => {
     if (step !== 4 || !registered) return;
     let stopped = false;
@@ -244,10 +257,10 @@ export function ClusterWizard() {
           <Field
             label="Agent image"
             htmlFor="w-image"
-            hint="Change it when the cluster pulls through a mirror or a private registry, for example registry.example.internal/launchpad/cluster-agent:main."
+            hint="Change it when the cluster pulls through a mirror or a private registry, for example registry.example.internal/launchpad/cluster-agent:0.2.0. Use a version tag or a digest, never main or latest."
           >
             <input id="w-image" className="mono" required value={agentImage} onChange={(e) => setAgentImage(e.target.value)} />
-            {!AGENT_IMAGE.test(agentImage.trim()) && <span className="field-hint error-text">Use a full image reference: registry/path:tag.</span>}
+            {!AGENT_IMAGE.test(agentImage.trim()) && <span className="field-hint error-text">Use a full image reference with a version tag, such as registry/path:0.2.0, or a digest.</span>}
           </Field>
           <Field
             label="Private CA (optional)"

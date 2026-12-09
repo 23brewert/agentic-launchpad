@@ -15,7 +15,9 @@ export interface DeployRouteDeps {
   clusters: ClusterRepository;
   deploys: DeployRepository;
   gitops?: GitOpsWriter;
-  catalogImages?: RenderContext["catalogImages"];
+  /** Allowed catalog images: chart values with the portal's on top. */
+  catalogImages?: () => Promise<RenderContext["catalogImages"]>;
+  tlsClusterIssuer?: string;
   /** Records what was deployed, so auto-teardown can hibernate and wake it. */
   lifecycle?: LifecycleRepository;
   /** Secret stores the spec's secrets can name. Without it, a spec that declares secrets fails to render. */
@@ -149,7 +151,8 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
           continue;
         }
         const ref = parseImageRef(match.ref);
-        images[svc.name] = formatImageRef({ registry: ref.registry, repository: ref.repository, digest: match.digest });
+        // Version tag and digest: the digest is what runs, the tag shows people which release it is.
+        images[svc.name] = formatImageRef({ registry: ref.registry, repository: ref.repository, ...(ref.tag ? { tag: ref.tag } : {}), digest: match.digest });
       }
       if (missing.length) {
         return reply.code(409).send({
@@ -167,7 +170,8 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
         images,
         baseDomain: cluster.baseDomain,
         ...(cluster.ingressClassName ? { ingressClassName: cluster.ingressClassName } : {}),
-        ...(deps.catalogImages ? { catalogImages: deps.catalogImages } : {}),
+        ...(deps.catalogImages ? { catalogImages: await deps.catalogImages() } : {}),
+        ...(deps.tlsClusterIssuer ? { tlsClusterIssuer: deps.tlsClusterIssuer } : {}),
         ...(spec.secrets.length && deps.secretStores
           ? { secretStores: await resolvedStoresFor(deps.secretStores, project, tier.data, deps.secretsNamespace) }
           : {}),
@@ -179,7 +183,7 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
         rendered = renderEnvironment(spec, ctx);
         fleet = renderFleet(rendered, ctx, fleetTargetFor(cluster, gitops));
       } catch (error) {
-        if (error instanceof RenderError) return reply.code(422).send({ error: "render_failed", message: error.message });
+        if (error instanceof RenderError) return reply.code(422).send({ error: error.code ?? "render_failed", message: error.message });
         throw error;
       }
 

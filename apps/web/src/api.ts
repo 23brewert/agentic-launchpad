@@ -19,6 +19,16 @@ import type {
 } from "@launchpad/core";
 import type { ConnectInfo } from "./connect/clients.js";
 
+export type CatalogImageKind = "postgres" | "redis" | "redis-sentinel" | "bucket";
+export interface CatalogImageRow {
+  kind: CatalogImageKind;
+  version: string;
+  image: string;
+  source: "built-in" | "chart" | "portal";
+  /** The built-in or chart image for the same kind and version, when the portal replaces it. */
+  replaces?: string;
+}
+
 export interface Me {
   userId: string;
   email: string;
@@ -546,6 +556,9 @@ export const api = {
   saveUpgradePolicy: (policy: UpgradePolicy, overridable?: UpgradePolicyField[]) =>
     request<UpgradePolicySettings>("/api/v1/admin/upgrade-policy", { method: "PUT", body: JSON.stringify({ ...policy, overridable }) }),
   mirrors: () => request<{ items: RegistryMirror[] }>("/api/v1/admin/registry-mirrors"),
+  catalogImages: () => request<{ items: CatalogImageRow[]; kinds: CatalogImageKind[] }>("/api/v1/admin/catalog-images"),
+  saveCatalogImages: (images: Partial<Record<CatalogImageKind, Record<string, string>>>) =>
+    request<{ images: unknown }>("/api/v1/admin/catalog-images", { method: "PUT", body: JSON.stringify({ images }) }),
   createMirror: (input: CreateRegistryMirrorInput) =>
     request<RegistryMirror>("/api/v1/admin/registry-mirrors", { method: "POST", body: JSON.stringify(input) }),
   deleteMirror: (id: string) => request<void>(`/api/v1/admin/registry-mirrors/${id}`, { method: "DELETE" }),
@@ -563,6 +576,7 @@ export const api = {
     return request<{ items: AuditEvent[] }>(`/api/v1/audit${suffix}`);
   },
   connect: () => request<ConnectInfo>("/api/v1/connect"),
+  version: () => request<{ version: string; imageVersion: string | null }>("/api/v1/version"),
   agents: () => request<{ items: ConnectedAgent[] }>("/api/v1/oauth/agents"),
   revokeAgent: (id: string) => request<null>(`/api/v1/oauth/agents/${id}`, { method: "DELETE" }),
   agentRequest: (sealed: string) => request<AgentRequest>(`/api/v1/oauth/request?request=${encodeURIComponent(sealed)}`),

@@ -198,8 +198,20 @@ const quote = (value: string) => JSON.stringify(value);
 /** The agent image in deploy/cluster-agent/agent.yaml, used when the wizard's image field is left as is. */
 export const DEFAULT_AGENT_IMAGE = /^\s+image: (\S+)$/m.exec(agentYaml)![1]!;
 
+/**
+ * The agent image matching the Launchpad this portal talks to: the same
+ * repository, tagged with the server's image version, so a cluster never runs
+ * a moving tag such as main. Falls back to the release in the manifest.
+ */
+export function agentImageFor(imageVersion: string | null | undefined): string {
+  if (!imageVersion || !/^v?\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(imageVersion)) return DEFAULT_AGENT_IMAGE;
+  return DEFAULT_AGENT_IMAGE.replace(/:[^:/]+$/, `:${imageVersion.replace(/^v/, "")}`);
+}
+
 /** An image reference the wizard accepts: registry/path[:tag][@sha256:digest], no spaces or quotes. */
-export const AGENT_IMAGE = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]+)?(\/[a-z0-9._-]+)+(:[\w][\w.-]{0,127})?(@sha256:[a-f0-9]{64})?$/;
+/** A full image reference pinned to a version tag (1.4.2, 0.2.0-main.42) or a digest; never a moving tag. */
+export const AGENT_IMAGE =
+  /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]+)?(\/[a-z0-9._-]+)+((:v?\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?)(@sha256:[a-f0-9]{64})?|@sha256:[a-f0-9]{64})$/;
 
 /**
  * The full install manifest: the agent's least-privilege RBAC and namespace,

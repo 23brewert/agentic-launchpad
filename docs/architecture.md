@@ -47,7 +47,7 @@ Hosted apps take dependency and base image upgrades through Renovate, under an u
 
 - Builds run on developer machines or in CI (GitHub Actions, GitLab CI, Bitbucket Pipelines, Harness CI), chosen in org settings. Dev-machine builds reach dev and test only by default.
 - Images go to the source host's registry or to a purpose-built one such as JFrog Artifactory, per org settings.
-- Admins manage approved images and versions, and registry mirrors (existing on the cluster, or new ones the platform configures in RKE2 `registries.yaml`).
+- Admins manage approved images and versions, and registry mirrors (recorded in Launchpad; nodes pull through them once RKE2 `registries.yaml` names them, see integrations.md).
 
 ## Branding
 

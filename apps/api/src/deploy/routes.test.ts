@@ -82,8 +82,8 @@ describe("deploy", () => {
       cluster: "rke2-dev",
       namespace: "shop-dev",
       images: {
-        web: `ghcr.io/example/shop-web@${DIGEST_WEB}`,
-        api: `ghcr.io/example/shop-api@${DIGEST_API}`,
+        web: `ghcr.io/example/shop-web:1.0.0@${DIGEST_WEB}`,
+        api: `ghcr.io/example/shop-api:1.0.0@${DIGEST_API}`,
       },
       urls: { web: "http://web-shop-dev.apps.example.internal/" },
       commit: { changed: true },
@@ -95,7 +95,7 @@ describe("deploy", () => {
     ]);
 
     const manifests = gitops.files.get("projects/shop/dev/manifests.yaml")!;
-    expect(manifests).toContain(`image: ghcr.io/example/shop-web@${DIGEST_WEB}`);
+    expect(manifests).toContain(`image: ghcr.io/example/shop-web:1.0.0@${DIGEST_WEB}`);
     expect(manifests).toContain("launchpad/team: payments");
     expect(manifests).toContain("launchpad/cost-center: CC-1042");
     expect(manifests).toContain("ingressClassName: nginx");

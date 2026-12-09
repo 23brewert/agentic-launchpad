@@ -162,10 +162,14 @@ Register `https://launchpad.example.com/auth/callback` as the redirect URI with
 your IdP. Every option, with its default, is in
 [`values.yaml`](../deploy/helm/launchpad/values.yaml).
 
-Images default to the chart's `appVersion`. To run a preview or release
-candidate, set `image.tag`, for example `0.2.0-rc.1`; to follow `main`, set
-`image.tag: main` and `image.pullPolicy: Always`. For production, pin each
-component by digest with `<component>.image.digest`.
+Images default to the chart's `appVersion`. Every image Launchpad publishes
+has a version tag: releases are `X.Y.Z` (preview and rc builds `X.Y.Z-preview.N`
+and `X.Y.Z-rc.N`), and each build from `main` is `X.Y.Z-main.<run>`. Set
+`image.tag` to one of those to run something other than the chart's release.
+The moving tags `main` and `latest` are still published for convenience, but
+the chart refuses them: environments you compare must run versions you can
+name. For production, also pin each component by digest with
+`<component>.image.digest`.
 
 ## 5. Install
 
@@ -194,6 +198,14 @@ through GKE, EKS, AKS, RKE2 on premises or any other cluster: it registers the
 cluster, gives you one manifest with the cluster agent to `kubectl apply`, and
 waits for the agent's first report. The cluster Launchpad runs on can be
 registered too. See [deploy.md](deploy.md) for how deploys reach each cluster.
+
+## 7. Set up integrations
+
+Each workload cluster needs the catalog operators and catalog images your
+projects use, and optionally cert-manager, trust-manager, Cilium with Hubble
+and Tetragon, OpenCost, metrics, the External Secrets Operator and alert
+channels. [integrations.md](integrations.md) installs and connects each one,
+with a check and what you lose without it.
 
 ## Routing
 

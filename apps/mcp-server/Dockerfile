@@ -20,13 +20,15 @@ RUN pnpm install --frozen-lockfile --filter @launchpad/mcp-server... \
 
 FROM ${NODE_IMAGE}
 ARG NODE_IMAGE
+# Image version from CI (images.yml); get_server_info and whoami report it.
+ARG VERSION=dev
 LABEL org.opencontainers.image.base.name="${NODE_IMAGE}" \
       org.opencontainers.image.title="Launchpad MCP server" \
       org.opencontainers.image.source="https://github.com/23brewert/agentic-launchpad" \
       org.opencontainers.image.licenses="Apache-2.0"
 COPY --from=build /out /app
 COPY skills /app/skills
-ENV NODE_ENV=production MCP_PORT=8081 SKILLS_DIR=/app/skills
+ENV NODE_ENV=production MCP_PORT=8081 SKILLS_DIR=/app/skills LAUNCHPAD_IMAGE_VERSION=${VERSION}
 WORKDIR /app
 EXPOSE 8081
 USER 10001:10001

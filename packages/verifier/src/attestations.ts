@@ -1,10 +1,10 @@
-import { GateCategory, type ImageEvidence } from "@launchpad/core";
+import { GateCategory, METRICS_PREDICATE, type ImageEvidence } from "@launchpad/core";
 import { z } from "zod";
 import type { VerifierConfig } from "./config.js";
 import { coversDigest, cosignWithTrust, decodeAttestations, type Statement } from "./cosign.js";
 import type { CommandRunner } from "./runner.js";
 
-export const METRICS_PREDICATE = "https://github.com/23brewert/agentic-launchpad/attestations/metrics/v1";
+export { METRICS_PREDICATE };
 export const POLICY_PREDICATE = "https://github.com/23brewert/agentic-launchpad/attestations/policy/v1";
 
 const METRIC_KEY = /^(quality|reliability|security)\.[a-z0-9_.]+$/;

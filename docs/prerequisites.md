@@ -151,7 +151,8 @@ clusters need no inbound access from Launchpad.
 | Dependency upgrade policy | Renovate on your Git host | [upgrade-policy.md](upgrade-policy.md) |
 
 Each feature is off until its sensor or setting is present, and missing data
-is shown as missing, never as zero.
+is shown as missing, never as zero. [integrations.md](integrations.md) sets up
+each one step by step.
 
 ## Network access
 

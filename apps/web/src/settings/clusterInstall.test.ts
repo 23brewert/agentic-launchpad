@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import agentYaml from "../../../../deploy/cluster-agent/agent.yaml?raw";
-import { AGENT_IMAGE, agentDeployment, agentManifest, caConfigMap, pemCertificates, rancherPrerequisite, CLUSTER_NAME, DEFAULT_AGENT_IMAGE, installCommands, manifestFileName, PROVIDERS, provider, rotateCommands } from "./clusterInstall.js";
+import { AGENT_IMAGE, agentDeployment, agentImageFor, agentManifest, caConfigMap, pemCertificates, rancherPrerequisite, CLUSTER_NAME, DEFAULT_AGENT_IMAGE, installCommands, manifestFileName, PROVIDERS, provider, rotateCommands } from "./clusterInstall.js";
 
 const manifest = agentManifest({ cluster: "gke-prod", apiUrl: "https://launchpad.example.com/", token: "lp_ca_secret123" });
 
@@ -31,6 +31,13 @@ describe("cluster agent install manifest", () => {
     expect(AGENT_IMAGE.test(DEFAULT_AGENT_IMAGE)).toBe(true);
     expect(AGENT_IMAGE.test("ghcr.io/acme/agent@sha256:" + "a".repeat(64))).toBe(true);
     expect(AGENT_IMAGE.test("agent:latest")).toBe(false);
+    expect(AGENT_IMAGE.test("ghcr.io/acme/agent:main")).toBe(false);
+    expect(AGENT_IMAGE.test("ghcr.io/acme/agent:0.2.0-main.42")).toBe(true);
+    expect(AGENT_IMAGE.test("ghcr.io/acme/agent:1.2.3@sha256:" + "b".repeat(64))).toBe(true);
+    expect(agentImageFor("0.2.0-main.42")).toBe(DEFAULT_AGENT_IMAGE.replace(/:[^:/]+$/, ":0.2.0-main.42"));
+    expect(agentImageFor("v0.3.0")).toMatch(/:0\.3\.0$/);
+    expect(agentImageFor("dev")).toBe(DEFAULT_AGENT_IMAGE);
+    expect(agentImageFor(null)).toBe(DEFAULT_AGENT_IMAGE);
     expect(AGENT_IMAGE.test("ghcr.io/acme/agent:main\n  evil: x")).toBe(false);
   });
 

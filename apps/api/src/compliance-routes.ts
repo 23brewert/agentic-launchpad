@@ -1,5 +1,5 @@
 import { type ComplianceInput, POLICY_RULES, catalogForAgents, checkCompliance } from "@launchpad/compliance";
-import { configReference, parseSpec, SPEC_API_VERSION, specWarnings } from "@launchpad/deploy";
+import { CATALOG_KINDS, catalogImageIssues, configReference, parseSpec, type RenderContext, SPEC_API_VERSION, resolvedRoutes, specWarnings, withResolvedHosts } from "@launchpad/deploy";
 import { type GatesRepository, toBaseImageRule } from "@launchpad/db";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -37,6 +37,8 @@ export function registerComplianceRoutes(
     gates?: GatesRepository;
     /** Renders a project's Renovate config after checking the caller may read the project; undefined when it does not exist. */
     renovateConfigFor?: (request: FastifyRequest, projectId: string) => Promise<Record<string, unknown> | undefined>;
+    /** Allowed catalog images (chart plus portal), so agents learn early what the org can run. */
+    catalogImages?: () => Promise<RenderContext["catalogImages"]>;
   },
 ) {
   async function baseImageRules() {
@@ -50,15 +52,39 @@ export function registerComplianceRoutes(
     baseImages: await baseImageRules(),
   }));
 
-  app.get("/api/v1/catalog", async () => catalogForAgents());
+  app.get("/api/v1/catalog", async () => {
+    const images = options.catalogImages ? await options.catalogImages() : undefined;
+    const has = (kind: string) => Object.keys(images?.[kind as keyof typeof images] ?? {}).length > 0;
+    const availability = Object.fromEntries(
+      CATALOG_KINDS.map((kind) => {
+        if (kind === "redis" && !has("redis")) {
+          return [kind, { available: false, reason: "No Redis image is set. A platform admin adds one under Admin > Images and mirrors > Catalog service images (or the chart's catalogImages.redis)." }];
+        }
+        if (kind === "redis" && !has("redis-sentinel")) {
+          return [kind, { available: true, tiers: "single instance only", reason: "No Redis Sentinel image is set, so tiers that run Redis replicated (stage and prod by default) cannot deploy until a platform admin adds one." }];
+        }
+        const versions = Object.keys(images?.[kind] ?? {});
+        return [kind, { available: true, ...(versions.length ? { versions } : { note: "Uses the operator's default image; a version must be set by a platform admin before launchpad.yaml can pin one." }) }];
+      }),
+    );
+    return { ...catalogForAgents(), availability };
+  });
 
   app.post("/api/v1/config/validate", { bodyLimit: MAX_FILE_BYTES * 2 }, async (request, reply) => {
     const parsed = ValidateInput.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "invalid_request", issues: parsed.error.issues });
     const result = parseSpec(parsed.data.text);
-    return result.ok
-      ? { valid: true, spec: result.spec, warnings: specWarnings(result.spec) }
-      : { valid: false, issues: result.issues, reference: "Call get_config_reference (GET /api/v1/config/reference) for every field, routing rules and examples." };
+    if (result.ok) {
+      const catalog = catalogImageIssues(result.spec, options.catalogImages ? await options.catalogImages() : undefined);
+      const errors = catalog.filter((i) => i.severity === "error");
+      const warnings = [
+        ...specWarnings(result.spec),
+        ...catalog.filter((i) => i.severity === "warning").map((i) => ({ rule: i.code, path: i.path, message: i.message, fix: "Ask a platform admin to add the image, or keep replicas at 1 for Redis." })),
+      ];
+      if (errors.length) return { valid: false, code: "catalog_image_missing", issues: errors.map((i) => ({ path: i.path, message: i.message, code: i.code })), warnings };
+      return { valid: true, spec: withResolvedHosts(result.spec), routes: resolvedRoutes(result.spec), warnings };
+    }
+    return { valid: false, issues: result.issues, reference: "Call the get_config_reference MCP tool (or GET /api/v1/config/reference) for every field, routing rules and examples." };
   });
 
   const reference = configReference();

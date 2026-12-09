@@ -38,7 +38,22 @@ CI builds the image on every pull request and checks that each tool runs in it.
 | `policy:<id>` | any | results from the policy attestation |
 | `reliability.runtime_soak_hours`, `security.runtime_findings_*`, `security.runtime_egress_denied` | reliability, security | observed in the tier below by runtime monitoring, never from CI; see [runtime.md](runtime.md) |
 
-A key with an `@tier` suffix, such as `security.vulns.critical@prod`, applies only to that tier and wins over the unscoped key. A threshold with no matching evidence fails.
+A key with an `@tier` suffix, such as `security.vulns.critical@prod`, applies only to that tier and wins over the unscoped key. A threshold with no matching evidence fails, with one exception: a missing CI metrics attestation (`quality.*` and `reliability.*` keys from CI) only warns in dev, so a first build can land there. When the attestation is present, its numbers are enforced in dev too.
+
+### Attach test results
+
+Launchpad reads numbers, not report files. CI counts the results and attests them to the image digest, signed by the same trusted identity as the image:
+
+- predicate type `https://github.com/23brewert/agentic-launchpad/attestations/metrics/v1`
+- predicate `{"metrics":{"quality.tests_failed":0,"quality.coverage_pct":81.5}}`; keys start with `quality.`, `reliability.` or `security.` and values are finite numbers
+
+```sh
+echo '{"metrics":{"quality.tests_failed":0}}' > metrics.json
+cosign attest --yes --type https://github.com/23brewert/agentic-launchpad/attestations/metrics/v1 \
+  --predicate metrics.json registry.example.com/team/app@sha256:...
+```
+
+The `ship-a-release` skill has a GitHub Actions step that derives the count from the test runner's output. After attaching to an image that is already registered, register it again to re-verify.
 
 ## Platform policies (Kyverno)
 
