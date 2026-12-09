@@ -59,7 +59,19 @@ pnpm -F @launchpad/web dev           # portal on :5173
 
 ## Status
 
-Phase 0 (foundations). PostgreSQL persistence, sign-in (OIDC plus a local admin with MFA) and RBAC are in. OAuth for the MCP server is next.
+The first release (0.1) targets Rancher RKE2 and covers roadmap phases 0 to 2 plus the runtime sensors from phase 3. See the [roadmap](docs/architecture.md#roadmap).
+
+In 0.1:
+
+- **Sign-in and access.** OIDC (PingOne, authentik or any provider), a local admin with MFA, scoped RBAC on every API and MCP call, OAuth 2.1 for agents, and a tamper-evident audit log.
+- **Agents ship through MCP.** Projects, policy, the service catalog, `launchpad.yaml` validation, compliance checks, image registration, gates, promotion, deploys and org skills.
+- **Supply chain.** Image verification (signature, provenance, SBOM, scans) in the gate worker, an approved image allowlist and mirrors, Kyverno admission, and an upgrade policy rendered into each project's Renovate config.
+- **Deploy and promote.** `launchpad.yaml` rendered to Kubernetes and catalog services and committed to Fleet. Environments with quality, security and reliability gates, thresholds at company, team and project level, waivers and prod approvals.
+- **Clusters.** A cluster wizard, the Go cluster agent with a private CA option, independent or central Rancher control planes, secret stores, capacity monitoring and alerts, and capacity-aware placement.
+- **Runtime.** Tetragon process and file findings, Hubble traffic and policy drops, a connection map, and a clean runtime soak as a prod gate.
+- **Costs and lifecycle.** OpenCost spend by department, team, cost center and project, with budgets and forecasts. Auto-teardown with hibernate and wake.
+
+Not in 0.1, planned next: Argo Rollouts canaries, DAST and load-test gates, the behavior diff between versions and AI triage of findings, continuous profiling, EKS, AKS and GKE connectors with Crossplane, and cost-scored placement across clouds.
 
 ## Sign-in
 
