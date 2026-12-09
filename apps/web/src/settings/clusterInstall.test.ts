@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import agentYaml from "../../../../deploy/cluster-agent/agent.yaml?raw";
-import { AGENT_IMAGE, agentDeployment, agentManifest, rancherPrerequisite, CLUSTER_NAME, DEFAULT_AGENT_IMAGE, installCommands, manifestFileName, PROVIDERS, provider, rotateCommands } from "./clusterInstall.js";
+import { AGENT_IMAGE, agentDeployment, agentManifest, caConfigMap, pemCertificates, rancherPrerequisite, CLUSTER_NAME, DEFAULT_AGENT_IMAGE, installCommands, manifestFileName, PROVIDERS, provider, rotateCommands } from "./clusterInstall.js";
 
 const manifest = agentManifest({ cluster: "gke-prod", apiUrl: "https://launchpad.example.com/", token: "lp_ca_secret123" });
 
@@ -117,5 +117,30 @@ describe("Rancher prerequisite", () => {
     expect(rancherPrerequisite("central")).toContain("under the same name");
     expect(rancherPrerequisite("standalone")).not.toContain("under the same name");
     expect(rancherPrerequisite("standalone")).toContain("fleet-local");
+  });
+});
+
+describe("private CA in the agent manifest", () => {
+  const cert = "-----BEGIN CERTIFICATE-----\r\nMIIBszCCAVmgAwIBAgIUExample0000000000000000000000000wCgYIKoZIzj0E\r\nAwIwFzEVMBMGA1UEAwwMRXhhbXBsZSBSb290MB4XDTI2MTIwOTAwMDAwMFo=  \r\n-----END CERTIFICATE-----\r\n";
+
+  it("finds certificates in pasted text and ignores the rest", () => {
+    expect(pemCertificates("Example Root\n" + cert + "\n" + cert)).toHaveLength(2);
+    expect(pemCertificates("not a cert")).toEqual([]);
+    expect(pemCertificates("-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----")).toEqual([]);
+  });
+
+  it("adds the launchpad-ca ConfigMap only when a CA is given", () => {
+    const base = { cluster: "home-a", apiUrl: "https://launchpad.example.internal", token: "lp_ca_x" };
+    expect(agentManifest(base)).not.toContain("kind: ConfigMap");
+    const out = agentManifest({ ...base, caPem: cert });
+    expect(out).toContain("kind: ConfigMap\nmetadata:\n  name: launchpad-ca\n  namespace: launchpad-system\ndata:\n  ca.crt: |\n    -----BEGIN CERTIFICATE-----\n");
+    expect(out).not.toContain("\r");
+    expect(out).toContain("    -----END CERTIFICATE-----\n---\n");
+    // The Deployment mounts it.
+    expect(out).toMatch(/name: ca\n\s+configMap:\n\s+name: launchpad-ca\n\s+optional: true/);
+  });
+
+  it("refuses a CA with no certificate", () => {
+    expect(() => caConfigMap("hello")).toThrow(/no PEM certificate/);
   });
 });

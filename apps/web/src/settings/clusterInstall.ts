@@ -206,16 +206,40 @@ export const AGENT_IMAGE = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]+)?(\/[a-z0-9.
  * its token secret, and its Deployment pointed at this cluster and Launchpad.
  * Built from deploy/cluster-agent so the wizard and the docs never drift.
  */
-export function agentManifest(input: { cluster: string; apiUrl: string; token: string; image?: string }): string {
+export function agentManifest(input: { cluster: string; apiUrl: string; token: string; image?: string; caPem?: string }): string {
+  const ca = input.caPem?.trim() ? [caConfigMap(input.caPem), "---"] : [];
   return [
     `# Launchpad cluster agent for ${input.cluster}. Contains a secret: delete this file after applying.`,
     rbacYaml.trim(),
     "---",
     agentSecret(input.token),
     "---",
+    ...ca,
     agentDeployment(agentYaml, input).trim(),
     "",
   ].join("\n");
+}
+
+const PEM_CERT = /-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+/=\n]+\n-----END CERTIFICATE-----/g;
+
+/**
+ * The PEM certificates in pasted text, normalized, or an empty list when it
+ * holds none. Anything around the certificates (titles, keys) is dropped.
+ */
+export function pemCertificates(text: string): string[] {
+  const clean = lf(text)
+    .split("\n")
+    .map((line) => line.trim())
+    .join("\n");
+  return clean.match(PEM_CERT) ?? [];
+}
+
+/** ConfigMap launchpad-ca, which the agent mounts at /etc/launchpad/ca. */
+export function caConfigMap(pem: string): string {
+  const certs = pemCertificates(pem);
+  if (certs.length === 0) throw new Error("the private CA holds no PEM certificate");
+  const body = certs.join("\n").split("\n").map((line) => `    ${line}`);
+  return ["apiVersion: v1", "kind: ConfigMap", "metadata:", "  name: launchpad-ca", "  namespace: launchpad-system", "data:", "  ca.crt: |", ...body].join("\n");
 }
 
 function agentSecret(token: string): string {

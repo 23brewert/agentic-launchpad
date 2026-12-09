@@ -6,6 +6,7 @@
 //
 //	LAUNCHPAD_CLUSTER_NAME      required; the cluster's name in Launchpad and Fleet
 //	LAUNCHPAD_API_URL           control plane base URL; when unset, reports are logged only
+//	LAUNCHPAD_CA_DIR            extra PEM CA certificates to trust for LAUNCHPAD_API_URL (default /etc/launchpad/ca)
 //	LAUNCHPAD_AGENT_TOKEN_FILE  file holding the agent's bearer token
 //	LAUNCHPAD_SYNC_INTERVAL     time between syncs, default 30s
 //	KUBECONFIG                  only when running outside the cluster
@@ -130,7 +131,14 @@ func run(log *slog.Logger, once, printJSON bool) error {
 
 	var sender *report.Client
 	if base := os.Getenv("LAUNCHPAD_API_URL"); base != "" {
-		sender = &report.Client{BaseURL: base, Cluster: cluster}
+		httpClient, caFiles, err := report.HTTPClient(envOr("LAUNCHPAD_CA_DIR", report.DefaultCADir))
+		if err != nil {
+			return err
+		}
+		if len(caFiles) > 0 {
+			log.Info("trusting extra CA certificates", "files", caFiles)
+		}
+		sender = &report.Client{BaseURL: base, Cluster: cluster, HTTP: httpClient}
 		if file := os.Getenv("LAUNCHPAD_AGENT_TOKEN_FILE"); file != "" {
 			sender.Token = func() (string, error) {
 				b, err := os.ReadFile(file)

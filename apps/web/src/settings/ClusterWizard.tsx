@@ -9,6 +9,7 @@ import { FLEET_MODES, RootGitRepo } from "./FleetPanel.js";
 import {
   AGENT_IMAGE,
   agentManifest,
+  pemCertificates,
   DEFAULT_AGENT_IMAGE,
   RANCHER_IMPORT,
   rancherPrerequisite,
@@ -82,6 +83,7 @@ export function ClusterWizard() {
   const [agentImage, setAgentImage] = useState(DEFAULT_AGENT_IMAGE);
   const [fleetMode, setFleetMode] = useState<FleetMode>("central");
   const [fleetName, setFleetName] = useState("");
+  const [caPem, setCaPem] = useState("");
   const [rootGitRepo, setRootGitRepo] = useState<string | undefined>();
   const [values, setValues] = useState<Record<string, string>>({});
   const [registered, setRegistered] = useState<{ cluster: string; manifest: string } | undefined>();
@@ -133,7 +135,7 @@ export function ClusterWizard() {
       );
       setRegistered({
         cluster: result.cluster.name,
-        manifest: agentManifest({ cluster: result.cluster.name, apiUrl: apiUrl.trim(), token: result.token, image: agentImage }),
+        manifest: agentManifest({ cluster: result.cluster.name, apiUrl: apiUrl.trim(), token: result.token, image: agentImage, caPem }),
       });
     } catch (e) {
       setError(describeError(e));
@@ -142,7 +144,9 @@ export function ClusterWizard() {
     }
   }
 
-  const detailsValid = CLUSTER_NAME.test(name.trim()) && baseDomain.trim().length > 0 && /^https?:\/\/\S+$/.test(apiUrl.trim()) && AGENT_IMAGE.test(agentImage.trim());
+  const caCount = pemCertificates(caPem).length;
+  const caValid = caPem.trim() === "" || caCount > 0;
+  const detailsValid = CLUSTER_NAME.test(name.trim()) && baseDomain.trim().length > 0 && /^https?:\/\/\S+$/.test(apiUrl.trim()) && AGENT_IMAGE.test(agentImage.trim()) && caValid;
   const state = status ? clusterState(status) : undefined;
 
   return (
@@ -244,6 +248,23 @@ export function ClusterWizard() {
           >
             <input id="w-image" className="mono" required value={agentImage} onChange={(e) => setAgentImage(e.target.value)} />
             {!AGENT_IMAGE.test(agentImage.trim()) && <span className="field-hint error-text">Use a full image reference: registry/path:tag.</span>}
+          </Field>
+          <Field
+            label="Private CA (optional)"
+            htmlFor="w-ca"
+            hint="Paste the PEM certificate of the CA that issued the Launchpad URL's certificate, when it is not publicly trusted. The manifest adds it as the launchpad-ca ConfigMap."
+          >
+            <textarea
+              id="w-ca"
+              className="input mono"
+              rows={4}
+              spellCheck={false}
+              placeholder="-----BEGIN CERTIFICATE-----"
+              value={caPem}
+              onChange={(e) => setCaPem(e.target.value)}
+            />
+            {!caValid && <span className="field-hint error-text">This holds no PEM certificate. Paste the text from -----BEGIN CERTIFICATE----- to -----END CERTIFICATE-----.</span>}
+            {caValid && caCount > 1 && <span className="field-hint">{caCount} certificates.</span>}
           </Field>
           <Actions
             back={() => setStep(0)}

@@ -215,6 +215,16 @@ need nothing beyond this guide.
 
 ### Unreleased
 
+- **Cluster agent trusts a private CA.** When Launchpad is served with a
+  certificate from an internal CA, the agent failed every report with
+  `x509: certificate signed by unknown authority`. The agent now trusts PEM
+  certificates in `/etc/launchpad/ca` (env `LAUNCHPAD_CA_DIR`) on top of the
+  system roots, and the agent manifest mounts the optional ConfigMap
+  `launchpad-ca` there. Re-apply the agent manifest (or add the volume), then
+  create the ConfigMap in `launchpad-system`; the add-cluster wizard can
+  include it. If you set `SSL_CERT_DIR=/etc/ssl/certs:/etc/launchpad/ca` as a
+  workaround, it keeps working and can be removed. See
+  [deploy.md](deploy.md#private-ca-for-the-cluster-agent).
 - **Security hardening, on by default.** API responses now send security
   headers (CSP, frame denial, HSTS when `auth.cookieSecure` is true). Browser
   writes from another site are refused. Each person gets an API limit of 600

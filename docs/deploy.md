@@ -132,6 +132,7 @@ folder, workspace and credentials secret.
 | `LAUNCHPAD_API_URL` | Control plane base URL. When unset the agent only logs. |
 | `LAUNCHPAD_AGENT_TOKEN_FILE` | File with the agent's bearer token, re-read on every sync. |
 | `LAUNCHPAD_SYNC_INTERVAL` | Time between syncs, default `30s`. |
+| `LAUNCHPAD_CA_DIR` | Extra PEM CA certificates trusted for `LAUNCHPAD_API_URL`, default `/etc/launchpad/ca`. |
 
 `cluster-agent --once --print` runs one sync and prints the report.
 
@@ -139,6 +140,25 @@ Optionally the agent also reports inbound traffic, Tetragon runtime findings
 and Hubble policy drops per environment, and each service's `runningSince`.
 See [runtime.md](runtime.md) for the `LAUNCHPAD_TRAFFIC_*`,
 `LAUNCHPAD_RUNTIME_*` and `LAUNCHPAD_PROMETHEUS_*` variables.
+
+### Private CA for the cluster agent
+
+When Launchpad is served with a certificate from an internal CA, the agent
+needs that CA or every report fails with `x509: certificate signed by unknown
+authority`. The agent trusts every PEM certificate in `/etc/launchpad/ca` on
+top of the system roots, and its manifest mounts the optional ConfigMap
+`launchpad-ca` there. Paste the CA into the wizard's **Private CA** field to
+include the ConfigMap in the manifest, or create it yourself:
+
+```sh
+kubectl -n launchpad-system create configmap launchpad-ca --from-file=ca.crt=ca.crt
+kubectl -n launchpad-system rollout restart deployment/cluster-agent
+```
+
+With trust-manager, a Bundle that targets ConfigMap `launchpad-ca` in
+`launchpad-system` works the same way. The agent logs `trusting extra CA
+certificates` with the file names it loaded, and refuses to start if a file in
+the folder holds no certificate.
 
 ## Registering a cluster
 
