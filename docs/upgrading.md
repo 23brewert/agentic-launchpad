@@ -216,6 +216,17 @@ need nothing beyond this guide.
 
 ### Unreleased
 
+- **Moving off `image.tag: main`.** The chart now refuses `main` and
+  `latest` (`image tag "main" for gate-worker is not a version`). Set
+  `image.tag` to a main build such as `0.1.0-main.42` (the Images workflow
+  summary lists them), or run `deploy/helm/update-launchpad.sh`, which picks
+  the newest main build, checks that every image has it and upgrades. Leaving
+  `image.tag` empty uses the chart's appVersion, which from a git checkout is
+  the next release (`0.1.0`) and has no images until that release is cut; the
+  chart published with each main build (`oci://ghcr.io/23brewert/agentic-launchpad/charts/launchpad`,
+  version `X.Y.Z-main.N`) defaults to its own images instead. Per-component
+  `<component>.image.tag` values set to `main` need the same change.
+
 - **Catalog services work without setup.** Redis dependencies used to fail
   with `render_failed` unless the chart's `catalogImages` named an image, and
   allowing `docker.io/library/redis` in the image allowlist did not help (the

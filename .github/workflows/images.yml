@@ -7,7 +7,8 @@ name: Images
 # - Pull requests build every image for linux/amd64 without pushing.
 # - Pushes to main publish a version tag X.Y.Z-main.<run number> (X.Y.Z from
 #   package.json), plus the moving :main and :sha-<commit> tags. Install and
-#   deploy by the version tag: every build has one.
+#   deploy by the version tag: every build has one. The main-chart job also
+#   publishes the chart as X.Y.Z-main.<run>, defaulting to those images.
 # - The Release workflow calls this one with the new tag (vX.Y.Z, vX.Y.Z-rc.N or
 #   vX.Y.Z-preview.N) and publishes X.Y.Z (plus X.Y and :latest for stable
 #   releases).
@@ -208,4 +209,69 @@ jobs:
             echo
             echo "Tags:"
             echo "$TAGS" | sed 's/^/- /'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Builds from main also publish the chart, versioned like the images
+  # (X.Y.Z-main.<run>), so its default image tag is exactly this build:
+  #   helm upgrade launchpad oci://ghcr.io/<owner>/<repo>/charts/launchpad --version 0.1.0-main.42
+  # Releases publish theirs from the Release workflow.
+  main-chart:
+    needs: publish
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write # push to ghcr.io
+      id-token: write # keyless signing and attestations
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Package
+        id: package
+        env:
+          RUN: ${{ github.run_number }}
+        run: |
+          VERSION="$(node -p "require('./package.json').version")-main.$RUN"
+          helm package deploy/helm/launchpad --version "$VERSION" --app-version "$VERSION" --destination "$RUNNER_TEMP"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "file=$RUNNER_TEMP/launchpad-$VERSION.tgz" >> "$GITHUB_OUTPUT"
+          echo "repo=oci://ghcr.io/${GITHUB_REPOSITORY,,}/charts" >> "$GITHUB_OUTPUT"
+          echo "name=ghcr.io/${GITHUB_REPOSITORY,,}/charts/launchpad" >> "$GITHUB_OUTPUT"
+      - name: Push
+        id: push
+        env:
+          FILE: ${{ steps.package.outputs.file }}
+          REPO: ${{ steps.package.outputs.repo }}
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          helm push "$FILE" "$REPO" 2>&1 | tee "$RUNNER_TEMP/push.log"
+          DIGEST=$(sed -n 's/^Digest: *\(sha256:[0-9a-f]*\).*/\1/p' "$RUNNER_TEMP/push.log" | head -1)
+          test -n "$DIGEST"
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+      - name: Sign
+        env:
+          REF: ${{ steps.package.outputs.name }}@${{ steps.push.outputs.digest }}
+        run: cosign sign --yes "$REF"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.package.outputs.name }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      - name: Summary
+        env:
+          VERSION: ${{ steps.package.outputs.version }}
+          REPO: ${{ steps.package.outputs.repo }}
+        run: |
+          {
+            echo "### Chart $VERSION"
+            echo
+            echo "\`helm upgrade --install launchpad $REPO/launchpad --version $VERSION -n launchpad -f values.yaml\`"
           } >> "$GITHUB_STEP_SUMMARY"

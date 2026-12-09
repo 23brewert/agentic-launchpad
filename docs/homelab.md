@@ -355,6 +355,32 @@ Then ask for something like: *"Onboard this repo to Launchpad as project
 deploys. Fleet applies the commit within a minute or so, and the app answers at
 `https://<service>-hello-dev.apps.example.internal`.
 
+## Upgrading
+
+Launchpad installs and upgrades by version, never by `main` or `latest`. Until
+the first release, every build from main has a version such as
+`0.1.0-main.42`, listed in the Images workflow summary and on each package
+page. Back up the database, then from your checkout:
+
+```sh
+VALUES=homelab-values.yaml deploy/helm/update-launchpad.sh               # newest main build
+VALUES=homelab-values.yaml deploy/helm/update-launchpad.sh 0.1.0-main.42 # or a specific one
+```
+
+The script pulls the checkout, checks that every Launchpad image has that
+version, runs `helm upgrade` with `image.tag` set to it and waits for the API.
+Each main build also publishes the chart under the same version, so without a
+checkout:
+
+```sh
+helm upgrade launchpad oci://ghcr.io/23brewert/agentic-launchpad/charts/launchpad \
+  --version 0.1.0-main.42 -n launchpad -f homelab-values.yaml
+```
+
+That chart defaults to its own build's images, so `image.tag` can come out of
+your values. Then upgrade the cluster agents (Admin > Clusters shows which are
+behind). [upgrading.md](upgrading.md) has the full procedure and rollback.
+
 ## When something is stuck
 
 | Symptom | Look at |
