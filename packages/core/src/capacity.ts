@@ -134,6 +134,7 @@ export const ALERT_METRICS = {
   componentNotReady: { key: "component.not_ready_minutes", label: "Component not ready", category: "component", level: "cluster", unit: "minutes", direction: "above" },
   componentVersion: { key: "component.version", label: "Component older than supported", category: "component", level: "cluster", unit: "flag", direction: "above" },
   envPendingPods: { key: "environment.pending_pods", label: "Environment pods pending", category: "environment", level: "environment", unit: "count", direction: "above" },
+  envSecretsMissing: { key: "environment.secrets_missing", label: "Secret values missing from the store", category: "environment", level: "environment", unit: "count", direction: "above" },
 } as const satisfies Record<string, MetricDefinition>;
 
 export const METRIC_BY_KEY: Record<string, MetricDefinition> = Object.fromEntries(
@@ -191,6 +192,7 @@ export const RECOMMENDED_ALERT_THRESHOLDS: AlertThresholdLayer = {
   [ALERT_METRICS.componentNotReady.key]: t(5, 15, 0),
   [ALERT_METRICS.componentVersion.key]: t(1, null, 0),
   [ALERT_METRICS.envPendingPods.key]: t(1, 3, 10),
+  [ALERT_METRICS.envSecretsMissing.key]: t(1, null, 5),
 };
 
 export type AlertLayerScope = "company" | "cluster" | "org_unit" | "project";
@@ -363,6 +365,31 @@ export function observeCapacity(capacity: CapacitySnapshot): Observation[] {
 }
 
 /** Quota hard of awake environments over allocatable, the worse of CPU and memory, in percent. */
+/**
+ * Environments whose declared secrets do not sync, usually because the value
+ * is missing from the store. The owner hears about it through the project's
+ * alert routes.
+ */
+export function observeSecrets(envs: { namespace: string; secrets?: { name: string; ready: boolean; reason?: string; message?: string }[] }[]): Observation[] {
+  return envs.flatMap((env) => {
+    const failing = (env.secrets ?? []).filter((s) => !s.ready);
+    return [
+      {
+        category: "environment" as const,
+        subject: `secrets:${env.namespace}`,
+        namespace: env.namespace,
+        metric: ALERT_METRICS.envSecretsMissing.key,
+        value: failing.length,
+        ...(failing.length === 0 ? { healthy: true } : {}),
+        message: failing.length
+          ? `${env.namespace} is waiting for secret values: ${failing.map((s) => s.name).join(", ")}${failing[0]?.message ? ` (${failing[0].message})` : ""}`
+          : `${env.namespace} has every secret value`,
+        action: "Put the missing values in the secret store under the environment's key prefix; they sync within the store's refresh interval",
+      },
+    ];
+  });
+}
+
 export function quotaOvercommit(capacity: CapacitySnapshot): number | undefined {
   const sum = (res: string) => capacity.quota.reduce((s, q) => s + (q.hard[res] ?? 0), 0);
   const values: number[] = [];

@@ -6,14 +6,17 @@ import {
   CreateOrgUnitInput,
   CreateProjectInput,
   DEFAULT_BRANDING,
+  HUMAN_ONLY_ACTIONS,
 } from "@launchpad/core";
 import {
   type Actor,
+  type AuditRepository,
   type CapacityRepository,
   type ClusterRepository,
   type DeployRepository,
   DomainError,
   type GatesRepository,
+  type GuardrailsRepository,
   type LifecycleRepository,
   type SecretStoreRepository,
   type OAuthRepository,
@@ -42,6 +45,9 @@ import type { RenderContext } from "@launchpad/deploy";
 import { effectiveBranding, registerSettingsRoutes } from "./settings-routes.js";
 import type { z } from "zod";
 import { type CostOptions, registerCostRoutes } from "./costs/routes.js";
+import { agentPolicySource, deployLimiter, registerAgentGuard } from "./security/guardrails.js";
+import { registerHardening } from "./security/hardening.js";
+import { registerSecurityRoutes } from "./security/routes.js";
 import { effectiveUpgradePolicy, registerUpgradePolicyRoutes, renovateConfigResponse } from "./upgrade-policy-routes.js";
 
 export interface AppOptions {
@@ -86,6 +92,12 @@ export interface AppOptions {
   capacity?: CapacityRepository;
   /** Delivers alerts to notification channels; needed for channel test sends. */
   alertSender?: Sender;
+  /** Audit export, chain check, and a record of every agent call. */
+  audit?: AuditRepository;
+  /** Agent approvals, the agent policy and environment inputs. Needs audit too. */
+  guardrails?: GuardrailsRepository;
+  /** API requests per minute per user (or address before sign-in). 0 turns it off. Default 600. */
+  rateLimitPerMinute?: number;
 }
 
 /** The effective upgrade policy per project, for the gate service. */
@@ -95,12 +107,14 @@ export function upgradePolicySource(policies: UpgradePolicyRepository) {
 
 function actorOf(request: FastifyRequest): Actor {
   // The auth hook has already rejected requests without a principal.
-  return { type: "user", id: request.principal!.email };
+  const p = request.principal!;
+  return { type: p.via === "agent" ? "agent" : "user", id: p.email };
 }
 
-const STATUS = { not_found: 404, conflict: 409, invalid: 400 } as const;
+const STATUS = { not_found: 404, conflict: 409, invalid: 400, forbidden: 403 } as const;
 
 class ForbiddenError extends Error {}
+class HumanOnlyError extends Error {}
 
 function parse<T extends z.ZodTypeAny>(schema: T, body: unknown, reply: FastifyReply): z.infer<T> | undefined {
   const parsed = schema.safeParse(body);
@@ -119,6 +133,11 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   /** Checks the signed-in user's roles; denials are audited and return 403. */
   async function authorize(request: FastifyRequest, action: Action, resource: Resource): Promise<void> {
     const principal = request.principal!;
+    // Some actions need a person even when the user's roles allow them.
+    if (principal.via === "agent" && HUMAN_ONLY_ACTIONS.includes(action)) {
+      await rbac.auditDenied(actorOf(request), action, resource);
+      throw new HumanOnlyError(action);
+    }
     if (await rbac.can({ userId: principal.userId, groups: principal.groups }, action, resource)) return;
     await rbac.auditDenied(actorOf(request), action, resource);
     throw new ForbiddenError(action);
@@ -135,6 +154,13 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   });
 
   app.setErrorHandler((error, _request, reply) => {
+    if (error instanceof HumanOnlyError) {
+      return reply.code(403).send({
+        error: "human_only",
+        action: error.message,
+        message: `Only a person can do ${error.message}, in the portal. Ask the user to do it there.`,
+      });
+    }
     if (error instanceof ForbiddenError) {
       return reply.code(403).send({ error: "forbidden", action: error.message });
     }
@@ -156,6 +182,13 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     publicPaths: ["/api/v1/branding"],
     publicPatterns: [AGENT_STATUS_PATH],
   });
+  registerHardening(app, {
+    appUrl: options.auth.appUrl,
+    hsts: options.auth.cookieSecure,
+    ratePerMinute: options.rateLimitPerMinute ?? 600,
+  });
+  const agentPolicy = agentPolicySource(options.settings);
+  if (options.audit) registerAgentGuard(app, { policy: agentPolicy, audit: options.audit });
   await registerOAuthServer(app, {
     oauthRepo: options.oauthRepo,
     authRepo: options.auth.authRepo,
@@ -265,7 +298,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     }),
   });
   const capacityDeps = options.capacity ? { capacity: options.capacity, settings: options.settings } : {};
-  registerClusterRoutes(app, { repo, clusters: options.clusters, authorize, can, actorOf, ...capacityDeps });
+  const guardrailDeps = options.guardrails ? { guardrails: options.guardrails } : {};
+  registerClusterRoutes(app, { repo, clusters: options.clusters, authorize, can, actorOf, ...capacityDeps, ...guardrailDeps });
   if (options.capacity) {
     registerCapacityRoutes(app, {
       repo,
@@ -284,7 +318,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       ...(options.catalogImages ? { catalogImages: options.catalogImages } : {}),
     });
   }
-  registerDeployRoutes(app, {
+  const runDeploy = registerDeployRoutes(app, {
     repo,
     clusters: options.clusters,
     deploys: options.deploys,
@@ -294,10 +328,28 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     ...(options.secretStores ? { secretStores: options.secretStores } : {}),
     ...(options.secretsNamespace ? { secretsNamespace: options.secretsNamespace } : {}),
     ...capacityDeps,
+    ...guardrailDeps,
+    agentPolicy,
+    agentDeployLimit: deployLimiter(),
+    appUrl: options.auth.appUrl,
     authorize,
     can,
     actorOf,
   });
+  if (options.audit && options.guardrails) {
+    registerSecurityRoutes(app, {
+      repo,
+      rbac,
+      audit: options.audit,
+      guardrails: options.guardrails,
+      settings: options.settings,
+      oauthRepo: options.oauthRepo,
+      policy: agentPolicy,
+      runDeploy,
+      authorize,
+      actorOf,
+    });
+  }
   registerSettingsRoutes(app, { repo, settings: options.settings, envBranding: branding, authorize, actorOf });
   if (options.costs) registerCostRoutes(app, { repo, rbac, costs: options.costs, authorize, actorOf });
   if (options.lifecycle) {

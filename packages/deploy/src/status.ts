@@ -119,6 +119,21 @@ export const EnvironmentStatus = z.object({
   services: z.array(ServiceStatus),
   dependencies: z.array(DependencyStatus),
   /**
+   * Sync state of each declared secret (its ExternalSecret). A secret that is
+   * not ready usually means the value is missing from the store.
+   */
+  secrets: z
+    .array(
+      z.object({
+        name: z.string().min(1).max(253),
+        ready: z.boolean(),
+        reason: z.string().max(100).optional(),
+        message: z.string().max(1000).optional(),
+      }),
+    )
+    .max(200)
+    .optional(),
+  /**
    * Inbound traffic, when the agent can see it (Hubble flows or ingress
    * metrics). Absent means unknown, never "no traffic": idle teardown only
    * acts on environments that report it.

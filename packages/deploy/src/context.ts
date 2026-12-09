@@ -86,6 +86,8 @@ export interface RenderContext {
    * admins connected; launchpad.yaml can only name them.
    */
   secretStores?: Record<string, ResolvedSecretStore>;
+  /** Values people set for this environment's inputs, by input name. */
+  inputs?: Record<string, string>;
 }
 
 export interface ResolvedSecretStore {

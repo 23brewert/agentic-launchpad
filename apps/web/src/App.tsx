@@ -28,6 +28,10 @@ import { AlertSettingsPage } from "./capacity/AlertSettingsPage.js";
 import { ClusterDetailPage } from "./capacity/ClusterDetailPage.js";
 import { NotificationsPage } from "./capacity/NotificationsPage.js";
 import { canReadClusters } from "./capacity/capacity.js";
+import { AgentPolicyPage } from "./agents/AgentPolicyPage.js";
+import { ApprovalDetailPage, ApprovalsPage } from "./agents/ApprovalsPage.js";
+import { AuditPage } from "./audit/AuditPage.js";
+import { canManageAgents, canReadAudit } from "./lib/model.js";
 
 type Session = { kind: "loading" } | { kind: "signed-out" } | { kind: "unreachable" } | { kind: "signed-in"; session: PortalSession };
 
@@ -53,6 +57,10 @@ interface NavItem {
   adminOnly?: boolean;
   /** Shown to platform admins, security admins and cluster viewers. */
   clusterReaders?: boolean;
+  /** Shown to platform and security admins. */
+  agentManagers?: boolean;
+  /** Shown to people who can read the audit log. */
+  auditReaders?: boolean;
 }
 
 const NAV: { head: string; items: NavItem[] }[] = [
@@ -61,6 +69,7 @@ const NAV: { head: string; items: NavItem[] }[] = [
     items: [
       { path: "/projects", label: "Projects", prefix: true },
       { path: "/connect", label: "Connect an agent" },
+      { path: "/approvals", label: "Approvals", prefix: true },
       { path: "/alerts", label: "Alerts", prefix: true },
     ],
   },
@@ -70,6 +79,7 @@ const NAV: { head: string; items: NavItem[] }[] = [
       { path: "/organization", label: "Organization" },
       { path: "/spend", label: "Spend" },
       { path: "/access", label: "Access", adminOnly: true },
+      { path: "/audit", label: "Audit log", auditReaders: true },
     ],
   },
   {
@@ -81,6 +91,7 @@ const NAV: { head: string; items: NavItem[] }[] = [
       { path: "/admin/images", label: "Images and mirrors" },
       { path: "/admin/secrets", label: "Secret stores" },
       { path: "/admin/upgrade-policy", label: "Upgrade policy" },
+      { path: "/admin/agents", label: "AI agents", agentManagers: true },
       { path: "/admin/teardown", label: "Auto-teardown", adminOnly: true },
       { path: "/admin/branding", label: "Branding", adminOnly: true },
     ],
@@ -109,6 +120,11 @@ function Page({ path, session, onBrandingChanged }: { path: string; session: Por
   if (path === "/connect") return <ConnectPage />;
   if (path === "/approve-agent") return <ApprovePage me={session.me} />;
   if (path === "/organization") return <OrgPage />;
+  if (path === "/approvals") return <ApprovalsPage />;
+  const approval = /^\/approvals\/([0-9a-f-]{36})$/i.exec(path);
+  if (approval) return <ApprovalDetailPage key={approval[1]} id={approval[1]!} />;
+  if (path === "/audit") return <AuditPage />;
+  if (path === "/admin/agents" && canManageAgents(session.bindings)) return <AgentPolicyPage />;
   if (path === "/spend") return <SpendPage />;
   if (path === "/access" && session.isPlatformAdmin) return <AccessPage />;
   const clusterReader = canReadClusters(session.bindings);
@@ -135,7 +151,7 @@ function Page({ path, session, onBrandingChanged }: { path: string; session: Por
   );
 }
 
-function Sidebar(props: { branding: Branding; theme: Theme; session: PortalSession; path: string }) {
+function Sidebar(props: { branding: Branding; theme: Theme; session: PortalSession; path: string; onSignOutEverywhere: () => void }) {
   const { session, path } = props;
   const [showId, setShowId] = useState(false);
   return (
@@ -146,7 +162,11 @@ function Sidebar(props: { branding: Branding; theme: Theme; session: PortalSessi
       </div>
       {NAV.map((section) => {
         const items = section.items.filter(
-          (item) => (!item.adminOnly || session.isPlatformAdmin) && (!item.clusterReaders || canReadClusters(session.bindings)),
+          (item) =>
+            (!item.adminOnly || session.isPlatformAdmin) &&
+            (!item.clusterReaders || canReadClusters(session.bindings)) &&
+            (!item.agentManagers || canManageAgents(session.bindings)) &&
+            (!item.auditReaders || canReadAudit(session.bindings)),
         );
         if (items.length === 0) return null;
         return (
@@ -171,6 +191,9 @@ function Sidebar(props: { branding: Branding; theme: Theme; session: PortalSessi
             {showId ? "Hide user id" : "Show user id"}
           </button>
           {showId && <code className="user-id">{session.me.userId}</code>}
+          <button type="button" className="link-button hint" onClick={props.onSignOutEverywhere}>
+            Sign out everywhere
+          </button>
         </div>
       </div>
     </nav>
@@ -207,6 +230,9 @@ export function App() {
   function signOut() {
     void api.logout().finally(() => setSession({ kind: "signed-out" }));
   }
+  function signOutEverywhere() {
+    void api.logoutEverywhere().finally(() => setSession({ kind: "signed-out" }));
+  }
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
@@ -224,7 +250,7 @@ export function App() {
     return (
       <SessionContext.Provider value={session.session}>
         <div className="portal">
-          <Sidebar branding={branding} theme={theme} session={session.session} path={path} />
+          <Sidebar branding={branding} theme={theme} session={session.session} path={path} onSignOutEverywhere={signOutEverywhere} />
           <div className="portal-body">
             <header className="topbar">
               {session.session.bindings.length === 0 && (

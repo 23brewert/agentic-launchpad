@@ -37,6 +37,10 @@ func TestReportJSONFixture(t *testing.T) {
 			}},
 			Dependencies: []Dependency{{Name: "db", Kind: "postgres", Ready: true, Message: "Cluster in healthy state"}},
 			Traffic:      &lpruntime.Traffic{Source: "hubble", LastRequestAt: at("2026-12-08T03:58:00Z"), Requests24h: &n},
+			Secrets: []SecretStatus{
+				{Name: "db-credentials", Ready: true, Reason: "SecretSynced"},
+				{Name: "stripe", Ready: false, Reason: "SecretSyncedError", Message: "key shop/stage/stripe not found"},
+			},
 			Runtime: &lpruntime.Runtime{
 				WindowHours: 24,
 				Findings: &lpruntime.Findings{

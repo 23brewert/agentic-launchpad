@@ -2,7 +2,7 @@ import { CreateCostCenterInput, CreateOrgUnitInput, CreateProjectInput } from "@
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { type ApiClient, type ApiResult, describeApiError } from "./api-client.js";
+import { type ApiClient, type ApiResult, describeApiError, toolContext } from "./api-client.js";
 import type { Skill } from "./skills.js";
 
 const INSTRUCTIONS = `Agentic Launchpad builds, checks and deploys apps inside your organization's policies.
@@ -32,6 +32,10 @@ Typical flow:
    Call list_secret_stores, declare each one under secrets in launchpad.yaml with a store and key, read it
    with secretEnv, and ask the user to put the value in their secret manager at the key prefix shown.
    You never see or handle secret values.
+10. Some deploys wait for a person. A deploy answered with an approval (often prod) is held until someone approves
+   it in the portal; give the user the link and follow it with get_approval. A deploy refused with inputs_required
+   needs plain settings that only a person enters: show the user the list from get_environment_inputs and the
+   portal link. If Launchpad says agents are paused or an action is human-only, stop and tell the user.
 
 Never guess ids. Read them from the list tools. If a call is not allowed, tell the user which role they need instead of retrying.`;
 
@@ -58,6 +62,10 @@ const items = (body: unknown) => (body as { items: unknown[] }).items;
  */
 export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
   const server = new McpServer({ name: "agentic-launchpad", version: "0.1.0" }, { instructions: INSTRUCTIONS });
+  // Every tool runs with its name in context, so API calls carry it into the audit log.
+  const register = server.registerTool.bind(server);
+  server.registerTool = ((name: string, config: unknown, cb: (...args: unknown[]) => unknown) =>
+    register(name, config as never, ((...args: unknown[]) => toolContext.run(name, () => cb(...args))) as never)) as typeof server.registerTool;
   const byName = new Map(skills.map((skill) => [skill.name, skill]));
 
   server.registerTool(
@@ -396,7 +404,9 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
       description:
         "Deploys launchpad.yaml to one environment. Each service runs the newest image the gates admitted to that " +
         "environment, pinned by digest; the rendered manifests are committed to the GitOps repository and Fleet " +
-        "applies them. Promote an image to the environment first. Confirm with the user before deploying stage or prod.",
+        "applies them. Promote an image to the environment first. Confirm with the user before deploying stage or prod. " +
+        "Deploys to tiers in the agent policy (prod by default) are held for a person's approval: the answer then holds an " +
+        "approval id and link instead of a commit. Refused with inputs_required when a person must first set values the spec declares under inputs.",
       inputSchema: {
         projectId: PROJECT,
         tier: TIER,
@@ -406,6 +416,45 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
     },
     async ({ projectId, tier, spec }) =>
       fromApi(await api.post(`/api/v1/projects/${projectId}/environments/${tier}/deploy`, { spec })),
+  );
+
+  server.registerTool(
+    "get_approval",
+    {
+      title: "Get approval",
+      description:
+        "State of a request that waits for a person, such as a prod deploy: pending, approved, rejected, expired, " +
+        "executed or failed. Once approved, Launchpad runs the deploy itself; never send it again while it is pending.",
+      inputSchema: { approvalId: UUID.describe("Approval id from the deploy answer") },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ approvalId }) => fromApi(await api.get(`/api/v1/agent-approvals/${approvalId}`)),
+  );
+
+  server.registerTool(
+    "list_approvals",
+    {
+      title: "List approvals",
+      description: "Requests waiting for a person, in projects the user can read. Pass state to see past ones.",
+      inputSchema: {
+        state: z.enum(["pending", "approved", "rejected", "expired", "executed", "failed"]).optional().describe("Default: all"),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ state }) => fromApi(await api.get(`/api/v1/agent-approvals${state ? `?state=${state}` : ""}`), items),
+  );
+
+  server.registerTool(
+    "get_environment_inputs",
+    {
+      title: "Get environment inputs",
+      description:
+        "The inputs an environment's launchpad.yaml declared and whether a person has set each one. Only a person can " +
+        "set them, in the portal; show the user what is missing and why it is needed. Inputs are plain settings, never credentials.",
+      inputSchema: { projectId: PROJECT, tier: TIER },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ projectId, tier }) => fromApi(await api.get(`/api/v1/projects/${projectId}/environments/${tier}/inputs`), items),
   );
 
   const MONTH = z

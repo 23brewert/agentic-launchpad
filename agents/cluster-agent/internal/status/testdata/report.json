@@ -122,7 +122,20 @@
             "lastSeenAt": "2026-12-08T03:50:00Z"
           }
         ]
-      }
+      },
+      "secrets": [
+        {
+          "name": "db-credentials",
+          "ready": true,
+          "reason": "SecretSynced"
+        },
+        {
+          "name": "stripe",
+          "ready": false,
+          "reason": "SecretSyncedError",
+          "message": "key shop/stage/stripe not found"
+        }
+      ]
     }
   ],
   "capacity": {

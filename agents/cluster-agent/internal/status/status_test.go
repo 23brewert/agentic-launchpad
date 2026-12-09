@@ -62,6 +62,12 @@ func cr(apiVersion, kind, ns, name, dep string, status map[string]any) *unstruct
 func collector(objs []runtime.Object, crs ...*unstructured.Unstructured) *Collector {
 	dyn := dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), listKindsFor())
 	for _, obj := range crs {
+		if obj.GetKind() == "ExternalSecret" {
+			if _, err := dyn.Resource(externalSecretsGVR).Namespace(obj.GetNamespace()).Create(context.Background(), obj, metav1.CreateOptions{}); err != nil {
+				panic(err)
+			}
+			continue
+		}
 		for _, ck := range catalogKinds {
 			if ck.gvr.GroupVersion().String() == obj.GetAPIVersion() && strings.EqualFold(ck.gvr.Resource, resourceFor(obj.GetKind())) {
 				if _, err := dyn.Resource(ck.gvr).Namespace(obj.GetNamespace()).Create(context.Background(), obj, metav1.CreateOptions{}); err != nil {
@@ -106,6 +112,9 @@ func TestCollectReportsEachEnvironment(t *testing.T) {
 		cr("minio.min.io/v2", "Tenant", "shop-dev", "objects", "uploads.media", map[string]any{
 			"healthStatus": "green", "currentState": "Initialized",
 		}),
+		cr("external-secrets.io/v1", "ExternalSecret", "shop-prod", "stripe", "", map[string]any{
+			"conditions": []any{map[string]any{"type": "Ready", "status": "False", "reason": "SecretSyncedError", "message": "could not get secret data from provider: key shop/prod/stripe not found"}},
+		}),
 	)
 	report, err := c.Collect(context.Background(), "rke2-dev", "v0.1.0")
 	if err != nil {
@@ -113,6 +122,9 @@ func TestCollectReportsEachEnvironment(t *testing.T) {
 	}
 	if len(report.Environments) != 2 {
 		t.Fatalf("want 2 environments, got %d", len(report.Environments))
+	}
+	if s := report.Environments[1].Secrets; len(s) != 1 || s[0].Ready || s[0].Reason != "SecretSyncedError" {
+		t.Fatalf("prod secrets = %+v", s)
 	}
 	dev := report.Environments[0]
 	if dev.Namespace != "shop-dev" || dev.Phase != PhaseReady {

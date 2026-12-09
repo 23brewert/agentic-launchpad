@@ -31,11 +31,11 @@ export default defineConfig({
         },
         {
           label: "Operate",
-          items: [page("capacity"), page("runtime"), page("costs"), page("teardown"), page("rbac")],
+          items: [page("capacity"), page("runtime"), page("costs"), page("teardown"), page("rbac"), page("agents"), page("audit")],
         },
         {
           label: "Project",
-          items: [page("supply-chain"), page("release-process")],
+          items: [page("threat-model"), page("supply-chain"), page("release-process")],
         },
       ],
     }),

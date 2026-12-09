@@ -38,7 +38,7 @@ Call `check_compliance` with the projectId and the current Dockerfile(s), .docke
 | Compose redis container | `kind: redis` dependency |
 | Local disk uploads, S3, MinIO | `kind: bucket` dependency |
 | Procfile or extra command (worker, scheduler) | another service with the same image and its own `command` |
-| .env values | plain settings go in `env`; database and cache credentials come from catalog injection; every other secret is declared under `secrets` from a store in `list_secret_stores` and read with `secretEnv`, never Git |
+| .env values | plain settings go in `env`; settings that differ per environment and that only a person knows (a partner account id, a tenant URL) are declared under `inputs` and read with `inputEnv`, and a person fills them in; database and cache credentials come from catalog injection; every other secret is declared under `secrets` from a store in `list_secret_stores` and read with `secretEnv`, never Git |
 | Hard-coded database host or URL | read the injected variable, for example `DB_URL` |
 | Kubernetes or Helm manifests | not needed; the platform renders them from launchpad.yaml |
 

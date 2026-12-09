@@ -1465,6 +1465,27 @@ select.input {
   color: var(--lp-ok-fg);
 }
 
+.warn-text {
+  color: var(--lp-warn-fg);
+}
+
+/* Values a person must provide: inputs and secrets the cluster could not read. */
+.env-inputs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lp-space-2);
+  padding: var(--lp-space-3);
+  border: 1px solid var(--lp-bd);
+  border-left: 3px solid var(--lp-warn-fg);
+  border-radius: var(--lp-radius-input);
+  background: var(--lp-warn-bg);
+}
+
+.env-inputs .env-list {
+  border-top: 0;
+  padding-top: 0;
+}
+
 .error-text {
   color: var(--lp-error-fg);
 }
@@ -2063,4 +2084,15 @@ p.padded {
 
 .threshold-table input {
   width: 6rem;
+}
+
+/* Audit log: chain check and export side by side above the events. */
+.audit-tools {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: var(--lp-space-4);
+}
+
+.nowrap {
+  white-space: nowrap;
 }

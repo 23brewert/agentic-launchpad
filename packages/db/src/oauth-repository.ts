@@ -156,6 +156,14 @@ export function createOAuthRepository(db: Database) {
         .where(and(eq(oauthTokens.grantId, grantId), isNull(oauthTokens.revokedAt)));
     },
 
+    /** Revokes every agent grant and token, for an incident. Agents must be approved again. Returns the grants revoked. */
+    async revokeAllGrants(): Promise<number> {
+      const now = new Date();
+      const rows = await db.update(oauthGrants).set({ revokedAt: now }).where(isNull(oauthGrants.revokedAt)).returning({ id: oauthGrants.id });
+      await db.update(oauthTokens).set({ revokedAt: now }).where(isNull(oauthTokens.revokedAt));
+      return rows.length;
+    },
+
     /** Agents the user has approved and not revoked. */
     async listConnectedAgents(userId: string): Promise<ConnectedAgent[]> {
       return db

@@ -27,8 +27,26 @@ export const ACTIONS = [
   "cluster.read",
   "alert.manage",
   "alert.respond",
+  "agent.manage",
 ] as const;
 export type Action = (typeof ACTIONS)[number];
+
+/**
+ * Actions an agent never performs, whatever roles the person it acts for
+ * holds: approving, granting access, and changing guardrails stay with people.
+ */
+export const HUMAN_ONLY_ACTIONS: readonly Action[] = [
+  "promotion.approve",
+  "waiver.manage",
+  "role_binding.manage",
+  "agent.manage",
+  "threshold.manage",
+  "alert.manage",
+  "budget.manage",
+  "secret_store.manage",
+  "base_image.manage",
+  "cluster.manage",
+];
 
 export const PERMISSIONS: Record<Role, readonly Action[]> = {
   platform_admin: ACTIONS,
@@ -41,6 +59,7 @@ export const PERMISSIONS: Record<Role, readonly Action[]> = {
     "cost.read",
     "secret_store.manage",
     "cluster.read",
+    "agent.manage",
   ],
   org_unit_admin: [
     "org.manage",

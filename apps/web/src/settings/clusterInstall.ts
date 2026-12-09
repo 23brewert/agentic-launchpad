@@ -1,7 +1,15 @@
 // Install guide for the Launchpad cluster agent on each kind of cluster.
 // Checked against the GKE, EKS, AKS and RKE2 docs on 2026-12-08; recheck when a provider changes its tooling.
-import agentYaml from "../../../../deploy/cluster-agent/agent.yaml?raw";
-import rbacYaml from "../../../../deploy/cluster-agent/rbac.yaml?raw";
+import agentYamlRaw from "../../../../deploy/cluster-agent/agent.yaml?raw";
+import rbacYamlRaw from "../../../../deploy/cluster-agent/rbac.yaml?raw";
+
+/**
+ * A checkout with Windows line endings (git core.autocrlf) bakes CRLF into
+ * these files. JavaScript's `.` does not match `\r`, so normalize first.
+ */
+export const lf = (text: string) => text.replace(/\r\n?/g, "\n");
+const agentYaml = lf(agentYamlRaw);
+const rbacYaml = lf(rbacYamlRaw);
 
 export type ProviderId = "rke2" | "gke" | "eks" | "aks" | "other";
 
@@ -180,17 +188,31 @@ export function provider(id: ProviderId): Provider {
 
 const quote = (value: string) => JSON.stringify(value);
 
+/** The agent image in deploy/cluster-agent/agent.yaml, used when the wizard's image field is left as is. */
+export const DEFAULT_AGENT_IMAGE = /^\s+image: (\S+)$/m.exec(agentYaml)![1]!;
+
+/** An image reference the wizard accepts: registry/path[:tag][@sha256:digest], no spaces or quotes. */
+export const AGENT_IMAGE = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]+)?(\/[a-z0-9._-]+)+(:[\w][\w.-]{0,127})?(@sha256:[a-f0-9]{64})?$/;
+
 /**
  * The full install manifest: the agent's least-privilege RBAC and namespace,
  * its token secret, and its Deployment pointed at this cluster and Launchpad.
  * Built from deploy/cluster-agent so the wizard and the docs never drift.
  */
-export function agentManifest(input: { cluster: string; apiUrl: string; token: string }): string {
-  const deployment = agentYaml
-    .replace(/^#.*\n/gm, "")
-    .replace(/(name: LAUNCHPAD_CLUSTER_NAME\n\s+value: ).*/, `$1${quote(input.cluster)}`)
-    .replace(/(name: LAUNCHPAD_API_URL\n\s+value: ).*/, `$1${quote(input.apiUrl.replace(/\/+$/, ""))}`);
-  const secret = [
+export function agentManifest(input: { cluster: string; apiUrl: string; token: string; image?: string }): string {
+  return [
+    `# Launchpad cluster agent for ${input.cluster}. Contains a secret: delete this file after applying.`,
+    rbacYaml.trim(),
+    "---",
+    agentSecret(input.token),
+    "---",
+    agentDeployment(agentYaml, input).trim(),
+    "",
+  ].join("\n");
+}
+
+function agentSecret(token: string): string {
+  return [
     "apiVersion: v1",
     "kind: Secret",
     "metadata:",
@@ -198,9 +220,29 @@ export function agentManifest(input: { cluster: string; apiUrl: string; token: s
     "  namespace: launchpad-system",
     "type: Opaque",
     "stringData:",
-    `  token: ${quote(input.token)}`,
+    `  token: ${quote(token)}`,
   ].join("\n");
-  return [`# Launchpad cluster agent for ${input.cluster}. Contains a secret: delete this file after applying.`, rbacYaml.trim(), "---", secret, "---", deployment.trim(), ""].join("\n");
+}
+
+/**
+ * Fills the agent Deployment template with this cluster's values. Throws when
+ * a value could not be placed, so the wizard never hands out a manifest that
+ * silently points at the example cluster.
+ */
+export function agentDeployment(template: string, input: { cluster: string; apiUrl: string; image?: string }): string {
+  const image = input.image?.trim() || DEFAULT_AGENT_IMAGE;
+  const out = lf(template)
+    .replace(/^#.*\n/gm, "")
+    .replace(/^(\s+image: )\S+$/m, `$1${image}`)
+    .replace(/(name: LAUNCHPAD_CLUSTER_NAME\n\s+value: ).*/, `$1${quote(input.cluster)}`)
+    .replace(/(name: LAUNCHPAD_API_URL\n\s+value: ).*/, `$1${quote(input.apiUrl.replace(/\/+$/, ""))}`);
+  const missing = [
+    out.includes(`value: ${quote(input.cluster)}`) ? undefined : "cluster name",
+    /name: LAUNCHPAD_API_URL\n\s+value: "/.test(out) ? undefined : "Launchpad URL",
+    out.includes(`image: ${image}\n`) ? undefined : "agent image",
+  ].filter(Boolean);
+  if (missing.length) throw new Error(`could not set the ${missing.join(", ")} in the agent manifest`);
+  return out;
 }
 
 export function manifestFileName(cluster: string): string {

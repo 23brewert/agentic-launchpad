@@ -215,6 +215,41 @@ need nothing beyond this guide.
 
 ### Unreleased
 
+- **Security hardening, on by default.** API responses now send security
+  headers (CSP, frame denial, HSTS when `auth.cookieSecure` is true). Browser
+  writes from another site are refused. Each person gets an API limit of 600
+  requests a minute (`auth.rateLimitPerMinute`, env
+  `LAUNCHPAD_RATE_LIMIT_PER_MINUTE`, 0 turns it off), and sessions end after 60
+  idle minutes (`auth.sessionIdleMinutes`, env `LAUNCHPAD_SESSION_IDLE_MINUTES`,
+  0 turns it off). If scripts call the API with a session cookie from another
+  origin, move them to an agent token.
+- **AI agent guardrails, on by default.** Agent deploys to prod wait for a
+  person's approval, by default someone other than the user the agent acts
+  for; single-person installs should turn **Separate approver** off on the
+  Agents admin page. Agents are limited to 120 requests a minute and 30 deploys
+  an hour, and can no longer take human-only actions (role bindings,
+  thresholds, waivers, budgets, cluster admin and others) even when their
+  user's roles allow it. See [agents.md](agents.md).
+- New action `agent.manage`, held by platform and security admins.
+- The audit log is hash-chained from this release on (migration
+  `0015_enterprise_security`); older events show as `unchained` in
+  verification. `TRUNCATE` on `audit_events` is now refused. New export and
+  verify endpoints; see [audit.md](audit.md).
+- `launchpad.yaml` gains `inputs` and `services[].inputEnv` for values a
+  person sets per environment. Specs without them deploy as before.
+- The GitOps writer can sign in as a GitHub App instead of a token
+  (`gitops.githubApp.appId`, `.installationId` and `secrets.gitopsApp`; env
+  `LAUNCHPAD_GITOPS_APP_ID`, `LAUNCHPAD_GITOPS_APP_INSTALLATION_ID`,
+  `LAUNCHPAD_GITOPS_APP_PRIVATE_KEY_FILE`). Token installs keep working
+  unchanged. See [homelab.md](homelab.md#4-gitops-repository).
+- The cluster install wizard has an **Agent image** field for mirrors, and
+  fills its manifest correctly when the web image was built from a Windows
+  checkout. If an agent installed with the wizard never reports, check that
+  its `LAUNCHPAD_CLUSTER_NAME` is not `rke2-dev`.
+- **Reapply the cluster agent RBAC** if you have not since the capacity
+  release: the agent reads `externalsecrets` to report secrets waiting for
+  values. Older agents keep working; environments just do not show the
+  waiting state.
 - First published release line. The Helm chart is now published as an OCI
   chart; installs from a checkout can switch to
   `oci://ghcr.io/23brewert/agentic-launchpad/charts/launchpad`.

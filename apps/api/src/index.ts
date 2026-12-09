@@ -1,6 +1,7 @@
 import { brandingFromEnv } from "@launchpad/core";
 import {
   connect,
+  createAuditRepository,
   createAuthRepository,
   createCapacityRepository,
   createClusterRepository,
@@ -9,6 +10,7 @@ import {
   createSecretStoreRepository,
   createDeployRepository,
   createGatesRepository,
+  createGuardrailsRepository,
   createOAuthRepository,
   createRbacRepository,
   createRepository,
@@ -95,6 +97,9 @@ const app = await buildApp({
   clusters,
   capacity,
   alertSender,
+  audit: createAuditRepository(db),
+  guardrails: createGuardrailsRepository(db),
+  rateLimitPerMinute: Number(env.LAUNCHPAD_RATE_LIMIT_PER_MINUTE ?? 600),
   deploys: createDeployRepository(db),
   ...gitopsConfig,
   lifecycle,
@@ -120,6 +125,7 @@ const app = await buildApp({
     appUrl,
     cookieSecure: env.LAUNCHPAD_COOKIE_SECURE !== "false",
     sessionHours: Number(env.LAUNCHPAD_SESSION_HOURS ?? 12),
+    sessionIdleMinutes: Number(env.LAUNCHPAD_SESSION_IDLE_MINUTES ?? 60),
   },
 });
 app.addHook("onClose", close);

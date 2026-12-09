@@ -21,7 +21,8 @@ const RULES: { pattern: RegExp; why: string }[] = [
   { pattern: /\bALTER\s+COLUMN\s+"?[\w]+"?\s+(SET\s+DATA\s+)?TYPE\b/i, why: "changes a column type under the previous release" },
   { pattern: /\bSET\s+NOT\s+NULL\b/i, why: "makes the previous release's inserts fail" },
   { pattern: /\bADD\s+COLUMN\b(?![^;]*\bDEFAULT\b)[^;]*\bNOT\s+NULL\b/i, why: "adds a required column without a default" },
-  { pattern: /\b(TRUNCATE|DELETE\s+FROM)\b/i, why: "deletes data during an upgrade" },
+  // A trigger that blocks TRUNCATE ("BEFORE TRUNCATE") deletes nothing.
+  { pattern: /(?<!\bBEFORE\s+)\b(TRUNCATE|DELETE\s+FROM)\b/i, why: "deletes data during an upgrade" },
 ];
 
 const files = readdirSync(DIR).filter((f) => f.endsWith(".sql")).sort();

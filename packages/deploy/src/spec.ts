@@ -80,6 +80,24 @@ const SecretUse = z.string().regex(/^[a-z]([-a-z0-9]*[a-z0-9])?(\.[-._a-zA-Z0-9]
  * syncs it into the namespace with the External Secrets Operator; the value
  * never appears in this file, in Git or in Launchpad.
  */
+/**
+ * A setting a person must provide per environment before it can deploy, such
+ * as a partner account id or a feature URL. Values are set in the portal or
+ * the API by a human, never by an agent and never in this file. Credentials
+ * are not inputs: declare them under secrets.
+ */
+export const InputRef = z
+  .object({
+    name: Name,
+    description: z.string().min(1).max(500),
+    /** Tiers that need it; all tiers when left out. */
+    tiers: z.array(EnvironmentTier).min(1).optional(),
+    /** An example value shown to the person filling it in. */
+    example: z.string().max(200).optional(),
+  })
+  .strict();
+export type InputRef = z.infer<typeof InputRef>;
+
 export const SecretRef = z
   .object({
     name: Name,
@@ -118,6 +136,8 @@ export const Service = z
      * secret, "<secret>.<property>" for a field of one with properties.
      */
     secretEnv: z.record(EnvVarName, SecretUse).default({}),
+    /** Env vars filled from inputs that a person sets per environment, by input name. */
+    inputEnv: z.record(EnvVarName, Name).default({}),
     ingress: Ingress.optional(),
     /** Catalog dependencies this service connects to, by dependency name. */
     uses: z.array(Name).default([]),
@@ -175,6 +195,8 @@ export const LaunchpadSpec = z
     egress: z.array(EgressRule).default([]),
     /** Secrets synced from the org's secret stores; services read them through secretEnv. */
     secrets: z.array(SecretRef).default([]),
+    /** Settings a person provides per environment before it deploys; services read them through inputEnv. */
+    inputs: z.array(InputRef).default([]),
   })
   .strict()
   .superRefine((spec, ctx) => {
@@ -229,6 +251,23 @@ export const LaunchpadSpec = z
           ctx.addIssue({ code: "custom", path, message: `"${property}" is not listed in the properties of "${secretName}"` });
         } else if (!secret.properties && property) {
           ctx.addIssue({ code: "custom", path, message: `"${secretName}" is a single value; list properties on it to read fields` });
+        }
+      }
+    });
+    const inputs = new Set<string>();
+    spec.inputs.forEach((input, i) => {
+      if (inputs.has(input.name)) ctx.addIssue({ code: "custom", path: ["inputs", i, "name"], message: `input "${input.name}" is declared twice` });
+      inputs.add(input.name);
+    });
+    spec.services.forEach((svc, i) => {
+      for (const [envName, input] of Object.entries(svc.inputEnv)) {
+        const path = ["services", i, "inputEnv", envName];
+        if (envName in svc.env || envName in svc.secretEnv) {
+          ctx.addIssue({ code: "custom", path, message: `${envName} is set more than once across env, secretEnv and inputEnv` });
+        }
+        if (!inputs.has(input)) ctx.addIssue({ code: "custom", path, message: `"${input}" is not declared under inputs` });
+        if (CREDENTIAL_NAME.test(envName)) {
+          ctx.addIssue({ code: "custom", path, message: `${envName} looks like a credential; declare it under secrets and read it with secretEnv` });
         }
       }
     });
@@ -314,4 +353,9 @@ export function forTier<T>(
     }
   }
   return value as T;
+}
+
+/** The inputs a tier needs, in declaration order. */
+export function inputsFor(spec: LaunchpadSpec, tier: EnvironmentTier): InputRef[] {
+  return spec.inputs.filter((i) => !i.tiers || i.tiers.includes(tier));
 }

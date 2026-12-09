@@ -15,7 +15,7 @@ Scopes inherit downward: global covers everything, a company covers its departme
 | Role value | Who it is for | Allowed actions |
 | --- | --- | --- |
 | `platform_admin` | Runs Launchpad. Global scope only. | All actions |
-| `security_admin` | Security team | `project.read`, `waiver.manage`, `threshold.manage`, `base_image.manage`, `audit.read`, `cost.read`, `secret_store.manage`, `cluster.read` |
+| `security_admin` | Security team | `project.read`, `waiver.manage`, `threshold.manage`, `base_image.manage`, `audit.read`, `cost.read`, `secret_store.manage`, `cluster.read`, `agent.manage` |
 | `org_unit_admin` | Head of a department or team | `org.manage`, `cost_center.manage`, `project.create`, `project.read`, `project.update`, `threshold.manage`, `role_binding.manage`, `cost.read`, `budget.manage`, `project.renew`, `secret_store.manage`, `alert.manage`, `alert.respond` |
 | `project_maintainer` | Owns a project | `project.read`, `project.update`, `project.deploy`, `promotion.approve`, `threshold.manage`, `cost.read`, `project.renew`, `alert.manage`, `alert.respond` |
 | `developer` | Works on a project | `project.read`, `project.deploy`, `cost.read` |
@@ -47,7 +47,19 @@ Scopes inherit downward: global covers everything, a company covers its departme
 | `cost.read` | `GET /api/v1/projects/:id/costs`; filters `GET /api/v1/costs/summary` and `GET /api/v1/budgets` to org units bound at or below the caller's binding, plus readable projects | The project, or the org unit |
 | `budget.manage` | `POST /api/v1/budgets`, `PATCH`, `DELETE /api/v1/budgets/:id` | The org unit, the cost center's owning unit, or the project |
 | `secret_store.manage` | `POST /api/v1/secret-stores`, `PUT`, `DELETE /api/v1/secret-stores/:id`; filters `GET /api/v1/secret-stores` to the stores the caller can manage | The store's scope: global, the org unit or the project |
-| `audit.read` | `GET /api/v1/audit` | The company |
+| `audit.read` | `GET /api/v1/audit`, `GET /api/v1/audit/export`, `GET /api/v1/audit/verify` | The company |
+| `agent.manage` | `GET`, `PUT /api/v1/admin/agent-policy` (kill switch, limits, approval tiers), `POST /api/v1/admin/agent-tokens/revoke-all` | Global (platform and security admins) |
+| `project.deploy` | Also: approving or rejecting an agent's held deploy (`POST /api/v1/agent-approvals/:id/approve`, `/reject`), setting environment inputs | The project |
+
+### Actions only a person can take
+
+These actions are refused to AI agents even when the user they act for holds
+the role: `promotion.approve`, `waiver.manage`, `role_binding.manage`,
+`agent.manage`, `threshold.manage`, `alert.manage`, `budget.manage`,
+`secret_store.manage`, `base_image.manage` and `cluster.manage`. So are
+approving an agent's request, setting environment inputs and overriding a
+capacity refusal. The agent gets `403 human_only` with a message to pass to the
+user, and the refusal is audited. See [agents.md](agents.md).
 
 Listing org units, cost centers and the base image allowlist is open to any signed-in user, so pickers can show the org tree and builds can pick an approved base. `GET /api/v1/me/bindings` returns the caller's own bindings (direct and through groups), so the portal shows only what they can use. `GET /api/v1/admin/upgrade-policy` and `GET /api/v1/admin/registry-mirrors` are also open to any signed-in user, so agents and build templates can follow them.
 

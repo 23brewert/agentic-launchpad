@@ -216,11 +216,29 @@ export interface DependencyStatus {
 }
 
 /** One environment with where it runs and what its cluster agent last reported. */
+export interface SecretSyncStatus {
+  name: string;
+  ready: boolean;
+  reason?: string;
+  message?: string;
+}
+
+export interface InputRequest {
+  name: string;
+  description: string;
+  example: string | null;
+}
+
 export interface EnvironmentView {
   tier: EnvironmentTier;
   namespace: string;
   cluster: { name: string; baseDomain: string } | null;
+  /** The cluster could not read at least one secret value from the store. */
+  waitingForSecrets?: boolean;
+  /** Inputs a person still has to set before this environment can deploy. */
+  inputsMissing?: InputRequest[];
   status: null | {
+    secrets?: SecretSyncStatus[];
     phase: "ready" | "progressing" | "degraded";
     observedAt: string;
     receivedAt: string;
@@ -357,6 +375,54 @@ export interface DeployResult {
   images: Record<string, string>;
   urls: Record<string, string>;
   generatedSecrets: string[];
+  /** Secrets the cluster could not read at its last report. */
+  secretsWaiting?: string[];
+  secretsMessage?: string;
+}
+
+export interface EnvironmentInput extends InputRequest {
+  value: string | null;
+  set: boolean;
+  setBy: string | null;
+  setAt: string | null;
+}
+
+export type ApprovalState = "pending" | "approved" | "rejected" | "expired" | "executed" | "failed";
+
+export interface AgentApproval {
+  id: string;
+  action: string;
+  projectId: string;
+  project?: { name: string; slug: string };
+  tier: EnvironmentTier;
+  requestedBy: string;
+  clientId: string | null;
+  summary: string;
+  request: { spec?: string };
+  state: ApprovalState;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  reason: string | null;
+  result: Record<string, unknown> | null;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface AgentPolicy {
+  enabled: boolean;
+  pausedReason?: string;
+  requireApprovalTiers: EnvironmentTier[];
+  ratePerMinute: number;
+  deploysPerHour: number;
+  separateApprover: boolean;
+  approvalTtlHours: number;
+}
+
+export interface ChainVerification {
+  ok: boolean;
+  checked: number;
+  unchained: number;
+  problems: { chainSeq: number; id: number; problem: "hash_mismatch" | "prev_mismatch" | "gap" }[];
 }
 
 export class ApiError extends Error {
@@ -488,6 +554,20 @@ export const api = {
     request<LocalLoginResult>("/auth/local/login", { method: "POST", body: JSON.stringify({ email, password }) }),
   localMfa: (code: string) => request<{ ok: true }>("/auth/local/mfa", { method: "POST", body: JSON.stringify({ code }) }),
   logout: () => request<{ ok: true }>("/auth/logout", { method: "POST", body: "{}" }),
+  logoutEverywhere: () => request<{ ok: true; sessions: number }>("/auth/logout-all", { method: "POST", body: "{}" }),
+  environmentInputs: (projectId: string, tier: EnvironmentTier) =>
+    request<{ items: EnvironmentInput[] }>(`/api/v1/projects/${projectId}/environments/${tier}/inputs`),
+  setEnvironmentInputs: (projectId: string, tier: EnvironmentTier, values: Record<string, string | null>) =>
+    request<void>(`/api/v1/projects/${projectId}/environments/${tier}/inputs`, { method: "PUT", body: JSON.stringify({ values }) }),
+  approvals: (state?: ApprovalState) => request<{ items: AgentApproval[] }>(`/api/v1/agent-approvals${state ? `?state=${state}` : ""}`),
+  approval: (id: string) => request<AgentApproval>(`/api/v1/agent-approvals/${id}`),
+  decideApproval: (id: string, verb: "approve" | "reject", reason?: string) =>
+    request<Record<string, unknown>>(`/api/v1/agent-approvals/${id}/${verb}`, { method: "POST", body: JSON.stringify(reason ? { reason } : {}) }),
+  agentPolicy: () => request<{ policy: AgentPolicy; updatedBy?: string; updatedAt?: string }>("/api/v1/admin/agent-policy"),
+  saveAgentPolicy: (update: Partial<AgentPolicy>) =>
+    request<{ policy: AgentPolicy }>("/api/v1/admin/agent-policy", { method: "PUT", body: JSON.stringify(update) }),
+  revokeAllAgentTokens: () => request<{ revoked: number }>("/api/v1/admin/agent-tokens/revoke-all", { method: "POST", body: "{}" }),
+  verifyAudit: () => request<ChainVerification>("/api/v1/audit/verify"),
 };
 
 /** Full-page redirect into the OIDC flow; the API sends the browser back to returnTo. */

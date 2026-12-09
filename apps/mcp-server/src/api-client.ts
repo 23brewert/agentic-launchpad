@@ -3,6 +3,11 @@
  * holds no privileges of its own: every tool call is authorized by the API
  * against the roles of the developer who owns the token.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
+
+/** The MCP tool being run, sent to the API so its audit log names the tool. */
+export const toolContext = new AsyncLocalStorage<string>();
+
 export interface ApiClient {
   get(path: string): Promise<ApiResult>;
   post(path: string, body: unknown): Promise<ApiResult>;
@@ -22,6 +27,7 @@ export function createApiClient(baseUrl: string, authorization: string, fetchImp
       headers: {
         authorization,
         accept: "application/json",
+        ...(toolContext.getStore() ? { "x-launchpad-mcp-tool": toolContext.getStore()! } : {}),
         ...(body === undefined ? {} : { "content-type": "application/json" }),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -48,9 +54,13 @@ export function describeApiError(result: ApiResult): string {
     case 401:
       return "Launchpad rejected the access token. Reconnect the Launchpad MCP server in your client to sign in again.";
     case 403:
+      // Guardrails explain themselves: agents paused, or an action only a person may take.
+      if (body.error === "agents_paused" || body.error === "human_only") return body.message ?? "A person must do this in the portal.";
       return `Not allowed: the token owner's roles do not grant ${body.action ?? "this action"} here. Ask an org unit admin for a role binding.`;
     case 404:
       return body.message ?? "Not found.";
+    case 429:
+      return body.message ?? "Too many requests from this agent. Wait a minute and try again, and avoid retry loops.";
     case 400:
     case 409:
     case 422:

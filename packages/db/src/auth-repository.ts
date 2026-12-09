@@ -84,6 +84,21 @@ export function createAuthRepository(db: Database) {
       await db.update(sessions).set({ mfaVerified: new Date() }).where(eq(sessions.tokenHash, tokenHash));
     },
 
+    /** Records activity for the idle timeout. Callers throttle it to about once a minute. */
+    async touchSession(tokenHash: string, at = new Date()): Promise<void> {
+      await db.update(sessions).set({ lastSeenAt: at }).where(eq(sessions.tokenHash, tokenHash));
+    },
+
+    /** Ends every session of a user, for "sign out everywhere" and when an admin disables someone. Returns how many ended. */
+    async revokeUserSessions(userId: string): Promise<number> {
+      const rows = await db
+        .update(sessions)
+        .set({ revokedAt: new Date() })
+        .where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt)))
+        .returning({ tokenHash: sessions.tokenHash });
+      return rows.length;
+    },
+
     async revokeSession(tokenHash: string): Promise<void> {
       await db.update(sessions).set({ revokedAt: new Date() }).where(eq(sessions.tokenHash, tokenHash));
     },

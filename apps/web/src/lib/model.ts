@@ -74,6 +74,16 @@ export function isPlatformAdmin(bindings: RoleBinding[]): boolean {
   return bindings.some((b) => b.role === "platform_admin" && b.scopeType === "global");
 }
 
+/** Platform and security admins manage the AI agent policy. */
+export function canManageAgents(bindings: { role: string; scopeType: string }[]): boolean {
+  return bindings.some((b) => b.scopeType === "global" && ["platform_admin", "security_admin"].includes(b.role));
+}
+
+/** audit.read on the whole company. A viewer bound only on the company unit can still open /audit directly. */
+export function canReadAudit(bindings: { role: string; scopeType: string }[]): boolean {
+  return bindings.some((b) => b.scopeType === "global" && ["platform_admin", "security_admin", "viewer"].includes(b.role));
+}
+
 /** Units whose admins may act inside them: the bound unit and everything below it. */
 export function unitsManagedBy(bindings: RoleBinding[], units: OrgUnit[]): Set<string> | "all" {
   if (isPlatformAdmin(bindings)) return "all";

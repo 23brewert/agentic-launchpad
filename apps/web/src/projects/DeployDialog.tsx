@@ -60,6 +60,7 @@ export function DeployDialog(props: { projectId: string; tier: EnvironmentTier; 
             </li>
           ))}
         </ul>
+        {result.secretsMessage && <p className="hint warn-text">{result.secretsMessage}</p>}
         {result.generatedSecrets.length > 0 && (
           <p className="hint">The cluster agent creates these secrets on first deploy: {result.generatedSecrets.join(", ")}.</p>
         )}

@@ -23,6 +23,7 @@ every service is a container image and a port. See
 | `services[].trustCA` | Also trust the organization's private CA. Mounts the `launchpad-ca-bundle` ConfigMap at `/etc/launchpad/ca` and sets `NODE_EXTRA_CA_CERTS` and `SSL_CERT_DIR`. See [Private CA for hosted apps](#private-ca-for-hosted-apps). |
 | `egress[]` | External CIDRs and ports the app may reach. Everything else outbound is denied. |
 | `secrets[]`, `services[].secretEnv` | Secrets synced from an admin-connected secret store by the External Secrets Operator, read as env vars. Values never appear in this file or in Git. See [secrets.md](secrets.md). |
+| `inputs[]`, `services[].inputEnv` | Plain settings a person must set for each environment before it deploys, such as a partner account id. Never credentials. See [secrets.md](secrets.md#inputs-values-a-person-sets). |
 
 `parseSpec` returns issues with a path and a plain message, for example
 `services[0].uses[0]: "db" is not declared under dependencies`, so an agent

@@ -58,6 +58,11 @@ Then call `check_placement` with the tier and the full launchpad.yaml. If the re
 - `not_placed`: an admin must place the environment on a cluster first.
 - `images_not_admitted`: promote an image for the listed services to this tier.
 - `gitops_not_configured`: the platform has no GitOps repository yet; tell an admin.
+- `inputs_required`: launchpad.yaml declares `inputs` (plain settings such as a partner account id) that a person has not set for this tier. Show the user the names and descriptions from `get_environment_inputs` and the portal link in the message. You cannot set them. Deploy again once they say they are filled in.
+- An answer with `approval` instead of `commit`: the agent policy holds deploys to this tier for a person. Give the user the link, then check `get_approval`. When it is `executed`, the deploy ran; `rejected` comes with the reviewer's reason. Never send the same deploy again while it is pending.
+- `secretsWaiting` in a successful answer: the cluster could not read those secrets from the store at its last report. Ask the user to put the values in their secret manager at the key shown by `list_secret_stores`. The environment shows "Waiting for secret values" until they sync.
+- `agents_paused` or `human_only`: stop and tell the user. An admin paused agents, or only a person can take this step.
+- `rate_limited`: wait as told. Do not retry in a loop.
 
 ## 6. Confirm it is running
 

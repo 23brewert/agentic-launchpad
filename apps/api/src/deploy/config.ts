@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { RenderContext } from "@launchpad/deploy";
 import { z } from "zod";
+import { GitHubAppTokenSource } from "./github-app.js";
 import { GitHubGitOpsWriter, type GitOpsWriter } from "./gitops.js";
 
 type Env = Record<string, string | undefined>;
@@ -9,10 +10,7 @@ type Env = Record<string, string | undefined>;
 export function gitopsFromEnv(env: Env): { gitops?: GitOpsWriter } {
   const repository = env.LAUNCHPAD_GITOPS_REPOSITORY;
   if (!repository) return {};
-  const token = env.LAUNCHPAD_GITOPS_TOKEN_FILE
-    ? readFileSync(env.LAUNCHPAD_GITOPS_TOKEN_FILE, "utf8").trim()
-    : env.LAUNCHPAD_GITOPS_TOKEN;
-  if (!token) throw new Error("LAUNCHPAD_GITOPS_REPOSITORY needs LAUNCHPAD_GITOPS_TOKEN or LAUNCHPAD_GITOPS_TOKEN_FILE");
+  const token = gitopsToken(env, repository);
   return {
     gitops: new GitHubGitOpsWriter({
       repository,
@@ -26,6 +24,35 @@ export function gitopsFromEnv(env: Env): { gitops?: GitOpsWriter } {
       ...(env.LAUNCHPAD_GITOPS_FLEET_WORKSPACE ? { fleetWorkspace: env.LAUNCHPAD_GITOPS_FLEET_WORKSPACE } : {}),
     }),
   };
+}
+
+/**
+ * A GitHub App (short-lived installation tokens, not tied to a person) when
+ * LAUNCHPAD_GITOPS_APP_ID is set, otherwise a static token.
+ */
+function gitopsToken(env: Env, repository: string): string | (() => Promise<string>) {
+  if (env.LAUNCHPAD_GITOPS_APP_ID) {
+    const installationId = env.LAUNCHPAD_GITOPS_APP_INSTALLATION_ID;
+    const keyFile = env.LAUNCHPAD_GITOPS_APP_PRIVATE_KEY_FILE;
+    if (!installationId || !keyFile) {
+      throw new Error("LAUNCHPAD_GITOPS_APP_ID needs LAUNCHPAD_GITOPS_APP_INSTALLATION_ID and LAUNCHPAD_GITOPS_APP_PRIVATE_KEY_FILE");
+    }
+    const source = new GitHubAppTokenSource({
+      appId: env.LAUNCHPAD_GITOPS_APP_ID.trim(),
+      installationId: installationId.trim(),
+      privateKey: readFileSync(keyFile, "utf8"),
+      repository: repository.split("/")[1]!,
+      ...(env.LAUNCHPAD_GITOPS_API_URL ? { apiUrl: env.LAUNCHPAD_GITOPS_API_URL } : {}),
+    });
+    return () => source.token();
+  }
+  const token = env.LAUNCHPAD_GITOPS_TOKEN_FILE
+    ? readFileSync(env.LAUNCHPAD_GITOPS_TOKEN_FILE, "utf8").trim()
+    : env.LAUNCHPAD_GITOPS_TOKEN;
+  if (!token) {
+    throw new Error("LAUNCHPAD_GITOPS_REPOSITORY needs a GitHub App (LAUNCHPAD_GITOPS_APP_ID) or LAUNCHPAD_GITOPS_TOKEN / LAUNCHPAD_GITOPS_TOKEN_FILE");
+  }
+  return token;
 }
 
 const CatalogImages = z.partialRecord(

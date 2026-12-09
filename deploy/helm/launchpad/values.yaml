@@ -48,6 +48,10 @@ secrets:
   gitops:
     name: ""
     key: token
+  # Or a GitHub App's private key (see gitops.githubApp). Mounted as a file.
+  gitopsApp:
+    name: ""
+    key: private-key.pem
   # Incoming webhook URL (Slack, Teams or similar) for auto-teardown warnings. Optional.
   notifyWebhook:
     name: ""
@@ -76,6 +80,10 @@ auth:
   # Send cookies only over https. Keep true unless the portal is served over plain http.
   cookieSecure: true
   sessionHours: 12
+  # Sign a browser session out after this many minutes without activity. 0 turns it off.
+  sessionIdleMinutes: 60
+  # API requests per minute for each user, per API replica. 0 turns it off.
+  rateLimitPerMinute: 600
   # Built-in local admin for first setup and break-glass access (MFA enforced).
   localLogin: true
   adminEmail: ""
@@ -107,6 +115,11 @@ gitops:
   # Fleet workspace for the GitRepos. Empty means fleet-default (downstream
   # clusters); fleet-local deploys to the cluster Rancher itself runs on.
   fleetWorkspace: ""
+  # A GitHub App instead of a token: Launchpad mints short-lived installation
+  # tokens narrowed to the repository. Needs secrets.gitopsApp. See docs/install.md.
+  githubApp:
+    appId: ""
+    installationId: ""
 
 # Allowed catalog images, by kind and version (see docs/deploy.md). Rendered as JSON.
 catalogImages: {}

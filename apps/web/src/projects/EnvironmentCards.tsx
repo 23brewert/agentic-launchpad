@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type FormEvent, useState } from "react";
 import { ApiError, api, type Cluster, type EnvironmentRuntime, type EnvironmentView, type ProjectDetail } from "../api.js";
 import { formatDateTime } from "../lib/model.js";
 import { Link } from "../lib/router.js";
@@ -11,6 +11,8 @@ import { coverageText, ruleLabel, runtimeBadge, trafficSummary } from "./runtime
 /** Badge for an environment: phase from the cluster agent, or why there is none. */
 export function environmentBadge(env: EnvironmentView): { label: string; tone: Tone } {
   if (!env.cluster) return { label: "Not placed", tone: "neutral" };
+  if (env.inputsMissing?.length) return { label: "Needs values", tone: "warn" };
+  if (env.waitingForSecrets && env.status && !env.status.stale) return { label: "Waiting for secret values", tone: "warn" };
   if (!env.status) return { label: "No report yet", tone: "neutral" };
   if (env.status.stale) return { label: "Agent silent", tone: "warn" };
   if (env.status.phase === "ready") return { label: "Healthy", tone: "ok" };
@@ -151,6 +153,84 @@ function RuntimeFacts(props: { tier: string; traffic: NonNullable<EnvironmentVie
   );
 }
 
+/** Values a person must set before this environment deploys, such as a partner account id. */
+function InputsForm(props: { projectId: string; env: EnvironmentView; onSaved: () => void }) {
+  const [load] = useLoad(() => api.environmentInputs(props.projectId, props.env.tier), [props.projectId, props.env.tier]);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | undefined>();
+  const missing = new Set((props.env.inputsMissing ?? []).map((i) => i.name));
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    const changed = Object.fromEntries(Object.entries(values).filter(([, v]) => v.trim() !== "").map(([k, v]) => [k, v.trim()]));
+    if (Object.keys(changed).length === 0) return setError("Fill in at least one value.");
+    setBusy(true);
+    setError(undefined);
+    try {
+      await api.setEnvironmentInputs(props.projectId, props.env.tier, changed);
+      setValues({});
+      props.onSaved();
+    } catch (failure) {
+      setError(describeError(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const items = load.state === "ready" ? load.data.items : (props.env.inputsMissing ?? []).map((i) => ({ ...i, value: null, set: false, setBy: null, setAt: null }));
+  return (
+    <form className="env-inputs stack-tight" onSubmit={(e) => void save(e)} aria-label={`${props.env.tier} inputs`}>
+      <span className="label">Values needed before {props.env.tier} can deploy</span>
+      {items.map((i) => (
+        <div className="field" key={i.name}>
+          <label htmlFor={`input-${props.env.tier}-${i.name}`}>
+            <span className="mono">{i.name}</span> {missing.has(i.name) && <Badge tone="warn">Not set</Badge>}
+          </label>
+          <input
+            id={`input-${props.env.tier}-${i.name}`}
+            className="input"
+            maxLength={4096}
+            placeholder={i.value ?? i.example ?? ""}
+            value={values[i.name] ?? ""}
+            onChange={(e) => setValues({ ...values, [i.name]: e.target.value })}
+          />
+          <span className="field-hint">
+            {i.description}
+            {i.setBy && ` Set by ${i.setBy}.`}
+          </span>
+        </div>
+      ))}
+      <p className="hint">These are plain settings saved in Git with the manifests. Never enter a password or key here; those belong in a secret store.</p>
+      {error && <span className="error-text">{error}</span>}
+      <div>
+        <button type="submit" className="button button-small" disabled={busy}>
+          Save values
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function SecretsWaiting({ env }: { env: EnvironmentView }) {
+  const waiting = (env.status?.secrets ?? []).filter((s) => !s.ready);
+  if (waiting.length === 0) return null;
+  return (
+    <div className="env-inputs" role="status">
+      <span className="label">Waiting for secret values</span>
+      <ul className="env-list" aria-label={`${env.tier} secrets`}>
+        {waiting.map((s) => (
+          <li key={s.name} title={s.message}>
+            <span className="mono">{s.name}</span>
+            <span className="muted">{s.reason ?? "Not synced"}</span>
+          </li>
+        ))}
+      </ul>
+      <span className="hint">Put the values in the secret store at the key shown under Secrets. The environment picks them up on the next sync.</span>
+    </div>
+  );
+}
+
 function Card(props: { project: ProjectDetail; env: EnvironmentView; clusters: Cluster[] | undefined; onPlaced: () => void }) {
   const { env } = props;
   const [deploying, setDeploying] = useState(false);
@@ -175,6 +255,8 @@ function Card(props: { project: ProjectDetail; env: EnvironmentView; clusters: C
         )}
       </dl>
       {props.clusters && <Placement project={props.project} env={env} clusters={props.clusters} onPlaced={props.onPlaced} />}
+      {(env.inputsMissing?.length ?? 0) > 0 && <InputsForm projectId={props.project.id} env={env} onSaved={props.onPlaced} />}
+      <SecretsWaiting env={env} />
       {env.status && (
         <>
           {env.status.services.length > 0 && (

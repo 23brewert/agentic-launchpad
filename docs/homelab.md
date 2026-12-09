@@ -102,12 +102,38 @@ The issuer is `https://auth.example.internal/application/o/<application slug>/`.
 Create a private repository such as `example-org/deployments` with one commit
 on `main` (a README is enough). Launchpad writes to it; Fleet reads it.
 
-- **Launchpad's token:** a fine-grained token with *Contents: read and write*
-  on that repository only.
+- **Launchpad's write access**, one of:
 
-  ```sh
-  kubectl -n launchpad create secret generic launchpad-gitops --from-literal=token='<token>'
-  ```
+  - **A fine-grained token** (simplest for a homelab): *Contents: read and
+    write* on that repository only. It belongs to your GitHub account and
+    expires when you set it to, so put a reminder in your calendar.
+
+    ```sh
+    kubectl -n launchpad create secret generic launchpad-gitops --from-literal=token='<token>'
+    ```
+
+  - **A GitHub App** (recommended for organizations): not tied to a person,
+    nothing long-lived to rotate. Launchpad signs in as the App and mints a
+    one-hour token narrowed to the repository for each use.
+    1. GitHub, Settings, Developer settings, GitHub Apps, **New GitHub App**.
+       Any homepage URL; turn **Webhook** off. Repository permissions:
+       **Contents: Read and write** (Metadata: Read-only is added for you).
+       Where can it be installed: **Only on this account**.
+    2. Note the **App ID**, then **Generate a private key** (a `.pem` file
+       downloads).
+    3. **Install App** on the account that owns the repository, choose **Only
+       select repositories** and pick the GitOps repository. The installation
+       ID is the number at the end of the page's URL
+       (`.../settings/installations/<installation id>`).
+    4. Store the key, then delete the downloaded file:
+
+       ```sh
+       kubectl -n launchpad create secret generic launchpad-gitops-app \
+         --from-file=private-key.pem=./<app name>.<date>.private-key.pem
+       ```
+
+    Use `secrets.gitopsApp` and `gitops.githubApp` in the values below
+    instead of `secrets.gitops`. If both are set, the App wins.
 
 - **Fleet's credentials:** a second fine-grained token with *Contents: read*,
   stored where Fleet looks for it. With Launchpad and the apps on Rancher's own
@@ -162,7 +188,8 @@ secrets:
   secretKey: { name: launchpad-secret-key, key: LAUNCHPAD_SECRET_KEY }
   adminPassword: { name: launchpad-admin }
   oidc: { name: launchpad-oidc }
-  gitops: { name: launchpad-gitops }
+  gitops: { name: launchpad-gitops }          # with a token
+  # gitopsApp: { name: launchpad-gitops-app }  # or with a GitHub App
 
 auth:
   adminEmail: you@example.com
@@ -176,6 +203,8 @@ gitops:
   repository: example-org/deployments
   fleetClientSecretName: gitops-read
   fleetWorkspace: fleet-local
+  # With a GitHub App:
+  # githubApp: { appId: "<app id>", installationId: "<installation id>" }
 
 worker:
   verifierConfig:
