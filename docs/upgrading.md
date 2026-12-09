@@ -216,6 +216,13 @@ need nothing beyond this guide.
 
 ### Unreleased
 
+- **Tetragon version misread.** The cluster agent read Tetragon's version
+  from the first container of its DaemonSet, which is the Hubble
+  `export-stdout` helper (v1.1.0), so Components and alerts said Tetragon was
+  older than 1.4.0 on current installs. The agent now reads the container
+  named like the component. The alert never blocked `helm upgrade`; it clears
+  once the cluster agents run this release.
+
 - **`image.tag: main` works again, with a warning.** For a short while the
   chart refused `main` and `latest`. Both install again, with
   `imagePullPolicy: Always` so a pod restart picks up the newest build, and
