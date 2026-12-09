@@ -32,6 +32,7 @@ services:
     image: ghcr.io/example/orders
     port: 8080
     healthCheck: { path: /healthz }
+    ingress: { path: / }
     replicas: { dev: 1, prod: 3 }
     uses: [db]
 dependencies:
@@ -118,5 +119,21 @@ CMD ["python", "/app/main.py"]
     const report = checkCompliance({ files: files(), baseImageRules: devOnly });
     expect(report.findings.find((f) => f.rule === "image.allowlisted")).toMatchObject({ severity: "warning" });
     expect(report.baseImages[0]!.allowedTiers).toEqual(["dev", "test"]);
+  });
+});
+
+describe("multi-service advice", () => {
+  it("reports service URL mistakes with a fix", () => {
+    const spec = GOOD_SPEC.replace("uses: [db]", "uses: [db]\n    env: { PAYMENTS_URL: http://localhost:9000 }");
+    const report = checkCompliance({ files: files({ "launchpad.yaml": spec }), baseImageRules: RULES });
+    const finding = report.findings.find((f) => f.rule === "config.service_url");
+    expect(finding?.severity).toBe("warning");
+    expect(finding?.fix).toMatch(/http:\/\/<name>/);
+  });
+
+  it("passes on the fix that validate_config suggests for an unknown field", () => {
+    const spec = GOOD_SPEC.replace("port: 8080", "ports: [8080]");
+    const report = checkCompliance({ files: files({ "launchpad.yaml": spec }), baseImageRules: RULES });
+    expect(report.findings.find((f) => f.rule === "config.valid")?.fix).toMatch(/^use port/);
   });
 });

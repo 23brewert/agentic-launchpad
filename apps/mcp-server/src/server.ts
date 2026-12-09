@@ -1,4 +1,5 @@
 import { CreateCostCenterInput, CreateOrgUnitInput, CreateProjectInput } from "@launchpad/core";
+import { configReference } from "@launchpad/deploy";
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
@@ -15,8 +16,10 @@ Typical flow:
    On a new install these may be empty: an org admin can create them with create_org_unit
    (company, then departments, then teams) and create_cost_center. Ask the user for real names first.
 4. Create the project with create_project. It gets dev, test, stage and prod environments.
-5. Make the app compliant: read get_policy and get_service_catalog, write or fix the Dockerfile and
-   launchpad.yaml, then call check_compliance with the files until it reports compliant: true.
+5. Make the app compliant: read get_policy, get_service_catalog and get_config_reference (every launchpad.yaml
+   field, routing between services, examples), write or fix the Dockerfile and launchpad.yaml, then call
+   validate_config and check_compliance with the files until it reports compliant: true. Never guess a field:
+   every issue comes with a fix. For more than one service (front end and API, workers), load "multi-service-app".
    Write the project's renovate.json from get_renovate_config and pass projectId to check_compliance so the
    upgrade policy is checked too.
    For an app that already exists, load the "onboard-existing-app" skill first: change only what policy
@@ -110,6 +113,51 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
       if (!skill) throw new Error(`No skill named ${String(name)}`);
       return { contents: [{ uri: uri.href, mimeType: "text/markdown", text: skill.body }] };
     },
+  );
+
+  const reference = configReference();
+  server.registerTool(
+    "get_config_reference",
+    {
+      title: "Get launchpad.yaml reference",
+      description:
+        "Returns the full launchpad.yaml reference: every field with defaults, how services call each other " +
+        "(http://<name>, LAUNCHPAD_<NAME>_URL), how ingress hosts and paths route, common app shapes (front end + API, " +
+        "workers), what is not supported, a JSON Schema and worked examples. Read it before writing launchpad.yaml " +
+        "instead of guessing fields.",
+      inputSchema: {
+        part: z
+          .enum(["all", "reference", "examples", "schema"])
+          .default("all")
+          .describe("all, or only the markdown reference, the examples, or the JSON Schema"),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ part }) => {
+      if (part === "reference") return { content: [{ type: "text", text: reference.reference }] };
+      if (part === "examples") return json(reference.examples);
+      if (part === "schema") return json(reference.jsonSchema);
+      return {
+        content: [
+          { type: "text", text: reference.reference },
+          ...reference.examples.map((e) => ({ type: "text" as const, text: `## Example: ${e.name}\n\n${e.description}\n\n\`\`\`yaml\n${e.yaml}\`\`\`` })),
+        ],
+      };
+    },
+  );
+
+  server.registerResource(
+    "config-reference",
+    "launchpad://config/reference",
+    { title: "launchpad.yaml reference", description: "Every launchpad.yaml field, routing rules and examples.", mimeType: "text/markdown" },
+    async (uri) => ({ contents: [{ uri: uri.href, mimeType: "text/markdown", text: reference.reference }] }),
+  );
+
+  server.registerResource(
+    "config-schema",
+    "launchpad://config/schema.json",
+    { title: "launchpad.yaml JSON Schema", mimeType: "application/schema+json" },
+    async (uri) => ({ contents: [{ uri: uri.href, mimeType: "application/schema+json", text: JSON.stringify(reference.jsonSchema, null, 2) }] }),
   );
 
   if (!api) return server;
@@ -221,7 +269,10 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
     "validate_config",
     {
       title: "Validate launchpad.yaml",
-      description: "Validates launchpad.yaml text against the schema and returns each problem with its path.",
+      description:
+        "Validates launchpad.yaml text. Invalid: each issue has a path, a message and usually a fix (including the " +
+        "Launchpad name for fields borrowed from Compose or Kubernetes). Valid: warnings point out routing mistakes, " +
+        "such as calling another service on localhost or its container port.",
       inputSchema: { text: z.string().max(262_144).describe("The full contents of launchpad.yaml") },
       annotations: { readOnlyHint: true },
     },

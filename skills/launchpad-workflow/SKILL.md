@@ -33,6 +33,8 @@ Load `containerize-app`. Write or fix the Dockerfile so that every policy rule w
 
 ## 6. Write launchpad.yaml
 
+Call `get_config_reference` first: it lists every field with its default, how services reach each other, how ingress hosts and paths route, and worked examples. Never guess a field name. If the app has more than one service (front end and API, workers), load the `multi-service-app` skill.
+
 At the repository root:
 
 ```yaml
@@ -52,7 +54,8 @@ dependencies:
     kind: postgres
 ```
 
-- One entry under `services` per container the app runs (web, worker, api).
+- One entry under `services` per container the app runs (web, worker, api). A worker that serves no requests has no `port`.
+- Add `ingress: { path: / }` to the service people open in a browser; without it nothing is public. Services call each other at `http://<name>` (port 80) or read `LAUNCHPAD_<NAME>_URL`.
 - Never put secrets in `env`. Catalog credentials are injected as environment variables (see `get_service_catalog`). `check_compliance` and deploy reject `env` names that look like credentials (`*_PASSWORD`, `*_TOKEN`, `*_API_KEY` and similar) when they carry a value.
 - Every other secret (payment keys, third-party API tokens, signing keys) comes from the org's secret manager. Call `list_secret_stores` with the projectId, declare it under `secrets`, and read it with `secretEnv`:
 
@@ -70,7 +73,7 @@ dependencies:
 
   Then tell the user exactly where to put each value: the store, and the key prefix for the tier plus the key (for example `shop/dev/stripe` with field `api_key`). You never see, ask for or handle the value itself. If no store fits, tell the user an admin needs to connect one under Admin, Secret stores.
 - Outbound traffic is denied by default. Add `egress` rules only for external networks the app really calls. Once the app runs in dev, `get_connections` shows what it actually connects to and which flows policy dropped, so you can write the rules from real traffic and ask the user about anything unexpected.
-- Call `validate_config` with the text until it is valid.
+- Call `validate_config` with the text until it is valid. Each issue carries a `fix`; apply it rather than trying other spellings. Then read the `warnings` and fix them too.
 
 ## 7. Write renovate.json
 

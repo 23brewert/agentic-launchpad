@@ -15,9 +15,9 @@ every service is a container image and a port. See
 | Field | Meaning |
 | --- | --- |
 | `services[].image` | Image repository. The platform pins the digest that passed the gates for each environment; tags are never deployed. |
-| `services[].port`, `healthCheck` | Container port and HTTP health path (probes fall back to a TCP check). |
+| `services[].port`, `healthCheck` | Container port and HTTP health path (probes fall back to a TCP check). Leave `port` out for a background worker: it gets no Service, ingress or probes. |
 | `services[].replicas`, `dependencies[].replicas`, `storage` | A number, or a map by tier such as `{ dev: 1, prod: 3 }`. |
-| `services[].ingress` | Expose the service at `<service>-<project>-<tier>.<cluster base domain>` (no tier in prod). |
+| `services[].ingress` | Expose the service at `<host>-<project>-<tier>.<cluster base domain>` (no tier in prod); `host` defaults to the service name. See [Routing between services](#routing-between-services). |
 | `services[].uses` | Catalog dependencies to inject as env vars. |
 | `dependencies[]` | `postgres`, `redis` or `bucket`. |
 | `services[].trustCA` | Also trust the organization's private CA. Mounts the `launchpad-ca-bundle` ConfigMap at `/etc/launchpad/ca` and sets `NODE_EXTRA_CA_CERTS` and `SSL_CERT_DIR`. See [Private CA for hosted apps](#private-ca-for-hosted-apps). |
@@ -25,9 +25,26 @@ every service is a container image and a port. See
 | `secrets[]`, `services[].secretEnv` | Secrets synced from an admin-connected secret store by the External Secrets Operator, read as env vars. Values never appear in this file or in Git. See [secrets.md](secrets.md). |
 | `inputs[]`, `services[].inputEnv` | Plain settings a person must set for each environment before it deploys, such as a partner account id. Never credentials. See [secrets.md](secrets.md#inputs-values-a-person-sets). |
 
-`parseSpec` returns issues with a path and a plain message, for example
-`services[0].uses[0]: "db" is not declared under dependencies`, so an agent
-can fix its own config.
+`parseSpec` returns issues with a path, a plain message and, where there is a
+likely fix, a `fix`: for example `services[0].ports: unknown field "ports"`
+with `use port (one number)`. Field names borrowed from Compose or Kubernetes
+are mapped to the Launchpad field. Agents read the whole reference, with
+examples and a JSON Schema, from the MCP tool `get_config_reference` or
+`GET /api/v1/config/reference`; `validate_config` also returns warnings for
+routing mistakes in a valid file.
+
+### Routing between services
+
+Each environment is one namespace. Every service with a `port` has a
+Kubernetes Service named after it on port 80, so other services call
+`http://<name>`, never `localhost` or the container port. Every service gets
+`LAUNCHPAD_<NAME>_URL` (in-cluster) and, for services with an ingress,
+`LAUNCHPAD_<NAME>_PUBLIC_URL` for each service of the app, so nothing is
+hard-coded per tier. Two services can share an ingress `host` with different
+paths, such as a front end on `/` and an API on `/api`; the path reaches the
+app unchanged. See
+[`packages/deploy/examples/fullstack.launchpad.yaml`](../packages/deploy/examples/fullstack.launchpad.yaml).
+Scheduled jobs, TCP or UDP exposure and path rewrites are not supported yet.
 
 ## What each environment gets
 
@@ -132,6 +149,7 @@ folder, workspace and credentials secret.
 | `LAUNCHPAD_API_URL` | Control plane base URL. When unset the agent only logs. |
 | `LAUNCHPAD_AGENT_TOKEN_FILE` | File with the agent's bearer token, re-read on every sync. |
 | `LAUNCHPAD_SYNC_INTERVAL` | Time between syncs, default `30s`. |
+| `LAUNCHPAD_CA_DIR` | Extra PEM CA certificates trusted for `LAUNCHPAD_API_URL`, default `/etc/launchpad/ca`. |
 
 `cluster-agent --once --print` runs one sync and prints the report.
 
@@ -139,6 +157,25 @@ Optionally the agent also reports inbound traffic, Tetragon runtime findings
 and Hubble policy drops per environment, and each service's `runningSince`.
 See [runtime.md](runtime.md) for the `LAUNCHPAD_TRAFFIC_*`,
 `LAUNCHPAD_RUNTIME_*` and `LAUNCHPAD_PROMETHEUS_*` variables.
+
+### Private CA for the cluster agent
+
+When Launchpad is served with a certificate from an internal CA, the agent
+needs that CA or every report fails with `x509: certificate signed by unknown
+authority`. The agent trusts every PEM certificate in `/etc/launchpad/ca` on
+top of the system roots, and its manifest mounts the optional ConfigMap
+`launchpad-ca` there. Paste the CA into the wizard's **Private CA** field to
+include the ConfigMap in the manifest, or create it yourself:
+
+```sh
+kubectl -n launchpad-system create configmap launchpad-ca --from-file=ca.crt=ca.crt
+kubectl -n launchpad-system rollout restart deployment/cluster-agent
+```
+
+With trust-manager, a Bundle that targets ConfigMap `launchpad-ca` in
+`launchpad-system` works the same way. The agent logs `trusting extra CA
+certificates` with the file names it loaded, and refuses to start if a file in
+the folder holds no certificate.
 
 ## Registering a cluster
 

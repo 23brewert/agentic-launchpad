@@ -34,6 +34,12 @@ Call `check_compliance` with the projectId and the current Dockerfile(s), .docke
 | Existing setup | Launchpad equivalent |
 | --- | --- |
 | docker-compose service with a build or image | an entry under `services` |
+| Compose `ports: ["3000:3000"]` | `port: 3000`, plus `ingress` only on the service users open in a browser |
+| Calls to another Compose service (`http://api:3000`) | `http://api` (port 80) or `LAUNCHPAD_API_URL`; see the `multi-service-app` skill |
+| An nginx or Traefik container that routes `/` and `/api` | drop it: give both services the same `ingress.host` with paths `/` and `/api` |
+| `depends_on`, `links`, `networks` | nothing; services in an environment reach each other, and should retry until a dependency is ready |
+| Compose volumes | `/tmp` for scratch space (`tmpSize`), a `bucket` or a database for anything that must survive a restart |
+| A cron or scheduler container | not supported yet; tell the user, and offer a worker that runs the job on a timer |
 | Compose postgres or mysql container | `kind: postgres` dependency (MySQL apps need a port to PostgreSQL or a platform request; ask the user) |
 | Compose redis container | `kind: redis` dependency |
 | Local disk uploads, S3, MinIO | `kind: bucket` dependency |

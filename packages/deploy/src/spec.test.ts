@@ -69,3 +69,45 @@ describe("forTier", () => {
     expect(forTier(undefined, "dev", 1)).toBe(1);
   });
 });
+
+describe("issues explain how to fix them", () => {
+  const head = "apiVersion: launchpad/v1alpha1\nkind: App\nmetadata: { name: shop }\n";
+  const issues = (text: string) => {
+    const result = parseSpec(head + text);
+    if (result.ok) throw new Error("expected issues");
+    return result.issues;
+  };
+
+  it("accepts the full-stack example with a worker and shared host", () => {
+    const result = parseSpec(readFileSync(new URL("../examples/fullstack.launchpad.yaml", import.meta.url), "utf8"));
+    expect(result.ok ? [] : result.issues).toEqual([]);
+  });
+
+  it("names the Launchpad field for fields borrowed from Compose or Kubernetes", () => {
+    const found = issues("services:\n  - { name: web, image: x, ports: [8080], depends_on: [api], healthcheck: { path: /h } }\n");
+    expect(found.find((i) => i.path === "services[0].ports")?.fix).toMatch(/^use port/);
+    expect(found.find((i) => i.path === "services[0].depends_on")?.fix).toMatch(/http:\/\/<name>/);
+    expect(found.find((i) => i.path === "services[0].healthcheck")?.fix).toMatch(/^use healthCheck\. fields here: name, image, port/);
+  });
+
+  it("suggests close spellings and lists the allowed fields", () => {
+    const found = issues("services:\n  - name: web\n    image: x\n    port: 80\n    ingress: { pth: /app }\n");
+    expect(found[0]).toEqual({ path: "services[0].ingress.pth", message: 'unknown field "pth"', fix: "use path. fields here: path, host" });
+  });
+
+  it("explains common type mistakes", () => {
+    const found = issues("services:\n  - name: web\n    image: x\n    port: 80\n    ingress: true\n    env: [{ name: A, value: b }]\n");
+    expect(found.find((i) => i.path === "services[0].ingress")?.fix).toMatch(/ingress: \{ path: \/ \}/);
+    expect(found.find((i) => i.path === "services[0].env")?.fix).toMatch(/map, not a list/);
+  });
+
+  it("refuses two services on the same host and path", () => {
+    const found = issues("services:\n  - { name: web, image: x, port: 80, ingress: { host: app } }\n  - { name: api, image: y, port: 80, ingress: { host: app } }\n");
+    expect(found[0]?.message).toMatch(/both claim host "app" path \//);
+  });
+
+  it("needs a port for an ingress and keeps the platform's URL variables", () => {
+    const found = issues("services:\n  - { name: worker, image: x, ingress: {}, env: { LAUNCHPAD_WORKER_URL: y, LAUNCHPAD_OTHER: z } }\n");
+    expect(found.map((i) => i.path)).toEqual(["services[0].ingress", "services[0].env.LAUNCHPAD_WORKER_URL"]);
+  });
+});

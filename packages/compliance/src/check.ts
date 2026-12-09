@@ -1,5 +1,5 @@
 import { type BaseImageRule, ENVIRONMENT_TIERS, type EnvironmentTier, matchBaseImage, parseImageRef } from "@launchpad/core";
-import { type LaunchpadSpec, parseSpec } from "@launchpad/deploy";
+import { type LaunchpadSpec, parseSpec, specWarnings } from "@launchpad/deploy";
 import { checkRenovateConfig } from "./renovate.js";
 import { exposedPorts, finalUser, keyValues, parseDockerfile, type Stage } from "./dockerfile.js";
 
@@ -34,6 +34,8 @@ export const POLICY_RULES: PolicyRule[] = [
   { id: "config.health_check", severity: "warning", title: "Each service answers its health check", why: "Readiness and liveness probes default to GET /healthz on the service port." },
   { id: "deps.renovate_present", severity: "error", title: "The repository has a Renovate config (checked when a project is given)", why: "Renovate opens the upgrade and security fix PRs the org's upgrade policy describes." },
   { id: "deps.renovate_policy", severity: "error", title: "The Renovate config matches the project's upgrade policy", why: "Release-age holds and auto-merge limits only protect the app if the repository's config carries them; get_renovate_config renders it." },
+  { id: "config.exposed", severity: "warning", title: "Some service has an ingress", why: "Without one, nothing in the app is reachable from outside the cluster." },
+  { id: "config.service_url", severity: "warning", title: "Services call each other at http://<name>", why: "Each service runs in its own pod behind a Service on port 80; localhost, container ports and unknown names fail at runtime." },
   { id: "config.prod_replicas", severity: "warning", title: "Production runs at least 2 replicas", why: "One replica means downtime on every deploy and node drain." },
 ];
 
@@ -172,11 +174,12 @@ function checkDockerfile(file: string, text: string, rules: BaseImageRule[], now
 
 function checkSpec(file: string, spec: LaunchpadSpec, ports: number[], report: ComplianceReport) {
   const add = (f: Omit<Finding, "file">) => report.findings.push({ file, ...f });
+  for (const w of specWarnings(spec)) add({ rule: w.rule, severity: "warning", message: `${w.path}: ${w.message}`, fix: w.fix });
   spec.services.forEach((svc, i) => {
-    if (ports.length > 0 && !ports.includes(svc.port)) {
+    if (svc.port !== undefined && ports.length > 0 && !ports.includes(svc.port)) {
       add({ rule: "config.port_matches", severity: "warning", message: `services[${i}] "${svc.name}" listens on ${svc.port}, but the image EXPOSEs ${ports.join(", ")}.`, fix: "Make the service port and EXPOSE agree with the port the app actually listens on." });
     }
-    if (!svc.healthCheck) {
+    if (!svc.healthCheck && svc.port !== undefined) {
       add({ rule: "config.health_check", severity: "warning", message: `services[${i}] "${svc.name}" uses the default health check, GET /healthz on port ${svc.port}.`, fix: "Make the app answer GET /healthz with 200 when ready, or set healthCheck.path to an existing endpoint." });
     }
     for (const [key, value] of Object.entries(svc.env)) {
@@ -224,7 +227,7 @@ export function checkCompliance(input: ComplianceInput): ComplianceReport {
     const parsed = parseSpec(input.files[file]!);
     if (!parsed.ok) {
       for (const issue of parsed.issues) {
-        report.findings.push({ rule: "config.valid", severity: "error", file, message: `${issue.path}: ${issue.message}`, fix: "Correct this field; validate_config shows the remaining issues." });
+        report.findings.push({ rule: "config.valid", severity: "error", file, message: `${issue.path}: ${issue.message}`, fix: issue.fix ?? "Correct this field; get_config_reference lists every field, and validate_config shows the remaining issues." });
       }
       continue;
     }

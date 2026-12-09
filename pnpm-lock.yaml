@@ -276,6 +276,9 @@ importers:
       '@launchpad/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@launchpad/deploy':
+        specifier: workspace:*
+        version: link:../../packages/deploy
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.2
         version: 1.32.2(zod@4.6.7)

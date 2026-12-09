@@ -255,8 +255,10 @@ to `apps.example.internal`. Under **Which Rancher deploys to it?** pick **Runs
 its own Rancher** when Rancher runs on this cluster: Launchpad then targets
 `local` in `fleet-local` for you. Pick the central option only when another
 Rancher imported the cluster, and give its name there. Apply the manifest the
-wizard gives you, and the root GitRepo it shows if you have not yet. The page turns green when the agent's first
-report arrives.
+wizard gives you, and the root GitRepo it shows if you have not yet. Paste your
+`ca.crt` into **Private CA** so the agent trusts Launchpad's certificate; the
+manifest then carries it as the `launchpad-ca` ConfigMap. The page turns green
+when the agent's first report arrives.
 
 Give hosted apps the CA too, so services that set `trustCA: true` in
 `launchpad.yaml` can call your internal hosts. With trust-manager installed,
@@ -350,4 +352,5 @@ deploys. Fleet applies the commit within a minute or so, and the app answers at
 | Gate fails `security.base_image_allowlisted` | The label or annotation is present and matches an allowlist rule |
 | Gate fails `security.signature_required` | The trust entry's identity regex matches the workflow and branch that signed |
 | Deploy succeeds but nothing runs | The root GitRepo in Rancher's Continuous Delivery view, and that the cluster name matches Fleet's |
+| Agent logs `x509: certificate signed by unknown authority` | The `launchpad-ca` ConfigMap in `launchpad-system` holds the CA that issued Launchpad's certificate; restart the agent after creating it |
 | App cannot reach an internal host | `trustCA: true` on the service and the `launchpad-ca-bundle` ConfigMap in its namespace |

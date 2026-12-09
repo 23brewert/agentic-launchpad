@@ -73,7 +73,17 @@ spec:
             - name: token
               mountPath: /var/run/launchpad
               readOnly: true
+            # Private CA for LAUNCHPAD_API_URL: put PEM certificates in the
+            # optional ConfigMap launchpad-ca; they are trusted on top of the
+            # system roots. See docs/deploy.md#private-ca-for-the-cluster-agent.
+            - name: ca
+              mountPath: /etc/launchpad/ca
+              readOnly: true
       volumes:
         - name: token
           secret:
             secretName: cluster-agent-token
+        - name: ca
+          configMap:
+            name: launchpad-ca
+            optional: true

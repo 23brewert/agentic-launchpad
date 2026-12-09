@@ -1,0 +1,12 @@
+apiVersion: launchpad/v1alpha1
+kind: App
+metadata:
+  name: hello
+services:
+  - name: web
+    image: ghcr.io/example/hello
+    port: 8080
+    healthCheck:
+      path: /healthz
+    ingress:
+      path: /
