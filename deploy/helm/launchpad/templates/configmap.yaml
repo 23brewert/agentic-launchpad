@@ -52,6 +52,13 @@ data:
   {{- with .Values.gitops.fleetClientSecretName }}
   LAUNCHPAD_GITOPS_FLEET_CLIENT_SECRET: {{ . | quote }}
   {{- end }}
+  {{- if .Values.gitops.githubApp.appId }}
+  {{- /* Large numbers in values files parse as floats; print them as integers. */}}
+  {{- $app := .Values.gitops.githubApp }}
+  LAUNCHPAD_GITOPS_APP_ID: {{ if kindIs "string" $app.appId }}{{ $app.appId | quote }}{{ else }}{{ $app.appId | int64 | toString | quote }}{{ end }}
+  LAUNCHPAD_GITOPS_APP_INSTALLATION_ID: {{ required "gitops.githubApp.installationId is required with gitops.githubApp.appId" $app.installationId | int64 | toString | quote }}
+  LAUNCHPAD_GITOPS_APP_PRIVATE_KEY_FILE: /var/run/secrets/launchpad/gitops-app/private-key.pem
+  {{- end }}
   {{- with .Values.gitops.fleetWorkspace }}
   LAUNCHPAD_GITOPS_FLEET_WORKSPACE: {{ . | quote }}
   {{- end }}

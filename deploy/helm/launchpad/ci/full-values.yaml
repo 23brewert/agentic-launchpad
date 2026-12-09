@@ -7,6 +7,7 @@ secrets:
   adminPassword: { name: launchpad-admin, key: LAUNCHPAD_ADMIN_PASSWORD }
   oidc: { name: launchpad-oidc, key: OIDC_CLIENT_SECRET }
   gitops: { name: launchpad-gitops, key: token }
+  gitopsApp: { name: launchpad-gitops-app }
 trustedCA:
   configMap: { name: launchpad-ca-bundle, key: ca.crt }
 auth:
@@ -20,6 +21,7 @@ gitops:
   apiUrl: https://github.example.com/api/v3
   fleetClientSecretName: gitops-read
   fleetWorkspace: fleet-default
+  githubApp: { appId: 1234567, installationId: 87654321 }
 catalogImages:
   redis: { default: registry.example.internal/redis:8 }
 extraEnv:

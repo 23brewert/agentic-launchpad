@@ -237,6 +237,15 @@ need nothing beyond this guide.
   verify endpoints; see [audit.md](audit.md).
 - `launchpad.yaml` gains `inputs` and `services[].inputEnv` for values a
   person sets per environment. Specs without them deploy as before.
+- The GitOps writer can sign in as a GitHub App instead of a token
+  (`gitops.githubApp.appId`, `.installationId` and `secrets.gitopsApp`; env
+  `LAUNCHPAD_GITOPS_APP_ID`, `LAUNCHPAD_GITOPS_APP_INSTALLATION_ID`,
+  `LAUNCHPAD_GITOPS_APP_PRIVATE_KEY_FILE`). Token installs keep working
+  unchanged. See [homelab.md](homelab.md#4-gitops-repository).
+- The cluster install wizard has an **Agent image** field for mirrors, and
+  fills its manifest correctly when the web image was built from a Windows
+  checkout. If an agent installed with the wizard never reports, check that
+  its `LAUNCHPAD_CLUSTER_NAME` is not `rke2-dev`.
 - **Reapply the cluster agent RBAC** if you have not since the capacity
   release: the agent reads `externalsecrets` to report secrets waiting for
   values. Older agents keep working; environments just do not show the

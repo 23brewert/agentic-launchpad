@@ -89,6 +89,11 @@ spec:
               mountPath: /var/run/secrets/launchpad/gitops
               readOnly: true
             {{- end }}
+            {{- if .Values.secrets.gitopsApp.name }}
+            - name: gitops-app-key
+              mountPath: /var/run/secrets/launchpad/gitops-app
+              readOnly: true
+            {{- end }}
             {{- if .Values.secrets.channels.name }}
             - name: channel-secrets
               mountPath: /etc/launchpad/channels
@@ -106,6 +111,14 @@ spec:
             items:
               - key: {{ $.Values.secrets.gitops.key }}
                 path: token
+        {{- end }}
+        {{- with .Values.secrets.gitopsApp.name }}
+        - name: gitops-app-key
+          secret:
+            secretName: {{ . }}
+            items:
+              - key: {{ $.Values.secrets.gitopsApp.key }}
+                path: private-key.pem
         {{- end }}
         {{- with .Values.secrets.channels.name }}
         - name: channel-secrets

@@ -108,6 +108,9 @@ kubectl -n launchpad create secret generic launchpad-oidc \
 
 # Optional: a fine-grained token with contents read and write on the GitOps repository only.
 kubectl -n launchpad create secret generic launchpad-gitops --from-literal=token='<token>'
+# Or, preferred, a GitHub App with Contents: read and write, installed on that repository only.
+# Set gitops.githubApp.appId and .installationId and secrets.gitopsApp; see homelab.md, step 4.
+kubectl -n launchpad create secret generic launchpad-gitops-app --from-file=private-key.pem=<app>.private-key.pem
 ```
 
 Use your usual secret tooling (External Secrets, Sealed Secrets, SOPS) instead

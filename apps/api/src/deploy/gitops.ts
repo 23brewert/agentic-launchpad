@@ -27,7 +27,8 @@ export interface GitHubGitOpsOptions {
   /** owner/name of the GitOps repository. */
   repository: string;
   branch: string;
-  token: string;
+  /** A token string, or a function that returns a current one (GitHub App installation tokens). */
+  token: string | (() => Promise<string>);
   /** REST base, https://api.github.com or a GitHub Enterprise Server /api/v3 URL. */
   apiUrl?: string;
   /** What Fleet clones; defaults to https://github.com/<repository>.git. */
@@ -61,11 +62,12 @@ export class GitHubGitOpsWriter implements GitOpsWriter {
   }
 
   private async call<T>(method: string, path: string, body?: unknown): Promise<{ status: number; json: T }> {
+    const token = typeof this.options.token === "string" ? this.options.token : await this.options.token();
     const res = await this.fetchImpl(`${this.api}${path}`, {
       method,
       headers: {
         accept: "application/vnd.github+json",
-        authorization: `Bearer ${this.options.token}`,
+        authorization: `Bearer ${token}`,
         "x-github-api-version": "2022-11-28",
         "user-agent": "agentic-launchpad",
         ...(body ? { "content-type": "application/json" } : {}),
