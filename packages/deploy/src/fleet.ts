@@ -8,12 +8,13 @@ import { toYaml, type RenderedEnvironment } from "./render.js";
  *
  *   projects/<project>/<tier>/fleet.yaml       bundle options
  *   projects/<project>/<tier>/manifests.yaml   rendered objects
- *   fleet/gitrepos/<project>-<tier>.yaml        GitRepo that targets one cluster
+ *   fleet/gitrepos/<project>-<tier>.yaml        GitRepo, for clusters a central Rancher manages
+ *   fleet/clusters/<cluster>/gitrepos/...        GitRepo, for a cluster with its own Rancher
  *
  * One GitRepo per environment pins it to its cluster, so dev and prod of the
- * same project can live on different clusters. The GitRepo objects are applied
- * to the Fleet management cluster, either by the platform or by a root GitRepo
- * that watches fleet/gitrepos.
+ * same project can live on different clusters. A root GitRepo on each Fleet
+ * manager applies one of those folders: the central one, or a standalone
+ * cluster's own, so each Rancher only sees the environments meant for it.
  */
 export interface FleetTarget {
   /** Fleet cluster name in the workspace, as Rancher registered it. */
@@ -27,6 +28,17 @@ export interface FleetTarget {
   clientSecretName?: string;
   /** Path prefix for project bundles. */
   root?: string;
+  /** Folder for the GitRepo file. Default fleet/gitrepos. */
+  gitRepoDir?: string;
+}
+
+/** Where an environment's GitRepo file lives for each kind of cluster. */
+export function gitRepoDir(cluster: { name: string; fleetMode: "central" | "standalone" }): string {
+  return cluster.fleetMode === "standalone" ? `fleet/clusters/${cluster.name}/gitrepos` : "fleet/gitrepos";
+}
+
+export function gitRepoFileName(ctx: Pick<RenderContext, "project" | "tier">): string {
+  return `${ctx.project}-${ctx.tier}.yaml`;
 }
 
 export interface FleetFiles {
@@ -71,7 +83,7 @@ export function renderFleet(rendered: RenderedEnvironment, ctx: RenderContext, t
     files: {
       [`${path}/fleet.yaml`]: HEADER + stringify(fleetYaml, { version: "1.1" }),
       [`${path}/manifests.yaml`]: HEADER + toYaml(rendered.objects),
-      [`fleet/gitrepos/${name}.yaml`]: HEADER + toYaml([gitRepo]),
+      [`${target.gitRepoDir ?? "fleet/gitrepos"}/${gitRepoFileName(ctx)}`]: HEADER + toYaml([gitRepo]),
     },
   };
 }

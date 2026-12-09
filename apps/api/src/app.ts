@@ -299,7 +299,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   });
   const capacityDeps = options.capacity ? { capacity: options.capacity, settings: options.settings } : {};
   const guardrailDeps = options.guardrails ? { guardrails: options.guardrails } : {};
-  registerClusterRoutes(app, { repo, clusters: options.clusters, authorize, can, actorOf, ...capacityDeps, ...guardrailDeps });
+  registerClusterRoutes(app, { repo, clusters: options.clusters, authorize, can, actorOf, ...capacityDeps, ...guardrailDeps, ...(options.gitops ? { gitops: options.gitops } : {}) });
   if (options.capacity) {
     registerCapacityRoutes(app, {
       repo,

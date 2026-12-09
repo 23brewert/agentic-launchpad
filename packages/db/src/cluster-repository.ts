@@ -6,6 +6,12 @@ import { auditEvents, clusters, environmentStatus, environments } from "./schema
 export type ClusterRow = typeof clusters.$inferSelect;
 /** A cluster as shown to people: never includes the token hash. */
 export type Cluster = Omit<ClusterRow, "tokenHash">;
+export interface ClusterFleetSettings {
+  mode: ClusterRow["fleetMode"];
+  clusterName: string | null;
+  workspace: string | null;
+  clientSecretName: string | null;
+}
 export type EnvironmentStatusRow = typeof environmentStatus.$inferSelect;
 
 /** One environment's entry in an agent report, already validated by the API. */
@@ -45,22 +51,45 @@ export function createClusterRepository(db: Database) {
     /** Registers a cluster. The caller generates the agent token and passes only its hash. */
     async createCluster(
       actor: Actor,
-      input: { name: string; baseDomain: string; ingressClassName?: string | null; tokenHash: string },
+      input: { name: string; baseDomain: string; ingressClassName?: string | null; tokenHash: string; fleet?: Partial<ClusterFleetSettings> },
     ): Promise<Cluster> {
       if (!CLUSTER_NAME.test(input.name)) throw new DomainError("invalid", "cluster names are DNS labels");
+      const { fleet, ...rest } = input;
       try {
         return await db.transaction(async (tx) => {
           const [row] = await tx
             .insert(clusters)
-            .values({ ...input, ingressClassName: input.ingressClassName ?? null, createdBy: actor.id })
+            .values({
+              ...rest,
+              ingressClassName: input.ingressClassName ?? null,
+              fleetMode: fleet?.mode ?? "central",
+              fleetClusterName: fleet?.clusterName ?? null,
+              fleetWorkspace: fleet?.workspace ?? null,
+              fleetClientSecretName: fleet?.clientSecretName ?? null,
+              createdBy: actor.id,
+            })
             .returning();
-          await audit(tx as unknown as Database, actor, "cluster.create", input.name, { baseDomain: input.baseDomain });
+          await audit(tx as unknown as Database, actor, "cluster.create", input.name, { baseDomain: input.baseDomain, fleetMode: row!.fleetMode });
           return publicView(row!);
         });
       } catch (error) {
         if (isUniqueViolation(error)) throw new DomainError("conflict", `cluster ${input.name} already exists`);
         throw error;
       }
+    },
+
+    /** Changes how Fleet reaches the cluster. Takes effect on each environment's next deploy. */
+    async setFleet(actor: Actor, name: string, fleet: ClusterFleetSettings): Promise<Cluster> {
+      return db.transaction(async (tx) => {
+        const [row] = await tx
+          .update(clusters)
+          .set({ fleetMode: fleet.mode, fleetClusterName: fleet.clusterName, fleetWorkspace: fleet.workspace, fleetClientSecretName: fleet.clientSecretName })
+          .where(eq(clusters.name, name))
+          .returning();
+        if (!row) throw new DomainError("not_found", `cluster ${name} not found`);
+        await audit(tx as unknown as Database, actor, "cluster.fleet.update", name, { ...fleet });
+        return publicView(row);
+      });
     },
 
     async listClusters(): Promise<Cluster[]> {

@@ -237,6 +237,11 @@ need nothing beyond this guide.
   verify endpoints; see [audit.md](audit.md).
 - `launchpad.yaml` gains `inputs` and `services[].inputEnv` for values a
   person sets per environment. Specs without them deploy as before.
+- Clusters can run their own Rancher (migration `0016_multi_control_plane`).
+  Existing clusters stay **central** and keep writing to `fleet/gitrepos`, so
+  nothing changes until you switch a cluster to standalone on its Fleet tab.
+  Then apply the root GitRepo the tab shows on that cluster; its environments
+  move on their next deploy.
 - The GitOps writer can sign in as a GitHub App instead of a token
   (`gitops.githubApp.appId`, `.installationId` and `secrets.gitopsApp`; env
   `LAUNCHPAD_GITOPS_APP_ID`, `LAUNCHPAD_GITOPS_APP_INSTALLATION_ID`,

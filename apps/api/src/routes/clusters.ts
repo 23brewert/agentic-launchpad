@@ -6,6 +6,8 @@ import { z } from "zod";
 import { randomToken, sha256 } from "../auth/crypto.js";
 import { CapacityOverride, capacityGate } from "../capacity/gate.js";
 import { agentSilent, reservationFromQuota } from "../capacity/placement.js";
+import { fleetTargetFor, rootGitRepo } from "../deploy/fleet-target.js";
+import type { GitOpsWriter } from "../deploy/gitops.js";
 import { samplesFromCapacity } from "../capacity/samples.js";
 
 export interface ClusterRouteDeps {
@@ -19,6 +21,8 @@ export interface ClusterRouteDeps {
   settings?: SettingsRepository;
   /** Inputs a person must still set, shown on each environment. */
   guardrails?: GuardrailsRepository;
+  /** For each cluster's Fleet target and root GitRepo. */
+  gitops?: GitOpsWriter;
 }
 
 /** The agent's status route checks its own bearer token instead of a user session. */
@@ -37,6 +41,19 @@ const CreateClusterInput = z
       .string()
       .regex(/^([a-z0-9]([-a-z0-9]*[a-z0-9])?\.)+[a-z]{2,63}$/, { message: "use a domain such as apps.example.com" }),
     ingressClassName: z.string().min(1).max(63).optional(),
+    fleet: z.lazy(() => FleetSettings).optional(),
+  })
+  .strict();
+
+const K8S_NAME = z.string().regex(/^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$/, { message: "use a Kubernetes object name" });
+
+/** How Fleet reaches the cluster: a central Rancher, or the cluster's own (standalone). */
+const FleetSettings = z
+  .object({
+    mode: z.enum(["central", "standalone"]),
+    clusterName: K8S_NAME.nullable().default(null),
+    workspace: K8S_NAME.nullable().default(null),
+    clientSecretName: K8S_NAME.nullable().default(null),
   })
   .strict();
 
@@ -97,6 +114,35 @@ export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDe
     const token = newAgentToken();
     const cluster = await clusters.createCluster(actorOf(request), { ...parsed.data, tokenHash: sha256(token) });
     return reply.code(201).send({ cluster, token });
+  });
+
+  // How Fleet reaches this cluster, and the root GitRepo its Fleet manager needs.
+  app.get<{ Params: { name: string } }>("/api/v1/clusters/:name/fleet", async (request, reply) => {
+    await authorize(request, "cluster.read", { type: "global" });
+    const cluster = await clusters.getCluster(request.params.name);
+    if (!cluster) return reply.code(404).send({ error: "not_found" });
+    const settings = {
+      mode: cluster.fleetMode,
+      clusterName: cluster.fleetClusterName,
+      workspace: cluster.fleetWorkspace,
+      clientSecretName: cluster.fleetClientSecretName,
+    };
+    if (!deps.gitops) return { settings, configured: false };
+    const target = fleetTargetFor(cluster, deps.gitops);
+    return {
+      settings,
+      configured: true,
+      target: { clusterName: target.clusterName, workspace: target.workspace ?? "fleet-default", gitRepoDir: target.gitRepoDir, clientSecretName: target.clientSecretName ?? null },
+      rootGitRepo: rootGitRepo(cluster, deps.gitops),
+    };
+  });
+
+  app.put<{ Params: { name: string } }>("/api/v1/clusters/:name/fleet", async (request, reply) => {
+    const parsed = FleetSettings.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "invalid_request", issues: parsed.error.issues });
+    await authorize(request, "cluster.manage", { type: "global" });
+    const cluster = await clusters.setFleet(actorOf(request), request.params.name, parsed.data);
+    return { cluster };
   });
 
   app.post<{ Params: { name: string } }>("/api/v1/clusters/:name/token", async (request) => {

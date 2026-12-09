@@ -8,6 +8,7 @@ import { resolvedStoresFor } from "../secrets/routes.js";
 import { CapacityOverride, capacityGate } from "../capacity/gate.js";
 import { reservationFromObjects } from "../capacity/placement.js";
 import type { AgentPolicySource } from "../security/guardrails.js";
+import { fleetTargetFor, staleGitRepoPaths } from "./fleet-target.js";
 
 export interface DeployRouteDeps {
   repo: Repository;
@@ -175,13 +176,7 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
       let rendered;
       try {
         rendered = renderEnvironment(spec, ctx);
-        fleet = renderFleet(rendered, ctx, {
-          clusterName: cluster.name,
-          repo: gitops.fleetRepoUrl,
-          branch: gitops.branch,
-          ...(gitops.fleetClientSecretName ? { clientSecretName: gitops.fleetClientSecretName } : {}),
-          ...(gitops.fleetWorkspace ? { workspace: gitops.fleetWorkspace } : {}),
-        });
+        fleet = renderFleet(rendered, ctx, fleetTargetFor(cluster, gitops));
       } catch (error) {
         if (error instanceof RenderError) return reply.code(422).send({ error: "render_failed", message: error.message });
         throw error;
@@ -217,7 +212,9 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
       ].join("\n");
       let commit;
       try {
-        commit = await gitops.commit(fleet.files, params.approvalId ? `${message}\n\nApproved request ${params.approvalId} from an AI agent.` : message);
+        commit = await gitops.commit(fleet.files, params.approvalId ? `${message}\n\nApproved request ${params.approvalId} from an AI agent.` : message, {
+          remove: staleGitRepoPaths(ctx, cluster, await clusters.listClusters()),
+        });
       } catch (error) {
         if (error instanceof GitOpsError) {
           request.log.error(error);

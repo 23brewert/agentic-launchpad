@@ -18,7 +18,13 @@ export interface GitOpsWriter {
   readonly fleetClientSecretName?: string;
   /** Fleet workspace for the GitRepos; fleet-default unless set. */
   readonly fleetWorkspace?: string;
-  commit(files: Record<string, string>, message: string): Promise<GitOpsCommit>;
+  /** Writes files, and removes any listed paths that exist, in one commit. */
+  commit(files: Record<string, string>, message: string, options?: CommitOptions): Promise<GitOpsCommit>;
+}
+
+export interface CommitOptions {
+  /** Paths to delete when they exist, for example an environment's GitRepo after it moved clusters. */
+  remove?: string[];
 }
 
 export class GitOpsError extends Error {}
@@ -86,15 +92,26 @@ export class GitHubGitOpsWriter implements GitOpsWriter {
     return json;
   }
 
-  async commit(files: Record<string, string>, message: string): Promise<GitOpsCommit> {
+  async commit(files: Record<string, string>, message: string, options: CommitOptions = {}): Promise<GitOpsCommit> {
     const ref = `/git/ref/heads/${encodeURIComponent(this.branch)}`;
+    const remove = (options.remove ?? []).filter((p) => !(p in files));
     // Retry once if someone else moved the branch between our read and our update.
     for (let attempt = 0; ; attempt++) {
       const head = await this.must<{ object: { sha: string } }>("GET", ref);
       const parent = await this.must<{ tree: { sha: string } }>("GET", `/git/commits/${head.object.sha}`);
+      // Deleting a path that does not exist fails, so only remove what is there.
+      let existing: string[] = [];
+      if (remove.length) {
+        const listing = await this.must<{ tree: { path: string; type: string }[] }>("GET", `/git/trees/${parent.tree.sha}?recursive=1`);
+        const present = new Set(listing.tree.filter((e) => e.type === "blob").map((e) => e.path));
+        existing = remove.filter((p) => present.has(p));
+      }
       const tree = await this.must<{ sha: string }>("POST", "/git/trees", {
         base_tree: parent.tree.sha,
-        tree: Object.entries(files).map(([path, content]) => ({ path, mode: "100644", type: "blob", content })),
+        tree: [
+          ...Object.entries(files).map(([path, content]) => ({ path, mode: "100644", type: "blob", content })),
+          ...existing.map((path) => ({ path, mode: "100644", type: "blob", sha: null })),
+        ],
       });
       if (tree.sha === parent.tree.sha) return { sha: head.object.sha, changed: false };
       const commit = await this.must<{ sha: string; html_url?: string }>("POST", "/git/commits", {
@@ -128,12 +145,14 @@ export class MemoryGitOpsWriter implements GitOpsWriter {
     readonly fleetWorkspace?: string,
   ) {}
 
-  async commit(files: Record<string, string>, message: string): Promise<GitOpsCommit> {
-    const changed = Object.entries(files).some(([p, c]) => this.files.get(p) !== c);
+  async commit(files: Record<string, string>, message: string, options: CommitOptions = {}): Promise<GitOpsCommit> {
+    const removed = (options.remove ?? []).filter((p) => !(p in files) && this.files.has(p));
+    const changed = removed.length > 0 || Object.entries(files).some(([p, c]) => this.files.get(p) !== c);
     if (!changed) return { sha: this.commits.at(-1)?.sha ?? "0".repeat(40), changed: false };
     for (const [p, c] of Object.entries(files)) this.files.set(p, c);
+    for (const p of removed) this.files.delete(p);
     const sha = (this.commits.length + 1).toString(16).padStart(40, "0");
-    this.commits.push({ sha, message, paths: Object.keys(files) });
+    this.commits.push({ sha, message, paths: [...Object.keys(files), ...removed] });
     return { sha, changed: true };
   }
 }

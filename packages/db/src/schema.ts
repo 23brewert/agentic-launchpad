@@ -271,8 +271,15 @@ export const roleBindings = pgTable(
  * Kubernetes clusters that run project environments. Each runs the cluster
  * agent, which authenticates with a token whose SHA-256 is stored here.
  */
+/**
+ * How Fleet reaches a cluster. central: one Rancher manages many clusters and
+ * one root GitRepo applies fleet/gitrepos. standalone: the cluster runs its own
+ * Rancher (Fleet calls it local) and applies only fleet/clusters/<name>/gitrepos.
+ */
+export const clusterFleetMode = pgEnum("cluster_fleet_mode", ["central", "standalone"]);
+
 export const clusters = pgTable("clusters", {
-  /** Name in Launchpad and Fleet, for example rke2-dev. Environments refer to it. */
+  /** Unique name in Launchpad, for example rke2-dev. Environments refer to it. */
   name: text("name").primaryKey(),
   baseDomain: text("base_domain").notNull(),
   ingressClassName: text("ingress_class_name"),
@@ -281,6 +288,13 @@ export const clusters = pgTable("clusters", {
   lastReportAt: timestamp("last_report_at", { withTimezone: true }),
   /** OpenCost API base URL the cost collector queries, for example http://opencost.opencost.svc:9003. */
   opencostUrl: text("opencost_url"),
+  fleetMode: clusterFleetMode("fleet_mode").notNull().default("central"),
+  /** Fleet's name for the cluster. Defaults to the Launchpad name (central) or local (standalone). */
+  fleetClusterName: text("fleet_cluster_name"),
+  /** Fleet workspace for its GitRepos. Defaults to the install setting (central) or fleet-local (standalone). */
+  fleetWorkspace: text("fleet_workspace"),
+  /** Secret in that workspace with Git read credentials. Defaults to the install setting. */
+  fleetClientSecretName: text("fleet_client_secret_name"),
   createdBy: text("created_by").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });

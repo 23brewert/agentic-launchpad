@@ -21,12 +21,22 @@ function fakeGitHub(opts: { conflictOnce?: boolean } = {}) {
     if (method === "GET" && path.startsWith("/git/commits/")) return json(200, { tree: { sha: commits.get(path.split("/").pop()!)!.tree } });
     if (method === "POST" && path === "/git/trees") {
       const files = { ...trees.get(body.base_tree)! };
-      for (const entry of body.tree) files[entry.path] = entry.content;
+      for (const entry of body.tree) {
+        if (entry.sha === null) {
+          // Like GitHub: deleting a path that is not there is an error.
+          if (!(entry.path in files)) return json(422, { message: "GitRPC::BadObjectState" });
+          delete files[entry.path];
+        } else files[entry.path] = entry.content;
+      }
       const same = JSON.stringify(files) === JSON.stringify(trees.get(body.base_tree));
       if (same) return json(201, { sha: body.base_tree });
       const sha = `t${++n}`;
       trees.set(sha, files);
       return json(201, { sha });
+    }
+    if (method === "GET" && path.startsWith("/git/trees/")) {
+      const files = trees.get(path.split("/").pop()!)!;
+      return json(200, { tree: Object.keys(files).map((p) => ({ path: p, type: "blob" })) });
     }
     if (method === "POST" && path === "/git/commits") {
       const sha = `c${++n}`;
@@ -60,6 +70,17 @@ describe("GitHubGitOpsWriter", () => {
     expect(fake.files()).toMatchObject({ "README.md": "hi", "projects/shop/dev/fleet.yaml": "a" });
     const second = await w.commit({ "projects/shop/dev/fleet.yaml": "a" }, "Deploy");
     expect(second).toEqual({ sha: first.sha, changed: false });
+  });
+
+  it("removes the listed paths that exist in the same commit", async () => {
+    const fake = fakeGitHub();
+    const w = writer(fake);
+    await w.commit({ "fleet/clusters/a/gitrepos/shop-dev.yaml": "old" }, "Deploy");
+    const moved = await w.commit({ "fleet/clusters/b/gitrepos/shop-dev.yaml": "new" }, "Deploy", {
+      remove: ["fleet/clusters/a/gitrepos/shop-dev.yaml", "fleet/gitrepos/shop-dev.yaml"],
+    });
+    expect(moved.changed).toBe(true);
+    expect(Object.keys(fake.files()).sort()).toEqual(["README.md", "fleet/clusters/b/gitrepos/shop-dev.yaml"]);
   });
 
   it("retries once when the branch moved", async () => {
