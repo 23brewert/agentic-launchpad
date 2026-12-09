@@ -32,6 +32,44 @@ Pick the allowed images for your runtime from `get_policy`. The examples use pub
 - **PHP**: install with `composer install --no-dev --classmap-authoritative`, run php-fpm behind a web server in the same image, or a single-process server such as FrankenPHP, as a non-root user.
 - **Static front ends** (React, Vue, Angular): build in a Node stage, serve the output with an unprivileged web server image listening on a port above 1024 (for example 8080). Call the API with relative URLs (`/api/...`) and route `/api` to the API service on the same host; a static bundle cannot read environment variables at runtime. See the `multi-service-app` skill. Single-page apps need the web server to fall back to `index.html` for unknown paths.
 
+### nginx for static front ends
+
+The official `nginx` image fails the runtime contract as is: its entrypoint scripts rewrite `/etc/nginx/conf.d` and it writes its pid file and temp files under `/var`, which the read-only root filesystem refuses, and it listens on port 80 as root. Use `nginxinc/nginx-unprivileged` (when allowed) or give the official image a config that keeps everything in `/tmp`:
+
+```dockerfile
+FROM nginx:<version>-alpine@sha256:<digest>
+LABEL org.opencontainers.image.base.name="nginx:<version>-alpine"
+COPY nginx.conf /etc/nginx/nginx.conf
+COPY --from=build /src/dist /usr/share/nginx/html
+EXPOSE 8080
+USER 101
+# Run nginx directly: the image's entrypoint scripts write to /etc/nginx.
+ENTRYPOINT ["nginx", "-g", "daemon off;"]
+```
+
+```nginx
+pid /tmp/nginx.pid;
+events {}
+http {
+  include /etc/nginx/mime.types;
+  client_body_temp_path /tmp/client_temp;
+  proxy_temp_path /tmp/proxy_temp;
+  fastcgi_temp_path /tmp/fastcgi_temp;
+  uwsgi_temp_path /tmp/uwsgi_temp;
+  scgi_temp_path /tmp/scgi_temp;
+  access_log /dev/stdout;
+  error_log /dev/stderr;
+  server {
+    listen 8080;
+    root /usr/share/nginx/html;
+    location = /healthz { return 200 "ok"; }
+    location / { try_files $uri /index.html; }
+  }
+}
+```
+
+The `try_files` line is the single-page-app fallback. Do not proxy `/api` from nginx: give the API service `ingress: { path: /api }` on the same host instead (see `multi-service-app`).
+
 ## Example
 
 ```dockerfile

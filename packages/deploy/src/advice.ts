@@ -30,6 +30,27 @@ export function specWarnings(spec: LaunchpadSpec): SpecWarning[] {
     });
   }
 
+  // A non-root path only makes sense on a host that something else serves at
+  // "/". host defaults to the service name, so an API on /api without a shared
+  // host gets its own hostname and a same-origin front end never reaches it.
+  const rootHosts = new Set(spec.services.filter((s) => s.ingress?.path === "/").map((s) => s.ingress!.host ?? s.name));
+  spec.services.forEach((svc, i) => {
+    if (!svc.ingress || svc.ingress.path === "/") return;
+    const host = svc.ingress.host ?? svc.name;
+    if (rootHosts.has(host)) return;
+    const front = spec.services.find((s) => s.ingress?.path === "/");
+    out.push({
+      rule: "config.ingress_host",
+      path: `services[${i}].ingress`,
+      message: `"${svc.name}" is served on host "${host}" at ${svc.ingress.path}, and no service serves / on that host${
+        svc.ingress.host === undefined ? ` (host defaults to the service name)` : ""
+      }.${front ? ` "${front.name}" is on host "${front.ingress!.host ?? front.name}", so relative calls to ${svc.ingress.path} from it will not reach "${svc.name}".` : ""}`,
+      fix: front
+        ? `To share one origin, set the same host on both, such as host: ${front.ingress!.host ?? front.name} on "${svc.name}". To keep separate hostnames, pass the front end LAUNCHPAD_${svc.name.toUpperCase().replace(/-/g, "_")}_PUBLIC_URL and allow its origin with CORS.`
+        : `Set path: / unless the app really answers only under ${svc.ingress.path}, or put a service on / with the same host.`,
+    });
+  });
+
   spec.services.forEach((svc, i) => {
     const lastSlash = svc.image.lastIndexOf("/");
     const tagged = svc.image.indexOf(":", lastSlash) > -1 && !svc.image.includes("@");
@@ -80,4 +101,38 @@ export function specWarnings(spec: LaunchpadSpec): SpecWarning[] {
     }
   });
   return out;
+}
+
+/** Where each exposed service will answer, with the host default filled in. */
+export interface ResolvedRoute {
+  service: string;
+  host: string;
+  path: string;
+  /** URL pattern; the project, tier and cluster base domain are filled in at deploy. */
+  url: string;
+  prodUrl: string;
+}
+
+export function resolvedRoutes(spec: LaunchpadSpec): ResolvedRoute[] {
+  return spec.services
+    .filter((s) => s.ingress)
+    .map((s) => {
+      const host = s.ingress!.host ?? s.name;
+      const path = s.ingress!.path;
+      return {
+        service: s.name,
+        host,
+        path,
+        url: `https://${host}-<project>-<tier>.<base domain>${path}`,
+        prodUrl: `https://${host}-<project>.<base domain>${path}`,
+      };
+    });
+}
+
+/** The spec as validate_config returns it: every ingress shows the host it gets. */
+export function withResolvedHosts(spec: LaunchpadSpec): LaunchpadSpec {
+  return {
+    ...spec,
+    services: spec.services.map((s) => (s.ingress ? { ...s, ingress: { ...s.ingress, host: s.ingress.host ?? s.name } } : s)),
+  };
 }

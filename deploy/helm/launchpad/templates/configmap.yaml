@@ -63,6 +63,9 @@ data:
   LAUNCHPAD_GITOPS_FLEET_WORKSPACE: {{ . | quote }}
   {{- end }}
   {{- end }}
+  {{- with .Values.tls.clusterIssuer }}
+  LAUNCHPAD_TLS_CLUSTER_ISSUER: {{ . | quote }}
+  {{- end }}
   {{- with .Values.catalogImages }}
   LAUNCHPAD_CATALOG_IMAGES: {{ toJson . | quote }}
   {{- end }}

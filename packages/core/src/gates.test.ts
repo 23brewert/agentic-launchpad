@@ -130,6 +130,19 @@ describe("evaluateGate", () => {
     expect(result.checks.map((c) => c.id)).toContain(GATE_KEYS.signatureRequired);
   });
 
+  it("warns in dev and fails from test up when test results are missing, naming what to attach", () => {
+    const bare = evidence({ metrics: {} });
+    const dev = evaluateGate({ tag: "1.4.2", evidence: bare, tier: "dev", thresholds: recommended, baseImageRules: RULES, now: NOW });
+    const check = dev.checks.find((c) => c.id === "quality.tests_failed");
+    expect(check?.status).toBe("warn");
+    expect(check?.message).toContain("attestations/metrics/v1");
+    expect(check?.message).toContain('{"metrics":{"quality.tests_failed":0}}');
+    expect(dev.blocking).not.toContain("quality.tests_failed");
+    const test = evaluateGate({ tag: "1.4.2", evidence: bare, tier: "test", thresholds: recommended, baseImageRules: RULES, now: NOW });
+    expect(test.checks.find((c) => c.id === "quality.tests_failed")?.status).toBe("fail");
+    expect(test.blocking).toContain("quality.tests_failed");
+  });
+
   it("lets a dev-machine build into dev but not stage", () => {
     const local = evidence({ provenance: { verified: false, origin: "local" } });
     expect(evaluateGate({ tag: "1.4.2", evidence: local, tier: "dev", thresholds: recommended, baseImageRules: RULES, now: NOW }).verdict).toBe("pass");

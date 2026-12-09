@@ -216,6 +216,36 @@ need nothing beyond this guide.
 
 ### Unreleased
 
+- **Catalog services work without setup.** Redis dependencies used to fail
+  with `render_failed` unless the chart's `catalogImages` named an image, and
+  allowing `docker.io/library/redis` in the image allowlist did not help (the
+  Redis operator cannot run that image). Launchpad now ships the images the
+  operators are built for (Redis and Sentinel from the Redis operator,
+  PostgreSQL 16 to 18 from CloudNativePG), shown under **Admin > Images and
+  mirrors > Catalog service images**, where platform admins can replace any
+  of them. Chart `catalogImages` entries still apply and win over the built-in
+  ones. `validate_config` and `check_compliance` now report a dependency the
+  org cannot run as an error (`catalog_image_missing`), and
+  `get_service_catalog` shows each kind's availability. Nodes that cannot
+  reach `quay.io` or `ghcr.io` need a mirror in RKE2 `registries.yaml` or
+  replacement images; see [integrations.md](integrations.md#2-catalog-images).
+- **Environment TLS issuer.** New chart value `tls.clusterIssuer` (env
+  `LAUNCHPAD_TLS_CLUSTER_ISSUER`) names the cert-manager ClusterIssuer for
+  environment ingresses. It was never wired before, so environments were
+  served over plain HTTP; set it to get TLS on the next deploy.
+- **Test results warn in dev.** A missing CI metrics attestation (for example
+  `quality.tests_failed`) is now a warning in dev and still fails from test
+  up, and the message names the predicate and JSON to attach (see
+  [gates.md](gates.md#attach-test-results)).
+- **Agent experience.** `validate_config` returns each service's resolved
+  ingress host and URL pattern and warns when a sub-path service has no `/`
+  service on its host. `services[].build` (context and Dockerfile) is
+  accepted and lets `check_compliance` pair each service with its Dockerfile;
+  `.dockerignore` is checked per build context. `create_project` accepts SSH
+  remotes and stores them as HTTPS. New MCP tool `get_server_info`, and
+  `whoami` includes the server version. The MCP image takes a `VERSION` build
+  argument like the API.
+
 - **Version tags are required.** Every Launchpad image now has a version:
   builds from `main` are `X.Y.Z-main.<run>`, releases `X.Y.Z`. The chart
   refuses `image.tag: main` or `latest`; set a version instead (the Images

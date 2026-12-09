@@ -5,6 +5,7 @@ import {
   CreateRoleBindingInput,
   CreateOrgUnitInput,
   CreateProjectInput,
+  normalizeRepoUrl,
   DEFAULT_BRANDING,
   HUMAN_ONLY_ACTIONS,
   LAUNCHPAD_VERSION,
@@ -44,6 +45,7 @@ import { registerLifecycleRoutes } from "./lifecycle/routes.js";
 import { registerSecretRoutes } from "./secrets/routes.js";
 import type { RenderContext } from "@launchpad/deploy";
 import { effectiveBranding, registerSettingsRoutes } from "./settings-routes.js";
+import { catalogImageSource, registerCatalogImageRoutes } from "./catalog-images.js";
 import type { z } from "zod";
 import { type CostOptions, registerCostRoutes } from "./costs/routes.js";
 import { agentPolicySource, deployLimiter, registerAgentGuard } from "./security/guardrails.js";
@@ -62,6 +64,8 @@ export interface AppOptions {
   gitops?: GitOpsWriter;
   /** Allowed catalog images by kind and version, from LAUNCHPAD_CATALOG_IMAGES. */
   catalogImages?: RenderContext["catalogImages"];
+  /** cert-manager ClusterIssuer for environment ingresses (LAUNCHPAD_TLS_CLUSTER_ISSUER). */
+  tlsClusterIssuer?: string;
   settings: SettingsRepository;
   auth: Omit<AuthOptions, "publicPaths" | "oauthRepo" | "mcpResource">;
   oauthRepo: OAuthRepository;
@@ -250,7 +254,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     const input = parse(CreateProjectInput, request.body, reply);
     if (!input) return reply;
     await authorize(request, "project.create", { type: "org_unit", id: input.teamId });
-    return reply.code(201).send(await repo.createProject(actorOf(request), input));
+    return reply.code(201).send(await repo.createProject(actorOf(request), { ...input, repoUrl: normalizeRepoUrl(input.repoUrl) }));
   });
 
   app.get<{ Querystring: { resourceType?: string; resourceId?: string } }>("/api/v1/audit", async (request) => {
@@ -297,7 +301,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   }
   registerPortalRoutes(app, { repo, rbac, authorize, actorOf });
   const policies = options.upgradePolicies;
+  const catalogImages = catalogImageSource(options.settings, options.catalogImages);
   registerComplianceRoutes(app, {
+    catalogImages: () => catalogImages.effective(),
     ...(options.gates ? { gates: options.gates } : {}),
     ...(policies && {
       renovateConfigFor: async (request: FastifyRequest, projectId: string) => {
@@ -325,7 +331,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       authorize,
       can,
       actorOf,
-      ...(options.catalogImages ? { catalogImages: options.catalogImages } : {}),
+      catalogImages: () => catalogImages.effective(),
     });
   }
   const runDeploy = registerDeployRoutes(app, {
@@ -333,7 +339,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     clusters: options.clusters,
     deploys: options.deploys,
     ...(options.gitops ? { gitops: options.gitops } : {}),
-    ...(options.catalogImages ? { catalogImages: options.catalogImages } : {}),
+    catalogImages: () => catalogImages.effective(),
+    ...(options.tlsClusterIssuer ? { tlsClusterIssuer: options.tlsClusterIssuer } : {}),
     ...(options.lifecycle ? { lifecycle: options.lifecycle } : {}),
     ...(options.secretStores ? { secretStores: options.secretStores } : {}),
     ...(options.secretsNamespace ? { secretsNamespace: options.secretsNamespace } : {}),
@@ -361,6 +368,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     });
   }
   registerSettingsRoutes(app, { repo, settings: options.settings, envBranding: branding, authorize, actorOf });
+  registerCatalogImageRoutes(app, { settings: options.settings, seed: options.catalogImages, source: catalogImages, authorize, actorOf });
   if (options.costs) registerCostRoutes(app, { repo, rbac, costs: options.costs, authorize, actorOf });
   if (options.lifecycle) {
     registerLifecycleRoutes(app, {

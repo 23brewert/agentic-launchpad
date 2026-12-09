@@ -99,8 +99,11 @@ export interface ResolvedSecretStore {
 }
 
 export class RenderError extends Error {
-  constructor(message: string) {
+  /** A specific reason callers can act on, such as catalog_image_missing. */
+  readonly code: string | undefined;
+  constructor(message: string, code?: string) {
     super(message);
     this.name = "RenderError";
+    this.code = code;
   }
 }

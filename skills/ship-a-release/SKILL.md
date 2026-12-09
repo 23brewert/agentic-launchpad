@@ -14,7 +14,102 @@ The gates check what the image proves about itself. Make sure the build produces
 - **SLSA provenance**: from CI (GitHub Actions `actions/attest-build-provenance`, GitLab, Bitbucket, Harness). Builds from a laptop are fine for dev, but stage and prod usually require a CI build.
 - **An SBOM**: CycloneDX or SPDX, attested with `cosign attest --type cyclonedx`. Without one the worker generates it, which is slower.
 - **The base image annotation**: the `org.opencontainers.image.base.name` label from the Dockerfile.
-- Optionally, **quality and reliability metrics** (test results, coverage) attested by CI, if the org's thresholds need them.
+- **Test results**: a metrics attestation with at least `quality.tests_failed`. The recommended thresholds require it from `test` up, and dev shows a warning without it. See "Attach test results" below.
+
+### Attach test results
+
+Launchpad does not parse JUnit or other report files. CI counts the results and attests the numbers to the image digest as an in-toto predicate:
+
+- predicate type: `https://github.com/23brewert/agentic-launchpad/attestations/metrics/v1`
+- predicate: `{"metrics":{"quality.tests_failed":0,"quality.tests_passed":412,"quality.coverage_pct":81.5}}`
+- keys start with `quality.`, `reliability.` or `security.` and hold finite numbers; anything else is dropped. Only keys the thresholds name are checked.
+- sign it with the same trusted identity as the image signature, or the verifier ignores it.
+
+```sh
+cat > metrics.json <<'JSON'
+{"metrics":{"quality.tests_failed":0,"quality.coverage_pct":81.5}}
+JSON
+cosign attest --yes --type https://github.com/23brewert/agentic-launchpad/attestations/metrics/v1 \
+  --predicate metrics.json registry.example.com/team/app@sha256:...
+```
+
+GitHub Actions, after the push step (needs `id-token: write` for keyless signing):
+
+```yaml
+- uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+- name: Attest test results
+  env:
+    IMAGE: ${{ steps.meta.outputs.image }}@${{ steps.push.outputs.digest }}
+  run: |
+    failed=$(jq '[.testResults[].assertionResults[] | select(.status=="failed")] | length' test-results.json)
+    jq -n --argjson f "$failed" '{metrics: {"quality.tests_failed": $f}}' > metrics.json
+    cosign attest --yes --type https://github.com/23brewert/agentic-launchpad/attestations/metrics/v1 \
+      --predicate metrics.json "$IMAGE"
+```
+
+Adapt the counting line to the test runner (JUnit XML: sum the `failures` and `errors` attributes). Attest after the tests ran against this build; never write a hard-coded 0. If the attestation is added after registering, call `register_image` again with the same reference to re-verify.
+
+### CI template (GitHub Actions)
+
+One job per service. Read each service's `build` from launchpad.yaml (or its directory) for `context` and `file`. Pin every action by commit SHA in the real workflow (Renovate keeps them current); tags are shown here for readability.
+
+```yaml
+name: release
+on:
+  push:
+    tags: ["v*"]
+    branches: [main]
+permissions:
+  contents: read
+  packages: write
+  id-token: write        # keyless cosign signing
+  attestations: write    # build provenance
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [{ name: frontend, context: frontend }, { name: backend, context: backend }]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test
+        working-directory: ${{ matrix.service.context }}
+        run: npm ci && npm test -- --reporter=json --outputFile=test-results.json
+      - name: Version
+        id: v
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else echo "version=$(jq -r .version ${{ matrix.service.context }}/package.json)-main.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"; fi
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
+      - name: Build and push
+        id: push
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.service.context }}
+          push: true
+          sbom: true
+          provenance: mode=max
+          tags: ghcr.io/${{ github.repository }}/${{ matrix.service.name }}:${{ steps.v.outputs.version }}
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ghcr.io/${{ github.repository }}/${{ matrix.service.name }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      - uses: sigstore/cosign-installer@v4
+      - name: Sign and attest test results
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}/${{ matrix.service.name }}@${{ steps.push.outputs.digest }}
+        run: |
+          cosign sign --yes "$IMAGE"
+          failed=$(jq '[.testResults[].assertionResults[] | select(.status=="failed")] | length' ${{ matrix.service.context }}/test-results.json)
+          jq -n --argjson f "$failed" '{metrics: {"quality.tests_failed": $f}}' > metrics.json
+          cosign attest --yes --type https://github.com/23brewert/agentic-launchpad/attestations/metrics/v1 \
+            --predicate metrics.json "$IMAGE"
+```
+
+Then `register_image` with `<repo>:<version>@<digest>` for each service. The signing identity must match the org's trusted identity in `get_policy`; adapt registry, test command and counting line to the project. For GitLab, Bitbucket or Harness, keep the same steps in that system.
 
 If the user has no CI pipeline yet, offer to write one for their CI system that does all of the above. Use their CI system; do not switch systems.
 
@@ -31,6 +126,7 @@ Every build gets a version tag: a semantic version such as `1.4.2`, `1.5.0-rc.1`
 - `verdict: pass`: go on.
 - `verdict: fail`: read `blocking`. Fix the cause in the code, Dockerfile or pipeline, then build a new image. Common fixes:
   - signature or provenance not verified: sign with the trusted identity, attest provenance in CI.
+  - `no evidence for quality.tests_failed` (or another `quality.*` key): the metrics attestation is missing or signed by an untrusted identity. Attach it as in "Attach test results", then register again. In dev this is a warning only.
   - vulnerabilities: update the base image digest or the vulnerable dependency.
   - `security.known_compromised`: the image contains a package version known to be malicious (an OSV `MAL-` advisory). Do not try to waive it. Remove or replace that version (Renovate's fix PR does this when one exists), rotate any secrets the build or app could reach, tell the user, and build a new image. When the org's upgrade policy only warns, the check shows `warn` and does not block, but still tell the user.
   - base image not allowed: switch to a base from `get_policy`.

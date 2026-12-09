@@ -19,7 +19,7 @@ import {
   seedDemoData,
 } from "@launchpad/db";
 import { buildApp } from "./app.js";
-import { gitopsFromEnv, catalogImagesFromEnv } from "./deploy/config.js";
+import { gitopsFromEnv, catalogImagesFromEnv, tlsFromEnv } from "./deploy/config.js";
 import { Sealer } from "./auth/crypto.js";
 import { OidcProvider } from "./auth/oidc.js";
 import { ensureLocalAdmin } from "./auth/plugin.js";
@@ -105,6 +105,7 @@ const app = await buildApp({
   lifecycle,
   ...(notify ? { notify } : {}),
   ...catalogImagesFromEnv(env),
+  ...tlsFromEnv(env),
   settings,
   gates,
   evidenceMaxAgeHours: Number(env.LAUNCHPAD_GATE_EVIDENCE_MAX_AGE_HOURS ?? 24),

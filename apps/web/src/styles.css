@@ -2100,3 +2100,13 @@ p.padded {
 .nowrap {
   white-space: nowrap;
 }
+
+.catalog-image-form {
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--lp-space-3);
+}
+
+.catalog-image-form .field:last-of-type {
+  flex: 1 1 320px;
+}

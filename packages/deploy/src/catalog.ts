@@ -5,7 +5,8 @@ import {
   type RenderContext,
 } from "./context.js";
 import { LABELS, commonLabels, envPrefix, namespaceName } from "./labels.js";
-import { forTier, type CatalogKind, type Dependency } from "./spec.js";
+import { forTier, type CatalogKind, type Dependency, type LaunchpadSpec } from "./spec.js";
+import { ENVIRONMENT_TIERS } from "@launchpad/core";
 
 /**
  * Catalog services run on operators installed once per cluster:
@@ -60,6 +61,56 @@ function storageFor(dep: Dependency, ctx: RenderContext): string {
   return forTier(dep.storage, ctx.tier, DEFAULT_STORAGE[dep.kind]);
 }
 
+/**
+ * Images Launchpad uses for catalog services when neither the chart nor a
+ * platform admin sets one. They are the images the operators are built and
+ * tested with: the Redis operator needs its own Redis images (their
+ * entrypoint writes redis.conf from the operator's settings, which the
+ * official docker.io/library/redis image does not do), and CloudNativePG
+ * needs its PostgreSQL operand images. Admins replace any of them, for
+ * example with a copy in their own registry, on Admin > Images and mirrors.
+ * Postgres without a version and buckets use the operator's own default.
+ */
+export const BUILTIN_CATALOG_IMAGES: Readonly<Record<CatalogKind | "redis-sentinel", Readonly<Record<string, string>>>> = {
+  postgres: {
+    "16": "ghcr.io/cloudnative-pg/postgresql:16.16-standard-trixie",
+    "17": "ghcr.io/cloudnative-pg/postgresql:17.12-standard-trixie",
+    "18": "ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie",
+  },
+  redis: {
+    default: "quay.io/opstree/redis:v8.2.1",
+    "8": "quay.io/opstree/redis:v8.2.1",
+    "7": "quay.io/opstree/redis:v7.0.15",
+  },
+  // The operator publishes Sentinel 7 images; Sentinel 7 monitors Redis 8.
+  "redis-sentinel": {
+    default: "quay.io/opstree/redis-sentinel:v7.0.15",
+    "8": "quay.io/opstree/redis-sentinel:v7.0.15",
+    "7": "quay.io/opstree/redis-sentinel:v7.0.15",
+  },
+  bucket: {},
+};
+
+const CATALOG_IMAGE_EXAMPLES: Record<CatalogKind | "redis-sentinel", string> = {
+  postgres: BUILTIN_CATALOG_IMAGES.postgres["18"]!,
+  redis: BUILTIN_CATALOG_IMAGES.redis.default!,
+  "redis-sentinel": BUILTIN_CATALOG_IMAGES["redis-sentinel"].default!,
+  bucket: "quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z",
+};
+
+/** Says exactly which catalog image is missing and where a platform admin sets it. */
+export function missingCatalogImage(kind: CatalogKind | "redis-sentinel", version: string | undefined, depName: string, why = ""): string {
+  const key = version ?? "default";
+  const known = Object.keys(BUILTIN_CATALOG_IMAGES[kind]).filter((v) => v !== "default");
+  return (
+    `no ${kind} image is set for version "${key}" (needed by dependency "${depName}"${why}). ` +
+    (known.length ? `Launchpad has ${kind} images for version ${known.join(", ")}. ` : "") +
+    `A platform admin adds one under Admin > Images and mirrors > Catalog service images (kind ${kind}, version ${key}), ` +
+    `for example ${CATALOG_IMAGE_EXAMPLES[kind]}.` +
+    (version ? ` Or remove version from the dependency to use the default image.` : "")
+  );
+}
+
 function catalogImage(kind: CatalogKind | "redis-sentinel", version: string | undefined, ctx: RenderContext) {
   const allowed = ctx.catalogImages?.[kind];
   return allowed?.[version ?? "default"];
@@ -87,7 +138,8 @@ function renderPostgres(dep: Dependency, ctx: RenderContext, out: CatalogRender)
   const image = catalogImage("postgres", dep.version, ctx);
   if (dep.version && !image) {
     throw new RenderError(
-      `PostgreSQL ${dep.version} for "${dep.name}" is not on the allowed images list; ask an org admin to allow it or remove the version`,
+      missingCatalogImage("postgres", dep.version, dep.name),
+      "catalog_image_missing",
     );
   }
   const instances = replicasFor(dep, ctx);
@@ -118,7 +170,8 @@ function renderRedis(dep: Dependency, ctx: RenderContext, out: CatalogRender) {
   const image = catalogImage("redis", dep.version, ctx);
   if (!image) {
     throw new RenderError(
-      `no Redis image is allowed for "${dep.name}"${dep.version ? ` at version ${dep.version}` : ""}; ask an org admin to add one to the allowed images list`,
+      missingCatalogImage("redis", dep.version, dep.name),
+      "catalog_image_missing",
     );
   }
   const secretName = `${dep.name}-redis-auth`;
@@ -151,7 +204,8 @@ function renderRedis(dep: Dependency, ctx: RenderContext, out: CatalogRender) {
     const sentinelImage = catalogImage("redis-sentinel", dep.version, ctx);
     if (!sentinelImage) {
       throw new RenderError(
-        `no Redis Sentinel image is allowed for "${dep.name}"; replicated Redis in ${ctx.tier} needs one on the allowed images list`,
+        missingCatalogImage("redis-sentinel", dep.version, dep.name, `, because Redis runs replicated in ${ctx.tier}`),
+        "catalog_image_missing",
       );
     }
     out.objects.push({
@@ -273,5 +327,42 @@ export function renderCatalog(deps: Dependency[], ctx: RenderContext): CatalogRe
     ctx,
     out,
   );
+  return out;
+}
+
+/** A dependency the org's catalog images cannot run yet, found before anything is built or deployed. */
+export interface CatalogImageIssue {
+  path: string;
+  severity: "error" | "warning";
+  code: "catalog_image_missing";
+  message: string;
+}
+
+/**
+ * Checks a spec's dependencies against the allowed catalog images, so an agent
+ * learns before building around Redis that the org has not allowed an image.
+ */
+export function catalogImageIssues(spec: LaunchpadSpec, images: RenderContext["catalogImages"]): CatalogImageIssue[] {
+  const out: CatalogImageIssue[] = [];
+  const has = (kind: CatalogKind | "redis-sentinel", version: string | undefined) => Boolean(images?.[kind]?.[version ?? "default"]);
+  spec.dependencies.forEach((dep, i) => {
+    const path = `dependencies[${i}]`;
+    if (dep.kind === "redis" && !has("redis", dep.version)) {
+      out.push({ path, severity: "error", code: "catalog_image_missing", message: missingCatalogImage("redis", dep.version, dep.name) });
+    } else if (dep.kind === "postgres" && dep.version && !has("postgres", dep.version)) {
+      out.push({ path, severity: "error", code: "catalog_image_missing", message: missingCatalogImage("postgres", dep.version, dep.name) });
+    }
+    if (dep.kind === "redis" && !has("redis-sentinel", dep.version)) {
+      const replicated = ENVIRONMENT_TIERS.filter((tier) => forTier(dep.replicas, tier, DEFAULT_CATALOG_REPLICAS[tier]) > 1);
+      if (replicated.length) {
+        out.push({
+          path,
+          severity: "warning",
+          code: "catalog_image_missing",
+          message: missingCatalogImage("redis-sentinel", dep.version, dep.name, `, because Redis runs replicated in ${replicated.join(", ")}`),
+        });
+      }
+    }
+  });
   return out;
 }

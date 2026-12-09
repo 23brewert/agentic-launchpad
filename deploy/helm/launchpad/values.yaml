@@ -122,8 +122,14 @@ gitops:
     appId: ""
     installationId: ""
 
-# Allowed catalog images, by kind and version (see docs/deploy.md). Rendered as JSON.
+# Allowed catalog images, by kind and version (see docs/integrations.md). Rendered
+# as JSON. Platform admins can add or replace entries on Admin > Images and mirrors.
 catalogImages: {}
+
+tls:
+  # cert-manager ClusterIssuer that environment ingresses use for certificates,
+  # on every cluster. Empty serves environments over plain HTTP.
+  clusterIssuer: ""
 
 gates:
   # Evidence older than this is collected again before a promotion.

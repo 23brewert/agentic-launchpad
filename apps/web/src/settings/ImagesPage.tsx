@@ -2,6 +2,7 @@ import { ENVIRONMENT_TIERS, type EnvironmentTier, MirrorKind, type MirrorKind as
 import { useState } from "react";
 import { ApiError, api, type BaseImageRule, type BaseImageRuleInput, type RegistryMirror } from "../api.js";
 import { formatDate } from "../lib/model.js";
+import { CatalogImagesPanel } from "./CatalogImagesPanel.js";
 import { useSession } from "../lib/session.js";
 import {
   BITNAMI_NOTE,
@@ -321,7 +322,10 @@ export function ImagesPage() {
         <>
           <section className="panel flush" aria-labelledby="allow-title">
             <div className="section-head padded">
-              <h2 id="allow-title">Image allowlist</h2>
+              <div>
+                <h2 id="allow-title">Image allowlist</h2>
+                <p className="hint">Base images apps may build on. Catalog services (PostgreSQL, Redis, buckets) use the catalog service images below.</p>
+              </div>
               {Array.isArray(load.data.rules) && load.data.rules.length > 0 && (
                 <>
                   <label className="visually-hidden" htmlFor="image-filter">
@@ -407,11 +411,16 @@ export function ImagesPage() {
             )}
           </section>
 
+          <CatalogImagesPanel canEdit={session.isPlatformAdmin} />
+
           <section className="panel stack-tight" aria-labelledby="mirror-title">
             <div className="section-head">
               <div>
                 <h2 id="mirror-title">Registry mirrors</h2>
-                <p className="hint">Builds and cluster nodes pull through these, never straight from the public registry.</p>
+                <p className="hint">
+                  Builds and cluster nodes pull through these, never straight from the public registry. Nodes use a mirror once their container
+                  runtime is configured for it (on RKE2, <span className="mono">/etc/rancher/rke2/registries.yaml</span>); see the install guide.
+                </p>
               </div>
               {session.isPlatformAdmin && (
                 <div className="row">

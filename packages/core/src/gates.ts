@@ -536,8 +536,23 @@ function categoryOf(key: string): GateCategory {
   return GateCategory.safeParse(prefix).success ? (prefix as GateCategory) : "quality";
 }
 
+/** in-toto predicate type of the attestation that carries test and quality metrics. */
+export const METRICS_PREDICATE = "https://github.com/23brewert/agentic-launchpad/attestations/metrics/v1";
+
+/** Tiers where a missing metric attestation only warns; the metric itself is still enforced when present. */
+export const METRIC_EVIDENCE_WARN_TIERS: readonly EnvironmentTier[] = ["dev"];
+
+/** Says exactly what to attach when a metric has no evidence. */
+export function missingMetricMessage(key: string): string {
+  return (
+    `no evidence for ${key}: attach a cosign attestation with --type ${METRICS_PREDICATE} ` +
+    `and a predicate like {"metrics":{"${key}":0}} to the image digest, then register the image again ` +
+    `(see the ship-a-release skill, "Attach test results")`
+  );
+}
+
 function describe(key: string, actual: number | undefined, threshold: EffectiveThreshold): string {
-  if (actual === undefined) return `no evidence for ${key}`;
+  if (actual === undefined) return missingMetricMessage(key);
   const op = threshold.direction === "min" ? ">=" : "<=";
   return `${key} is ${actual}, needs ${op} ${threshold.value} (set by ${threshold.setBy})`;
 }
@@ -623,10 +638,14 @@ export function evaluateGate(input: GateInput): GateResult {
     } else if (runtimeKey && input.runtime?.from) {
       message = `${message}, observed in ${input.runtime.from}`;
     }
+    // A missing metric attestation only warns in dev so a first build can land
+    // there; from test up the evidence is required.
+    const warnOnly = actual === undefined && !runtimeKey && !(key in vulnFacts) && METRIC_EVIDENCE_WARN_TIERS.includes(tier);
+    if (warnOnly) message = `${message}; warning only in ${tier}, required from the next environment`;
     checks.push({
       id: key,
       category: categoryOf(key),
-      status: ok ? "pass" : "fail",
+      status: ok ? "pass" : warnOnly ? "warn" : "fail",
       ...(actual !== undefined && { actual }),
       threshold,
       message,

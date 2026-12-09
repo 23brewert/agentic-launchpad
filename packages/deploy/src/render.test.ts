@@ -156,7 +156,7 @@ describe("renderEnvironment", () => {
   });
 
   it("needs an allowed image for Redis", () => {
-    expect(() => renderEnvironment(spec, ctx({ catalogImages: {} }))).toThrow(/no Redis image is allowed/);
+    expect(() => renderEnvironment(spec, ctx({ catalogImages: {} }))).toThrow(/no redis image is set/);
   });
 
   it("lists secrets for the cluster agent to generate and never writes Secret objects", () => {

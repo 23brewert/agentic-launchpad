@@ -268,6 +268,15 @@ apply [`deploy/trust/ca-bundle.yaml`](../deploy/trust/ca-bundle.yaml) after
 creating its source Secret; without it, create the `launchpad-ca-bundle`
 ConfigMap in each project namespace. See [deploy.md](deploy.md#private-ca-for-hosted-apps).
 
+## 6b. Connect the integrations
+
+Follow [integrations.md](integrations.md) on the cluster, at least sections 1
+to 3 (catalog operators, catalog images, cert-manager with your internal CA in
+`tls.clusterIssuer`). For a homelab, also add section 4 (Cilium, Hubble and
+Tetragon: RKE2 with `cni: cilium`), section 5 (OpenCost with your own prices)
+and section 8 (a Slack, Teams or email channel). Each section ends with a
+check.
+
 ## 7. Org setup and gates
 
 Create a team and a project in the portal (or let the agent do it through the
@@ -278,8 +287,9 @@ MCP server). Then adjust two things for the lab:
 `docker.io/library/node` with tags `26*`, or `cgr.dev/chainguard/*`.
 
 **Thresholds.** The recommended company thresholds require a signature, an
-SBOM, an allowed base and a CI attestation of `quality.tests_failed` in every
-tier. For a lab, keep the first three and require test results only from stage
+SBOM, an allowed base and a CI attestation of `quality.tests_failed` (see
+[Attach test results](gates.md#attach-test-results)); without the attestation
+dev only warns and test and later fail. For a lab, keep the first three and require test results only from stage
 up by saving a company layer (an org admin, `threshold.manage`):
 
 ```sh

@@ -199,6 +199,14 @@ cluster, gives you one manifest with the cluster agent to `kubectl apply`, and
 waits for the agent's first report. The cluster Launchpad runs on can be
 registered too. See [deploy.md](deploy.md) for how deploys reach each cluster.
 
+## 7. Set up integrations
+
+Each workload cluster needs the catalog operators and catalog images your
+projects use, and optionally cert-manager, trust-manager, Cilium with Hubble
+and Tetragon, OpenCost, metrics, the External Secrets Operator and alert
+channels. [integrations.md](integrations.md) installs and connects each one,
+with a check and what you lose without it.
+
 ## Routing
 
 The portal, API and MCP server share one host. The Ingress routes by path; the

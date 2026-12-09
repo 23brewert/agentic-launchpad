@@ -60,6 +60,14 @@ const CatalogImages = z.partialRecord(
   z.record(z.string(), z.string().min(1)),
 );
 
+/** Reads LAUNCHPAD_TLS_CLUSTER_ISSUER: the cert-manager ClusterIssuer environment ingresses use, on every cluster. */
+export function tlsFromEnv(env: Env): { tlsClusterIssuer?: string } {
+  const issuer = env.LAUNCHPAD_TLS_CLUSTER_ISSUER?.trim();
+  if (!issuer) return {};
+  if (!/^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/.test(issuer)) throw new Error("LAUNCHPAD_TLS_CLUSTER_ISSUER must be a Kubernetes resource name");
+  return { tlsClusterIssuer: issuer };
+}
+
 /** Reads LAUNCHPAD_CATALOG_IMAGES, the allowed catalog images as JSON. */
 export function catalogImagesFromEnv(env: Env): { catalogImages?: RenderContext["catalogImages"] } {
   const raw = env.LAUNCHPAD_CATALOG_IMAGES;

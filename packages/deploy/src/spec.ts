@@ -58,6 +58,14 @@ export const Ingress = z
   })
   .strict();
 
+/** Build context and Dockerfile of a service, relative to the repository root. */
+export const Build = z
+  .object({
+    context: z.string().min(1).max(200).default("."),
+    dockerfile: z.string().min(1).max(200).optional(),
+  })
+  .strict();
+
 /** A key in the org's secret manager, relative to the store's prefix for the project and tier. */
 const RemoteKey = z
   .string()
@@ -144,6 +152,12 @@ export const Service = z
     /** Env vars filled from inputs that a person sets per environment, by input name. */
     inputEnv: z.record(EnvVarName, Name).default({}),
     ingress: Ingress.optional(),
+    /**
+     * Where the image is built from, relative to the repository root. The
+     * platform never builds; check_compliance pairs the service with this
+     * Dockerfile and CI templates read it.
+     */
+    build: Build.optional(),
     /** Catalog dependencies this service connects to, by dependency name. */
     uses: z.array(Name).default([]),
     /** Writable scratch space mounted at /tmp, because the root filesystem is read only. */
@@ -379,6 +393,7 @@ const FIELDS: Record<string, readonly string[]> = {
   metadata: ["name"],
   services: Object.keys(Service.shape),
   "services.ingress": Object.keys(Ingress.shape),
+  "services.build": Object.keys(Build.shape),
   "services.healthCheck": Object.keys(HealthCheck.shape),
   "services.resources": Object.keys(Resources.shape),
   dependencies: Object.keys(Dependency.shape),
@@ -418,7 +433,8 @@ const ALIASES: Record<string, Record<string, string>> = {
     cpu: "resources.cpu",
     memory: "resources.memory",
     entrypoint: "command",
-    build: "nothing: build and push the image yourself or in CI, then register_image",
+    dockerfile: "build.dockerfile",
+    context: "build.context",
     volumes: "a catalog dependency (postgres, redis or bucket); /tmp is writable scratch space sized by tmpSize",
   },
   "": {

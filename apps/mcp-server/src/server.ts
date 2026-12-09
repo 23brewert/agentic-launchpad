@@ -1,4 +1,4 @@
-import { CreateCostCenterInput, CreateOrgUnitInput, CreateProjectInput } from "@launchpad/core";
+import { CreateCostCenterInput, CreateOrgUnitInput, CreateProjectInput, LAUNCHPAD_VERSION } from "@launchpad/core";
 import { configReference } from "@launchpad/deploy";
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -10,6 +10,8 @@ const INSTRUCTIONS = `Agentic Launchpad builds, checks and deploys apps inside y
 It works with any language or runtime: anything that runs in a container.
 
 Typical flow:
+0. get_server_info shows this server's version. If a tool behaves differently from what a skill describes, the
+   connection may predate an upgrade: reconnect the MCP server to load the new tools and skills.
 1. Call whoami to see who you act as. You only get that developer's permissions.
 2. Call list_skills and load the "launchpad-workflow" skill for the full process, or "onboard-existing-app" when the code already exists.
 3. Find the team with list_org_units (kind "team") and a cost center with list_cost_centers.
@@ -64,12 +66,24 @@ const items = (body: unknown) => (body as { items: unknown[] }).items;
  * and audit log apply to agents exactly as they do to people.
  */
 export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
-  const server = new McpServer({ name: "agentic-launchpad", version: "0.1.0" }, { instructions: INSTRUCTIONS });
+  const server = new McpServer({ name: "agentic-launchpad", version: LAUNCHPAD_VERSION }, { instructions: INSTRUCTIONS });
+  const serverInfo = { name: "agentic-launchpad", version: LAUNCHPAD_VERSION, imageVersion: process.env.LAUNCHPAD_IMAGE_VERSION ?? "dev" };
   // Every tool runs with its name in context, so API calls carry it into the audit log.
   const register = server.registerTool.bind(server);
   server.registerTool = ((name: string, config: unknown, cb: (...args: unknown[]) => unknown) =>
     register(name, config as never, ((...args: unknown[]) => toolContext.run(name, () => cb(...args))) as never)) as typeof server.registerTool;
   const byName = new Map(skills.map((skill) => [skill.name, skill]));
+
+  server.registerTool(
+    "get_server_info",
+    {
+      title: "Server info",
+      description:
+        "Returns this MCP server's version and image version, and the number of skills it loaded. If a tool or skill behaves as an older version would, reconnect: the connection predates an upgrade.",
+      annotations: { readOnlyHint: true },
+    },
+    async () => json({ ...serverInfo, skills: skills.length }),
+  );
 
   server.registerTool(
     "list_skills",
@@ -170,7 +184,7 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
         "Shows the developer this agent acts for: email, name and IdP groups. Permissions come from their roles.",
       annotations: { readOnlyHint: true },
     },
-    async () => fromApi(await api.get("/api/v1/me")),
+    async () => fromApi(await api.get("/api/v1/me"), (body) => ({ ...(body as object), server: serverInfo })),
   );
 
   server.registerTool(
@@ -352,7 +366,7 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
         name: CreateProjectInput.shape.name.describe("Human-readable name"),
         teamId: UUID.describe("Id of an org unit of kind team, from list_org_units"),
         costCenter: CreateProjectInput.shape.costCenter.describe("Cost center code from list_cost_centers"),
-        repoUrl: CreateProjectInput.shape.repoUrl.describe("Source repository URL (GitHub, GitLab or Bitbucket)"),
+        repoUrl: CreateProjectInput.shape.repoUrl.describe("Source repository URL (GitHub, GitLab or Bitbucket). HTTPS or an SSH remote such as git@github.com:owner/repo.git; SSH is stored as HTTPS."),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     },

@@ -136,4 +136,67 @@ describe("multi-service advice", () => {
     const report = checkCompliance({ files: files({ "launchpad.yaml": spec }), baseImageRules: RULES });
     expect(report.findings.find((f) => f.rule === "config.valid")?.fix).toMatch(/^use port/);
   });
+
+  describe("multi-service repositories", () => {
+    const yaml = `apiVersion: launchpad/v1alpha1
+kind: App
+metadata:
+  name: polls
+services:
+  - name: frontend
+    image: ghcr.io/example/polls-frontend
+    port: 8080
+    healthCheck: { path: /healthz }
+    ingress: { path: /, host: app }
+  - name: backend
+    image: ghcr.io/example/polls-backend
+    port: 8080
+    healthCheck: { path: /healthz }
+    ingress: { path: /api, host: app }
+`;
+    const docker = (port: number) => GOOD_DOCKERFILE.replace("EXPOSE 8080", `EXPOSE ${port}`);
+
+    it("pairs each service with the Dockerfile in its directory", () => {
+      const report = checkCompliance({
+        files: {
+          "launchpad.yaml": yaml,
+          "frontend/Dockerfile": docker(8080),
+          "backend/Dockerfile": docker(9090),
+          "frontend/.dockerignore": ".git\n.env*\n",
+          "backend/.dockerignore": ".git\n.env*\n",
+        },
+        baseImageRules: RULES,
+      });
+      const ports = report.findings.filter((f) => f.rule === "config.port_matches");
+      expect(ports).toHaveLength(1);
+      expect(ports[0]!.message).toContain('"backend"');
+      expect(ports[0]!.message).toContain("backend/Dockerfile EXPOSEs 9090");
+    });
+
+    it("uses services[].build when it is set", () => {
+      const built = yaml.replace("    port: 8080\n    healthCheck: { path: /healthz }\n    ingress: { path: /api", "    port: 8080\n    build: { context: api }\n    healthCheck: { path: /healthz }\n    ingress: { path: /api");
+      const report = checkCompliance({
+        files: { "launchpad.yaml": built, "web/Dockerfile": docker(8080), "api/Dockerfile": docker(9090), ".dockerignore": ".git\n.env\n" },
+        baseImageRules: RULES,
+      });
+      const ports = report.findings.filter((f) => f.rule === "config.port_matches").map((f) => f.message);
+      expect(ports.some((m) => m.includes("api/Dockerfile EXPOSEs 9090"))).toBe(true);
+      expect(ports.filter((m) => m.includes("cannot tell which"))).toEqual([expect.stringContaining('"frontend"')]);
+    });
+
+    it("reports every .dockerignore that misses .git or .env", () => {
+      const report = checkCompliance({
+        files: {
+          "launchpad.yaml": yaml,
+          "frontend/Dockerfile": docker(8080),
+          "backend/Dockerfile": docker(8080),
+          "frontend/.dockerignore": "node_modules\n",
+          "backend/.dockerignore": "node_modules\n",
+        },
+        baseImageRules: RULES,
+      });
+      const files = report.findings.filter((f) => f.rule === "build.dockerignore").map((f) => f.file);
+      expect(files.sort()).toEqual(["backend/.dockerignore", "frontend/.dockerignore"]);
+    });
+  });
 });
