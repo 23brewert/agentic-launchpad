@@ -179,8 +179,32 @@ export function registerGateRoutes(app: FastifyInstance, deps: GateRouteDeps): v
       gates.listPromotions(image.id),
       gates.currentTier(image.id),
     ]);
-    return { image, currentTier: currentTier ?? null, evaluations, promotions };
+    return { image, currentTier: currentTier ?? null, evaluations, promotions, verification: await verificationStatus(evaluations) };
   });
+
+  /** Says whether pending evaluations are queued behind others or waiting on a worker that is not running. */
+  async function verificationStatus(evaluations: Array<{ status: string; requestedAt: Date }>) {
+    const pending = evaluations.filter((e) => e.status === "pending");
+    if (!pending.length || !gates.queueStatus) return undefined;
+    const queue = await gates.queueStatus();
+    const now = Date.now();
+    const oldest = pending.reduce((a, b) => (a.requestedAt < b.requestedAt ? a : b));
+    const ahead = gates.queuedAhead ? await gates.queuedAhead(oldest.requestedAt) : undefined;
+    const lastActivity = [queue.lastStartedAt, queue.lastCompletedAt].filter((d): d is Date => d !== null).sort((a, b) => b.getTime() - a.getTime())[0];
+    const waitingMinutes = queue.oldestPendingAt ? (now - queue.oldestPendingAt.getTime()) / 60_000 : 0;
+    const idleMinutes = lastActivity ? (now - lastActivity.getTime()) / 60_000 : Infinity;
+    const workerSilent = queue.running === 0 && waitingMinutes >= 3 && idleMinutes >= 3;
+    return {
+      queued: queue.pending,
+      running: queue.running,
+      ...(ahead !== undefined ? { ahead } : {}),
+      lastWorkerActivityAt: lastActivity?.toISOString() ?? null,
+      workerSilent,
+      hint: workerSilent
+        ? "Nothing has been verified for a while and evaluations are waiting: the gate worker is probably not running. Tell a platform admin (deployment <release>-worker); waiting will not help."
+        : `Verification is queued${ahead ? ` behind ${ahead} other evaluation${ahead === 1 ? "" : "s"}` : ""}; each usually takes under a minute. Ask again shortly.`,
+    };
+  }
 
   // What the gate for a tier says right now, from stored evidence. Agents call this before promoting.
   app.get<{ Params: { id: string; imageId: string; tier: string } }>(

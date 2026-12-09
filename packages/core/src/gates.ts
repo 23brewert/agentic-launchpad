@@ -641,6 +641,9 @@ export function evaluateGate(input: GateInput): GateResult {
     // A missing metric attestation only warns in dev so a first build can land
     // there; from test up the evidence is required.
     const warnOnly = actual === undefined && !runtimeKey && !(key in vulnFacts) && METRIC_EVIDENCE_WARN_TIERS.includes(tier);
+    if (actual === undefined && !runtimeKey && !(key in vulnFacts) && !evidence.signature.verified) {
+      message = `${message}. The image's signature did not verify, so attestations from the same signer were not trusted either: fix ${GATE_KEYS.signatureRequired} first`;
+    }
     if (warnOnly) message = `${message}; warning only in ${tier}, required from the next environment`;
     checks.push({
       id: key,

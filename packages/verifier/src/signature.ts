@@ -1,6 +1,6 @@
 import type { ImageEvidence } from "@launchpad/core";
 import type { VerifierConfig } from "./config.js";
-import { cosignWithTrust, parseJsonLines } from "./cosign.js";
+import { cosignWithTrust, describeTrust, parseJsonLines } from "./cosign.js";
 import type { CommandRunner } from "./runner.js";
 
 type Signature = ImageEvidence["signature"];
@@ -41,7 +41,9 @@ export async function collectSignature(
   digest: string,
 ): Promise<Signature> {
   const attempt = await cosignWithTrust(runner, config, "verify", ref);
-  if (!attempt.ok) return { verified: false, error: attempt.error ?? "signature verification failed" };
+  if (!attempt.ok) {
+    return { verified: false, error: `${attempt.error ?? "signature verification failed"}; trusted signers: ${config.trust.map(describeTrust).join("; ")}` };
+  }
   const parsed = parseCosignVerify(attempt.result.stdout, digest);
   if (parsed.verified && !parsed.identity && attempt.policy?.kind === "key") {
     return { ...parsed, identity: `key:${attempt.policy.key}` };

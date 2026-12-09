@@ -257,6 +257,41 @@ export function createGatesRepository(db: Database) {
     },
 
     /**
+     * The verification queue as an agent sees it: how much is waiting, and
+     * when a worker last picked something up or finished, so "queued" can be
+     * told apart from "no worker is running".
+     */
+    async queueStatus(): Promise<{ pending: number; running: number; oldestPendingAt: Date | null; lastStartedAt: Date | null; lastCompletedAt: Date | null }> {
+      const result = (await db.execute(sql`
+        select
+          count(*) filter (where status = 'pending')::int as pending,
+          count(*) filter (where status = 'running')::int as running,
+          min(requested_at) filter (where status = 'pending') as oldest_pending,
+          max(started_at) as last_started,
+          max(completed_at) as last_completed
+        from image_evaluations`)) as unknown as {
+        rows: { pending: number; running: number; oldest_pending: string | Date | null; last_started: string | Date | null; last_completed: string | Date | null }[];
+      };
+      const row = result.rows[0]!;
+      const date = (v: string | Date | null) => (v ? new Date(v) : null);
+      return {
+        pending: Number(row.pending),
+        running: Number(row.running),
+        oldestPendingAt: date(row.oldest_pending),
+        lastStartedAt: date(row.last_started),
+        lastCompletedAt: date(row.last_completed),
+      };
+    },
+
+    /** Pending evaluations requested before this one: its place in the queue. */
+    async queuedAhead(requestedAt: Date): Promise<number> {
+      const result = (await db.execute(sql`
+        select count(*)::int as n from image_evaluations
+        where status = 'pending' and requested_at < ${requestedAt.toISOString()}`)) as unknown as { rows: { n: number }[] };
+      return Number(result.rows[0]?.n ?? 0);
+    },
+
+    /**
      * Claims the oldest pending evaluation, or one whose worker died (running
      * longer than `staleAfterMs`). SKIP LOCKED lets several workers share the queue.
      */

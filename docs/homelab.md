@@ -222,6 +222,8 @@ worker:
     trust:
       # Keyless signatures from your GitHub Actions workflows (step 8).
       - kind: keyless
+        # Builds from main only. To also trust release tags, end with
+        # @refs/(heads/main|tags/v[0-9].*)$ and protect v* tags in the repository.
         identityRegexp: "^https://github\\.com/example-org/.+/\\.github/workflows/.+@refs/heads/main$"
         issuer: https://token.actions.githubusercontent.com
     scanner: trivy

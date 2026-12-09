@@ -68,6 +68,40 @@ export function tlsFromEnv(env: Env): { tlsClusterIssuer?: string } {
   return { tlsClusterIssuer: issuer };
 }
 
+/** A signer the gate worker trusts, as agents see it in get_policy. */
+export interface SigningTrust {
+  kind: "keyless" | "key";
+  identityRegexp?: string;
+  issuer?: string;
+  issuerRegexp?: string;
+  key?: string;
+}
+
+/**
+ * Reads LAUNCHPAD_SIGNING_TRUST, the gate worker's trusted signers (the chart
+ * copies worker.verifierConfig.trust). Invalid JSON is ignored: this only
+ * informs agents, the worker enforces its own config.
+ */
+export function signingTrustFromEnv(env: Env): { signingTrust?: SigningTrust[] } {
+  const raw = env.LAUNCHPAD_SIGNING_TRUST?.trim();
+  if (!raw) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return {};
+    const out = parsed.flatMap((entry): SigningTrust[] => {
+      if (!entry || typeof entry !== "object") return [];
+      const e = entry as Record<string, unknown>;
+      const str = (k: string) => (typeof e[k] === "string" ? { [k]: e[k] as string } : {});
+      if (e.kind === "key") return [{ kind: "key", ...str("key") }];
+      if (e.kind === "keyless") return [{ kind: "keyless", ...str("identityRegexp"), ...str("issuer"), ...str("issuerRegexp") }];
+      return [];
+    });
+    return out.length ? { signingTrust: out } : {};
+  } catch {
+    return {};
+  }
+}
+
 /** Reads LAUNCHPAD_CATALOG_IMAGES, the allowed catalog images as JSON. */
 export function catalogImagesFromEnv(env: Env): { catalogImages?: RenderContext["catalogImages"] } {
   const raw = env.LAUNCHPAD_CATALOG_IMAGES;

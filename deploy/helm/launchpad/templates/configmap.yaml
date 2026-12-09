@@ -69,3 +69,5 @@ data:
   {{- with .Values.catalogImages }}
   LAUNCHPAD_CATALOG_IMAGES: {{ toJson . | quote }}
   {{- end }}
+  # Signers the gate worker trusts, shown to agents in get_policy so they can sign the right way.
+  LAUNCHPAD_SIGNING_TRUST: {{ toJson .Values.worker.verifierConfig.trust | quote }}

@@ -9,6 +9,13 @@ export interface Statement {
   predicate: unknown;
 }
 
+/** A trusted signer in words, for messages that say what would have verified. */
+export function describeTrust(policy: TrustPolicy): string {
+  if (policy.kind === "key") return `key ${policy.key}`;
+  const issuer = policy.issuer ?? (policy.issuerRegexp ? `issuer matching ${policy.issuerRegexp}` : "any issuer");
+  return `keyless identity matching ${policy.identityRegexp} from ${issuer}`;
+}
+
 export function trustArgs(policy: TrustPolicy): string[] {
   if (policy.kind === "key") return ["--key", policy.key];
   const args = ["--certificate-identity-regexp", policy.identityRegexp];

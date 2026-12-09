@@ -88,14 +88,15 @@ describe("collectEvidence", () => {
       crane: () => fail("Error: UNAUTHORIZED"),
     });
     const { evidence, warnings } = await collectEvidence(REF, CONFIG, runner, NOW);
-    expect(evidence.signature).toEqual({ verified: false, error: "Error: no matching signatures" });
+    expect(evidence.signature).toMatchObject({ verified: false });
+    expect(evidence.signature.error).toMatch(/^Error: no matching signatures; trusted signers: (keyless identity matching|key )/);
     expect(evidence.provenance).toMatchObject({ verified: false, origin: "unknown" });
     expect(evidence.sbom).toEqual({ present: false });
     expect(evidence.vulnerabilities).toBeUndefined();
     expect(evidence.baseImage).toEqual({});
     expect(evidence.metrics).toEqual({});
     expect(warnings).toEqual([
-      "signature: Error: no matching signatures",
+      expect.stringMatching(/^signature: Error: no matching signatures; trusted signers: /),
       "provenance: no verified SLSA provenance attestation for this digest",
       "sbom: Error: unable to pull image: unauthorized",
       "scan: skipped because no SBOM was available",

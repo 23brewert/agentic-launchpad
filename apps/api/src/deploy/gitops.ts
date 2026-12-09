@@ -27,7 +27,15 @@ export interface CommitOptions {
   remove?: string[];
 }
 
-export class GitOpsError extends Error {}
+export class GitOpsError extends Error {
+  /** gitops_permission_denied when the credentials cannot write the repository; platform configuration, not the app. */
+  constructor(
+    message: string,
+    readonly code: "gitops_failed" | "gitops_permission_denied" = "gitops_failed",
+  ) {
+    super(message);
+  }
+}
 
 export interface GitHubGitOpsOptions {
   /** owner/name of the GitOps repository. */
@@ -86,6 +94,14 @@ export class GitHubGitOpsWriter implements GitOpsWriter {
 
   private async must<T>(method: string, path: string, body?: unknown): Promise<T> {
     const { status, json } = await this.call<T & { message?: string }>(method, path, body);
+    if (status === 401 || status === 403 || (status === 404 && method !== "GET")) {
+      throw new GitOpsError(
+        `Launchpad's GitOps credentials cannot write ${this.options.repository} (${method} ${path} answered ${status}: ${json.message ?? "no message"}). ` +
+          "This is platform configuration, not the app: a platform admin must give the GitOps token Contents: read and write on that repository " +
+          "(or the GitHub App installation access to it), then deploy again.",
+        "gitops_permission_denied",
+      );
+    }
     if (status < 200 || status >= 300) {
       throw new GitOpsError(`GitOps repository ${method} ${path} failed with ${status}: ${json.message ?? "no message"}`);
     }
@@ -126,6 +142,13 @@ export class GitHubGitOpsWriter implements GitOpsWriter {
       });
       if (update.status >= 200 && update.status < 300) {
         return { sha: commit.sha, changed: true, ...(commit.html_url ? { url: commit.html_url } : {}) };
+      }
+      if (update.status === 401 || update.status === 403) {
+        throw new GitOpsError(
+          `Launchpad's GitOps credentials cannot update ${this.branch} in ${this.options.repository} (${update.status}: ${update.json.message ?? "no message"}). ` +
+            "A platform admin must give the GitOps token Contents: read and write on that repository, or lift the branch protection for it, then deploy again.",
+          "gitops_permission_denied",
+        );
       }
       if (update.status !== 422 || attempt >= 1) {
         throw new GitOpsError(`updating ${this.branch} failed with ${update.status}: ${update.json.message ?? ""}`);

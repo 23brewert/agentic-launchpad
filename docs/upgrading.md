@@ -216,6 +216,19 @@ need nothing beyond this guide.
 
 ### Unreleased
 
+- **Agents see the trusted signers.** The chart copies
+  `worker.verifierConfig.trust` into `LAUNCHPAD_SIGNING_TRUST`, and
+  `get_policy` shows it under `signing.trusted`, with how allowlist entries
+  match. A failed signature check now lists the trusted signers, and a
+  missing metrics attestation says when the cause is the signature. The
+  `ship-a-release` CI template builds from `main` only; trusting release tags
+  is a change to your `identityRegexp` (see install.md).
+- **Clearer deploy and verification answers.** A GitOps token that cannot
+  write the repository now answers `gitops_permission_denied` naming the
+  repository and the permission, instead of a raw GitHub error under
+  `gitops_failed`. `get_image` adds `verification` (queue position, last worker
+  activity, `workerSilent`) while an evaluation is pending.
+
 - **Tetragon version misread.** The cluster agent read Tetragon's version
   from the first container of its DaemonSet, which is the Hubble
   `export-stdout` helper (v1.1.0), so Components and alerts said Tetragon was

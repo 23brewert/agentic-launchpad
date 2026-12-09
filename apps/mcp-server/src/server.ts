@@ -253,8 +253,9 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
     {
       title: "Get org policy",
       description:
-        "Returns the platform's build and runtime rules, the org's allowed base images, and (with projectId) the " +
-        "quality, security and reliability thresholds per environment. Read this before writing or changing a Dockerfile.",
+        "Returns the platform's build and runtime rules, the org's allowed base images (with how they match), the signers " +
+        "images and attestations must be signed by (signing.trusted), and (with projectId) the quality, security and " +
+        "reliability thresholds per environment. Read this before writing a Dockerfile or a CI pipeline.",
       inputSchema: { projectId: UUID.optional().describe("Project id, to include its gate thresholds") },
       annotations: { readOnlyHint: true },
     },
@@ -410,7 +411,9 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
     "get_image",
     {
       title: "Get image",
-      description: "Returns one image with its verification evidence, gate evaluations and promotion history.",
+      description:
+        "Returns one image with its verification evidence, gate evaluations and promotion history. While verification is " +
+        "pending, verification says how many evaluations are queued ahead and whether the gate worker looks stopped (workerSilent).",
       inputSchema: { projectId: PROJECT, imageId: IMAGE },
       annotations: { readOnlyHint: true },
     },
