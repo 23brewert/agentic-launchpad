@@ -1,6 +1,6 @@
-import { ENVIRONMENT_TIERS } from "@launchpad/core";
+import { ENVIRONMENT_TIERS, type EnvironmentTier } from "@launchpad/core";
 import { type FormEvent, useState } from "react";
-import { api, type CostCenter, type OrgUnit } from "../api.js";
+import { api, type CostCenter, type EnvironmentDefinition, type OrgUnit } from "../api.js";
 import { slugify, unitPath, unitsManagedBy } from "../lib/model.js";
 import { Link, navigate } from "../lib/router.js";
 import { useSession } from "../lib/session.js";
@@ -10,6 +10,14 @@ import { ErrorMessage } from "../StatusMessage.js";
 interface FormData {
   units: OrgUnit[];
   costCenters: CostCenter[];
+  environments: EnvironmentDefinition[];
+}
+
+/** The company default for each level, the starting choice for a new project. */
+export function defaultChoice(defs: EnvironmentDefinition[]): Partial<Record<EnvironmentTier, string>> {
+  const out: Partial<Record<EnvironmentTier, string>> = {};
+  for (const def of defs) if (def.default && !out[def.tier]) out[def.tier] = def.name;
+  return out;
 }
 
 /** Picks the cost center owned closest to the team: the team itself, then its department, then the company. */
@@ -39,6 +47,9 @@ function NewProjectForm({ data }: { data: FormData }) {
   const [costCenter, setCostCenter] = useState(() => (teamId ? defaultCostCenter(data.units, data.costCenters, teamId) : ""));
   const [costCenterEdited, setCostCenterEdited] = useState(false);
   const [repoUrl, setRepoUrl] = useState("");
+  const [choice, setChoice] = useState(() => defaultChoice(data.environments));
+  const chosen = ENVIRONMENT_TIERS.flatMap((tier) => (choice[tier] ? [choice[tier]!] : []));
+  const levels = ENVIRONMENT_TIERS.filter((tier) => data.environments.some((d) => d.tier === tier));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const effectiveSlug = slugEdited ? slug : slugify(name);
@@ -67,7 +78,7 @@ function NewProjectForm({ data }: { data: FormData }) {
     setBusy(true);
     setError(undefined);
     try {
-      const project = await api.createProject({ name, slug: effectiveSlug, teamId, costCenter, repoUrl });
+      const project = await api.createProject({ name, slug: effectiveSlug, teamId, costCenter, repoUrl, environments: chosen });
       navigate(`/projects/${project.id}`);
     } catch (failure) {
       setError(describeError(failure));
@@ -140,7 +151,7 @@ function NewProjectForm({ data }: { data: FormData }) {
         </Field>
         {error && <ErrorMessage title={error} />}
         <div className="row">
-          <button type="submit" className="button button-primary" disabled={busy}>
+          <button type="submit" className="button button-primary" disabled={busy || chosen.length === 0}>
             {busy ? "Creating project" : "Create project"}
           </button>
           <Link to="/projects" className="button">
@@ -149,24 +160,47 @@ function NewProjectForm({ data }: { data: FormData }) {
         </div>
       </section>
       <aside className="panel stack-tight" aria-labelledby="env-preview">
-        <h2 id="env-preview">Environments created with it</h2>
-        <p className="hint">Images promote through these in order. Each one gets its own namespace.</p>
+        <h2 id="env-preview">Environments</h2>
+        <p className="hint">
+          Images promote through these in order, skipping levels left empty. Each one gets its own namespace. You can add or remove one later.
+        </p>
         <table className="table compact">
           <thead>
             <tr>
-              <th>Environment</th>
-              <th>Namespace</th>
+              <th scope="col">Level</th>
+              <th scope="col">Environment</th>
+              <th scope="col">Namespace</th>
             </tr>
           </thead>
           <tbody>
-            {ENVIRONMENT_TIERS.map((tier) => (
-              <tr key={tier}>
-                <td>{tier}</td>
-                <td className="mono muted">{effectiveSlug ? `${effectiveSlug}-${tier}` : `<slug>-${tier}`}</td>
-              </tr>
-            ))}
+            {levels.map((tier) => {
+              const options = data.environments.filter((d) => d.tier === tier);
+              const picked = choice[tier];
+              return (
+                <tr key={tier}>
+                  <td>{tier}</td>
+                  <td>
+                    <select
+                      className="input"
+                      aria-label={`Environment on the ${tier} level`}
+                      value={picked ?? ""}
+                      onChange={(e) => setChoice({ ...choice, [tier]: e.target.value || undefined })}
+                    >
+                      <option value="">None</option>
+                      {options.map((d) => (
+                        <option key={d.name} value={d.name}>
+                          {d.label}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="mono muted">{picked ? `${effectiveSlug || "<slug>"}-${picked}` : ""}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
+        {chosen.length === 0 && <p className="error-text">Choose at least one environment.</p>}
       </aside>
     </form>
   );
@@ -174,8 +208,8 @@ function NewProjectForm({ data }: { data: FormData }) {
 
 export function NewProjectPage() {
   const [load, reload] = useLoad(async (): Promise<FormData> => {
-    const [units, costCenters] = await Promise.all([api.orgUnits(), api.costCenters()]);
-    return { units: units.items, costCenters: costCenters.items };
+    const [units, costCenters, catalog] = await Promise.all([api.orgUnits(), api.costCenters(), api.environmentCatalog()]);
+    return { units: units.items, costCenters: costCenters.items, environments: catalog.environments };
   });
   return (
     <main className="shell-main">

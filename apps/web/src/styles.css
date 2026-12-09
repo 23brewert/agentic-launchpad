@@ -871,6 +871,12 @@ a.button {
   text-decoration: underline;
 }
 
+.link-button:disabled {
+  color: var(--lp-tx3);
+  cursor: not-allowed;
+  text-decoration: none;
+}
+
 .plain-list {
   margin: 0;
   padding: 0;

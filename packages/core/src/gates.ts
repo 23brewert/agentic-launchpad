@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ENVIRONMENT_TIERS, EnvironmentTier } from "./environments.js";
+import { ENVIRONMENT_TIERS, EnvironmentRef, EnvironmentTier } from "./environments.js";
 import { isRuntimeGateKey, type RuntimeEvidence } from "./runtime.js";
 import { type EffectiveThreshold, type ThresholdLayer, ThresholdSetting } from "./thresholds.js";
 
@@ -700,7 +700,8 @@ export type BaseImageRuleInput = z.infer<typeof BaseImageRuleInput>;
 export const RegisterImageInput = z.object({ ref: VersionedImageRef });
 export type RegisterImageInput = z.infer<typeof RegisterImageInput>;
 
-export const PromotionInput = z.object({ imageId: z.string().uuid(), to: EnvironmentTier });
+/** `to` is a level (stage) or, since configurable environments, the project's environment name (uat). */
+export const PromotionInput = z.object({ imageId: z.string().uuid(), to: EnvironmentRef });
 export type PromotionInput = z.infer<typeof PromotionInput>;
 
 export const WaiverRequestInput = z

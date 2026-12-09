@@ -1,4 +1,4 @@
-import { type Action, EnvironmentTier, formatImageRef, parseImageRef } from "@launchpad/core";
+import { type Action, formatImageRef, parseImageRef, resolveEnvironment } from "@launchpad/core";
 import type { Actor, CapacityRepository, ClusterRepository, DeployRepository, GuardrailsRepository, LifecycleRepository, Repository, Resource, SecretStoreRepository, SettingsRepository } from "@launchpad/db";
 import { credentialEnvIssues, type EnvironmentStatus, inputsFor, RenderError, type RenderContext, parseSpec, renderEnvironment, renderFleet } from "@launchpad/deploy";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -66,8 +66,8 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
 
   const run: DeployRunner = async (request, reply, params) => {
       const project = UUID.test(params.projectId) ? await repo.getProject(params.projectId) : undefined;
-      const tier = EnvironmentTier.safeParse(params.tier);
-      const env = tier.success ? project?.environments.find((e) => e.tier === tier.data) : undefined;
+      const env = project ? resolveEnvironment(project.environments, params.tier) : undefined;
+      const tier = env ? ({ success: true, data: env.tier } as const) : ({ success: false } as const);
       if (!project || !env || !tier.success) return reply.code(404).send({ error: "not_found" });
       const input = DeployInput.safeParse(params.body);
       if (!input.success) return reply.code(400).send({ error: "invalid_request", issues: input.error.issues });

@@ -1,4 +1,4 @@
-import { ENVIRONMENT_TIERS, type EnvironmentTier } from "./environments.js";
+import { ENVIRONMENT_TIERS, type EnvironmentTier, previousTierIn } from "./environments.js";
 import type { ThresholdLayer } from "./thresholds.js";
 
 /**
@@ -83,8 +83,10 @@ export function runtimeEvidence(input: {
   tier: EnvironmentTier;
   digest: string;
   status: RuntimeObservation | undefined;
+  /** The project's levels; the soak is observed in the one before `tier`. Defaults to all four. */
+  tiers?: readonly EnvironmentTier[];
 }): RuntimeEvidence {
-  const from = previousTier(input.tier);
+  const from = input.tiers ? previousTierIn(input.tiers, input.tier) : previousTier(input.tier);
   if (!from) return { metrics: {}, reason: `${input.tier} has no earlier environment to observe` };
   const { status } = input;
   if (!status) return { from, metrics: {}, reason: `no status report from the ${from} environment` };

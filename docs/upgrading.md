@@ -216,6 +216,16 @@ need nothing beyond this guide.
 
 ### Unreleased
 
+- **Configurable environments.** dev, test, stage and prod are now company
+  defaults that a platform admin can rename, extend (for example `qa` or
+  `uat`) or trim under Admin > Environments, and each project chooses its own
+  environments, at most one per level. Promotion skips levels a project does
+  not have. Migration 0017 adds a nullable `environments.name` column and a
+  unique index; existing projects keep all four environments and their
+  namespaces, so nothing changes until an admin edits the list. API inputs
+  that took a level (`dev`) also accept an environment name (`uat`), and the
+  project responses add `name` and `label` to each environment. See
+  [environments.md](environments.md).
 - **Agents see the trusted signers.** The chart copies
   `worker.verifierConfig.trust` into `LAUNCHPAD_SIGNING_TRUST`, and
   `get_policy` shows it under `signing.trusted`, with how allowlist entries

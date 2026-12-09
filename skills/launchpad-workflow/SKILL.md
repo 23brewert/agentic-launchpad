@@ -20,7 +20,7 @@ Call `whoami`. You act with that person's roles and nothing more. If a call retu
 1. `list_projects`: if the app already has a project, use it.
 2. Otherwise `list_org_units` with kind `team` and `list_cost_centers`. Ask the user which team and cost center if more than one fits. Never guess ids.
 3. On an empty install, an org admin's agent may create the company, departments, teams and cost centers with `create_org_unit` and `create_cost_center`. Ask for real names first.
-4. `create_project` with a slug (lowercase, hyphens), name, team, cost center and repository URL. It gets dev, test, stage and prod environments.
+4. `create_project` with a slug (lowercase, hyphens), name, team, cost center and repository URL. It gets the company's default environments; `list_company_environments` shows what is offered, and `environments` picks others (at most one per level). Tools that take an environment accept its name (`uat`) or its level (`stage`).
 
 ## 4. Read the policy before writing files
 

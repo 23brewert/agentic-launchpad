@@ -63,7 +63,11 @@ export const CreateProjectInput = Project.pick({
   name: true,
   teamId: true,
   costCenter: true,
-}).extend({ repoUrl: RepoUrl });
+}).extend({
+  repoUrl: RepoUrl,
+  /** Company environment names, for example ["dev", "prod"]. Defaults to the company's default environments. */
+  environments: z.array(z.string().min(1).max(20)).min(1).max(4).optional(),
+});
 export type CreateProjectInput = z.infer<typeof CreateProjectInput>;
 
 export const OrgUnitKind = z.enum(["company", "department", "team"]);

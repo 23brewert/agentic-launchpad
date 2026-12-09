@@ -1,5 +1,5 @@
 import { Readable } from "node:stream";
-import { type Action, AgentPolicy, EnvironmentTier } from "@launchpad/core";
+import { type Action, AgentPolicy, resolveEnvironment } from "@launchpad/core";
 import type { Actor, AuditRepository, AuditRow, GuardrailsRepository, OAuthRepository, RbacRepository, Repository, Resource, SettingsRepository } from "@launchpad/db";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -236,8 +236,7 @@ export function registerSecurityRoutes(app: FastifyInstance, deps: SecurityRoute
 
   async function envOf(projectId: string, tierName: string) {
     const project = UUID.test(projectId) ? await repo.getProject(projectId) : undefined;
-    const tier = EnvironmentTier.safeParse(tierName);
-    const env = tier.success ? project?.environments.find((e) => e.tier === tier.data) : undefined;
+    const env = project ? resolveEnvironment(project.environments, tierName) : undefined;
     return project && env ? { project, env } : undefined;
   }
 

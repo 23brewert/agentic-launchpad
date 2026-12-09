@@ -13,6 +13,7 @@ import { OrgPage } from "./org/OrgPage.js";
 import { NewProjectPage } from "./projects/NewProjectPage.js";
 import { ProjectDetailPage } from "./projects/ProjectDetailPage.js";
 import { ProjectsPage } from "./projects/ProjectsPage.js";
+import { EnvironmentsPage } from "./settings/EnvironmentsPage.js";
 import { BrandingPage } from "./settings/BrandingPage.js";
 import { ClusterWizard } from "./settings/ClusterWizard.js";
 import { ClustersPage } from "./settings/ClustersPage.js";
@@ -90,6 +91,7 @@ const NAV: { head: string; items: NavItem[] }[] = [
   {
     head: "Admin",
     items: [
+      { path: "/admin/environments", label: "Environments", adminOnly: true },
       { path: "/admin/clusters", label: "Clusters", clusterReaders: true, prefix: true },
       { path: "/admin/alerts", label: "Capacity and alerts", clusterReaders: true },
       { path: "/admin/notifications", label: "Notifications" },
@@ -145,6 +147,7 @@ function Page({ path, session, onBrandingChanged }: { path: string; session: Por
   if (path === "/admin/images") return <ImagesPage />;
   if (path === "/admin/secrets") return <SecretStoresPage />;
   if (path === "/admin/upgrade-policy") return <UpgradePolicyPage />;
+  if (path === "/admin/environments" && session.isPlatformAdmin) return <EnvironmentsPage />;
   if (path === "/admin/teardown" && session.isPlatformAdmin) return <TeardownPolicyPage />;
   if (path === "/admin/branding" && session.isPlatformAdmin) return <BrandingPage onBrandingChanged={onBrandingChanged} />;
   return (

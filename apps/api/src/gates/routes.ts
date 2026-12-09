@@ -3,7 +3,9 @@ import {
   BaseImageRuleInput,
   EnvironmentTier,
   mergeThresholds,
-  nextTier,
+  nextTierIn,
+  resolveEnvironment,
+  EnvironmentRef,
   parseImageRef,
   PromotionInput,
   RECOMMENDED_COMPANY_THRESHOLDS,
@@ -153,7 +155,9 @@ export function registerGateRoutes(app: FastifyInstance, deps: GateRouteDeps): v
     const digest = parseImageRef(input.ref).digest!;
     const actor = actorOf(request);
     const { image, created } = await gates.registerImage(actor, { projectId: project.id, ref: input.ref, digest });
-    const evaluation = created ? await gates.enqueueEvaluation(actor, image.id, "dev") : undefined;
+    // The first gate is the project's first environment: dev, or whatever comes first when it has no dev.
+    const entry = nextTierIn(project.environments.map((e) => e.tier)) ?? "dev";
+    const evaluation = created ? await gates.enqueueEvaluation(actor, image.id, entry) : undefined;
     return reply.code(created ? 202 : 200).send({ image: summary(image), evaluation });
   });
 
@@ -213,11 +217,11 @@ export function registerGateRoutes(app: FastifyInstance, deps: GateRouteDeps): v
       const project = await projectOr404(request.params.id, reply);
       if (!project) return reply;
       await authorize(request, "project.read", { type: "project", id: project.id });
-      const tier = EnvironmentTier.safeParse(request.params.tier);
-      if (!tier.success) return reply.code(404).send({ error: "not_found", message: "unknown tier" });
+      const env = resolveEnvironment(project.environments, request.params.tier);
+      if (!env) return reply.code(404).send({ error: "not_found", message: `the project has no ${request.params.tier} environment` });
       const image = await imageOr404(project.id, request.params.imageId, reply);
       if (!image) return reply;
-      const evaluated = await service.evaluate(image, tier.data);
+      const evaluated = await service.evaluate(image, env.tier);
       if (!evaluated) return reply.code(409).send({ error: "no_evidence", message: "the image has not been verified yet" });
       return { ...evaluated.result, evidenceAt: image.evidenceAt, fresh: service.isFresh(image) };
     },
@@ -229,11 +233,13 @@ export function registerGateRoutes(app: FastifyInstance, deps: GateRouteDeps): v
       const project = await projectOr404(request.params.id, reply);
       if (!project) return reply;
       await authorize(request, "project.deploy", { type: "project", id: project.id });
-      const input = parse(z.object({ tier: EnvironmentTier }), request.body, reply);
+      const input = parse(z.object({ tier: EnvironmentRef }), request.body, reply);
       if (!input) return reply;
+      const env = resolveEnvironment(project.environments, input.tier);
+      if (!env) return reply.code(400).send({ error: "invalid_request", message: `the project has no ${input.tier} environment` });
       const image = await imageOr404(project.id, request.params.imageId, reply);
       if (!image) return reply;
-      return reply.code(202).send(await gates.enqueueEvaluation(actorOf(request), image.id, input.tier));
+      return reply.code(202).send(await gates.enqueueEvaluation(actorOf(request), image.id, env.tier));
     },
   );
 
@@ -242,21 +248,33 @@ export function registerGateRoutes(app: FastifyInstance, deps: GateRouteDeps): v
   app.post<{ Params: { id: string } }>("/api/v1/projects/:id/promotions", async (request, reply) => {
     const project = await projectOr404(request.params.id, reply);
     if (!project) return reply;
-    const input = parse(PromotionInput, request.body, reply);
-    if (!input) return reply;
+    const parsed = parse(PromotionInput, request.body, reply);
+    if (!parsed) return reply;
+    const target = resolveEnvironment(project.environments, parsed.to);
+    if (!target) {
+      const names = project.environments.map((e) => e.name ?? e.tier).join(", ");
+      return reply.code(409).send({ error: "out_of_order", message: `the project has no ${parsed.to} environment; it has ${names}` });
+    }
+    // Callers may name the environment (uat) or its level (stage); everything below works on the level.
+    const input = { ...parsed, to: target.tier };
     await authorize(request, input.to === "prod" ? "promotion.approve" : "project.deploy", { type: "project", id: project.id });
     const image = await imageOr404(project.id, input.imageId, reply);
     if (!image) return reply;
     const actor = actorOf(request);
 
     const from = await gates.currentTier(image.id);
-    const expected = from ? nextTier(from) : "dev";
+    const tiers = project.environments.map((e) => e.tier);
+    const expected = nextTierIn(tiers, from ?? undefined);
+    const nameOf = (tier: EnvironmentTier | undefined) => {
+      const env = tier ? project.environments.find((e) => e.tier === tier) : undefined;
+      return env ? (env.name ?? env.tier) : (tier ?? "no environment");
+    };
     if (input.to !== expected) {
       return reply.code(409).send({
         error: "out_of_order",
         message: expected
-          ? `image is in ${from ?? "no environment"}; it can only move to ${expected}`
-          : "image is already in prod",
+          ? `image is in ${from ? nameOf(from) : "no environment"}; it can only move to ${nameOf(expected)}`
+          : `image is already in ${nameOf(from ?? undefined)}, the project's last environment`,
       });
     }
 

@@ -8,7 +8,8 @@ import {
   mergeThresholds,
   RECOMMENDED_COMPANY_THRESHOLDS,
   isRuntimeGateKey,
-  previousTier,
+  nextTierIn,
+  previousTierIn,
   type RuntimeEvidence,
   runtimeEvidence,
   type ThresholdLayer,
@@ -77,9 +78,10 @@ export function createGateService(gates: GatesRepository, options: GateServiceOp
     effective: MergeResult["effective"],
   ): Promise<RuntimeEvidence | undefined> {
     if (!Object.keys(thresholdsForTier(effective, tier)).some(isRuntimeGateKey)) return undefined;
-    const from = previousTier(tier);
+    const tiers = await gates.projectTiers(image.projectId);
+    const from = previousTierIn(tiers, tier);
     const status = from && options.runtimeStatus ? await options.runtimeStatus(image.projectId, from) : undefined;
-    const evidence = runtimeEvidence({ tier, digest, status });
+    const evidence = runtimeEvidence({ tier, digest, status, tiers });
     if (from && !options.runtimeStatus) evidence.reason = "this server does not read cluster status";
     return evidence;
   }
@@ -133,12 +135,13 @@ export function createGateService(gates: GatesRepository, options: GateServiceOp
       await gates.saveEvidence(image.id, evidence, now());
       const evaluated = (await evaluate({ ...image, evidence, evidenceAt: now() }, job.tier))!;
       await gates.completeEvaluation(job.id, evaluated.result, evaluated.thresholds);
-      if (job.tier === "dev" && (await gates.currentTier(image.id)) === undefined) {
+      const entry = nextTierIn(await gates.projectTiers(image.projectId));
+      if (job.tier === entry && (await gates.currentTier(image.id)) === undefined) {
         await gates.recordPromotion(SYSTEM, {
           imageId: image.id,
           projectId: image.projectId,
           fromTier: null,
-          toTier: "dev",
+          toTier: entry,
           outcome: evaluated.result.verdict === "pass" ? "admitted" : "blocked",
           blocking: evaluated.result.blocking,
           checks: evaluated.result.checks,

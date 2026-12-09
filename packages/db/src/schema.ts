@@ -79,11 +79,16 @@ export const environments = pgTable(
       .notNull()
       .references(() => projects.id, { onDelete: "cascade" }),
     tier: environmentTier("tier").notNull(),
+    /** The company environment this is (for example uat on the stage level). Null means the level's own name. */
+    name: text("name"),
     namespace: text("namespace").notNull(),
     clusterId: text("cluster_id"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("environments_project_tier_idx").on(t.projectId, t.tier)],
+  (t) => [
+    uniqueIndex("environments_project_tier_idx").on(t.projectId, t.tier),
+    uniqueIndex("environments_project_name_idx").on(t.projectId, t.name),
+  ],
 );
 
 /** Append-only record of every decision, allowed or denied. */

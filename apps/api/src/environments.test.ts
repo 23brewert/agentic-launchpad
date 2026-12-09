@@ -1,0 +1,166 @@
+import type { ImageEvidence } from "@launchpad/core";
+import { createGatesRepository } from "@launchpad/db";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createGateService } from "./gates/service.js";
+import { createTestApp, signInAsAdmin, signInAsOidcUser, type TestApp } from "./test-utils.js";
+
+const DIGEST = `sha256:${"e".repeat(64)}`;
+const REF = `ghcr.io/acme/orders:1.4.0@${DIGEST}`;
+
+let t: TestApp;
+let admin: string;
+let teamId: string;
+
+type Method = "GET" | "POST" | "PUT" | "DELETE";
+async function call(cookie: string, method: Method, url: string, payload?: object) {
+  const res = await t.app.inject({ method, url, headers: { cookie }, ...(payload ? { payload } : {}) });
+  return { status: res.statusCode, body: res.body ? res.json() : undefined };
+}
+
+const CATALOG = {
+  environments: [
+    { name: "dev", label: "Dev", tier: "dev" },
+    { name: "qa", label: "QA", tier: "test", default: false },
+    { name: "uat", label: "UAT", tier: "stage" },
+    { name: "prod", label: "Prod", tier: "prod" },
+  ],
+};
+
+async function createProject(slug: string, environments?: string[]) {
+  return call(admin, "POST", "/api/v1/projects", {
+    slug,
+    name: slug,
+    teamId,
+    costCenter: "CC-1",
+    repoUrl: `https://github.com/acme/${slug}`,
+    ...(environments ? { environments } : {}),
+  });
+}
+
+beforeEach(async () => {
+  t = await createTestApp();
+  admin = await signInAsAdmin(t.app);
+  const company = (await call(admin, "POST", "/api/v1/org-units", { kind: "company", slug: "acme", name: "Acme" })).body.id;
+  const dept = await call(admin, "POST", "/api/v1/org-units", { kind: "department", slug: "eng", name: "Eng", parentId: company });
+  teamId = (await call(admin, "POST", "/api/v1/org-units", { kind: "team", slug: "payments", name: "Payments", parentId: dept.body.id })).body.id;
+  await call(admin, "POST", "/api/v1/cost-centers", { code: "CC-1", name: "Eng", ownerUnitId: dept.body.id });
+});
+
+afterEach(async () => {
+  await t.close();
+});
+
+describe("company environments", () => {
+  it("defaults to dev, test, stage and prod, as before", async () => {
+    const catalog = await call(admin, "GET", "/api/v1/environments");
+    expect(catalog.body.isDefault).toBe(true);
+    expect(catalog.body.environments.map((e: { name: string }) => e.name)).toEqual(["dev", "test", "stage", "prod"]);
+    const project = await createProject("orders");
+    expect(project.status).toBe(201);
+    expect(project.body.environments.map((e: { name: string; namespace: string }) => [e.name, e.namespace])).toEqual([
+      ["dev", "orders-dev"],
+      ["test", "orders-test"],
+      ["stage", "orders-stage"],
+      ["prod", "orders-prod"],
+    ]);
+  });
+
+  it("only platform admins change the catalog, and names in use cannot be dropped", async () => {
+    const dev = await signInAsOidcUser(t, { email: "dev@example.com" });
+    expect((await call(dev.cookie, "PUT", "/api/v1/admin/environments", CATALOG)).status).toBe(403);
+    expect((await call(dev.cookie, "GET", "/api/v1/environments")).status).toBe(200);
+
+    await createProject("orders"); // uses test and stage
+    const refused = await call(admin, "PUT", "/api/v1/admin/environments", CATALOG);
+    expect(refused.status).toBe(409);
+    expect(refused.body.message).toContain("test is used by 1 project(s)");
+
+    const kept = {
+      environments: [...CATALOG.environments, { name: "test", label: "Test", tier: "test", default: false }, { name: "stage", label: "Stage", tier: "stage", default: false }],
+    };
+    expect((await call(admin, "PUT", "/api/v1/admin/environments", kept)).status).toBe(200);
+    // A level's own name stays on its level.
+    const renamed = { environments: kept.environments.map((e) => (e.name === "stage" ? { ...e, tier: "test" } : e)) };
+    expect((await call(admin, "PUT", "/api/v1/admin/environments", renamed)).status).toBe(400);
+    await createProject("billing", ["uat"]);
+    const moved = { environments: kept.environments.map((e) => (e.name === "uat" ? { ...e, tier: "test", default: false } : e)) };
+    expect((await call(admin, "PUT", "/api/v1/admin/environments", moved)).body.message).toContain("cannot move");
+    const twoDefaults = { environments: [...CATALOG.environments, { name: "sit", label: "SIT", tier: "stage" }] };
+    expect((await call(admin, "PUT", "/api/v1/admin/environments", twoDefaults)).status).toBe(400);
+  });
+
+  it("projects take the defaults or choose, one environment per level", async () => {
+    expect((await call(admin, "PUT", "/api/v1/admin/environments", CATALOG)).status).toBe(200);
+    const defaults = await createProject("orders");
+    expect(defaults.body.environments.map((e: { name: string; label: string; tier: string }) => [e.name, e.label, e.tier])).toEqual([
+      ["dev", "Dev", "dev"],
+      ["uat", "UAT", "stage"],
+      ["prod", "Prod", "prod"],
+    ]);
+    const chosen = await createProject("billing", ["prod", "dev"]);
+    expect(chosen.body.environments.map((e: { name: string }) => e.name)).toEqual(["dev", "prod"]);
+    const unknown = await createProject("search", ["dev", "perf"]);
+    expect(unknown.status).toBe(400);
+    expect(unknown.body.message).toContain("unknown environment perf");
+  });
+
+  it("adds and removes a project's environments", async () => {
+    await call(admin, "PUT", "/api/v1/admin/environments", CATALOG);
+    const project = (await createProject("orders", ["dev", "prod"])).body;
+    const added = await call(admin, "POST", `/api/v1/projects/${project.id}/environments`, { name: "qa" });
+    expect(added.status).toBe(201);
+    expect(added.body).toMatchObject({ name: "qa", label: "QA", tier: "test", namespace: "orders-qa" });
+    expect((await call(admin, "POST", `/api/v1/projects/${project.id}/environments`, { name: "qa" })).status).toBe(409);
+    expect((await call(admin, "GET", `/api/v1/projects/${project.id}`)).body.environments.map((e: { name: string }) => e.name)).toEqual([
+      "dev",
+      "qa",
+      "prod",
+    ]);
+    expect((await call(admin, "DELETE", `/api/v1/projects/${project.id}/environments/${added.body.id}`)).status).toBe(204);
+    const [dev, prod] = (await call(admin, "GET", `/api/v1/projects/${project.id}`)).body.environments;
+    expect((await call(admin, "DELETE", `/api/v1/projects/${project.id}/environments/${dev.id}`)).status).toBe(204);
+    expect((await call(admin, "DELETE", `/api/v1/projects/${project.id}/environments/${prod.id}`)).status).toBe(400);
+  });
+});
+
+describe("promotion with fewer environments", () => {
+  const evidence = (): ImageEvidence => ({
+    digest: DIGEST,
+    collectedAt: new Date().toISOString(),
+    signature: { verified: true, identity: "https://github.com/acme/orders/.github/workflows/build.yml@refs/heads/main" },
+    provenance: { verified: true, origin: "ci", builderId: "https://github.com/actions/runner/github-hosted" },
+    sbom: { present: true, format: "cyclonedx", components: 10, source: "attestation" },
+    vulnerabilities: {
+      scanner: "trivy",
+      counts: { critical: 0, high: 0, medium: 0, low: 0, unknown: 0 },
+      fixable: { critical: 0, high: 0, medium: 0, low: 0, unknown: 0 },
+      findings: [],
+    },
+    baseImage: { ref: "docker.io/library/node:26-slim" },
+    policy: [],
+    metrics: { "quality.tests_failed": 0 },
+  });
+
+  it("skips to the next environment the project has, by name or level", async () => {
+    await call(admin, "PUT", "/api/v1/admin/environments", CATALOG);
+    await call(admin, "POST", "/api/v1/admin/base-images", { repository: "docker.io/library/node", tags: ["26-*"] });
+    const project = (await createProject("orders", ["qa", "uat"])).body;
+    const registered = await call(admin, "POST", `/api/v1/projects/${project.id}/images`, { ref: REF });
+    // No dev environment: the first gate is qa's level, test.
+    expect(registered.body.evaluation.tier).toBe("test");
+    const service = createGateService(createGatesRepository(t.conn.db), { evidenceMaxAgeMs: 3_600_000 });
+    while (await service.runNext(async () => ({ evidence: evidence(), warnings: [] }))) {
+      // drain
+    }
+    const imageId = registered.body.image.id;
+    expect(await createGatesRepository(t.conn.db).currentTier(imageId)).toBe("test");
+
+    const toProd = await call(admin, "POST", `/api/v1/projects/${project.id}/promotions`, { imageId, to: "prod" });
+    expect(toProd.body).toMatchObject({ error: "out_of_order", message: expect.stringContaining("has no prod environment") });
+    const preview = await call(admin, "GET", `/api/v1/projects/${project.id}/images/${imageId}/gates/uat`);
+    expect(preview.status).toBe(200);
+    const toUat = await call(admin, "POST", `/api/v1/projects/${project.id}/promotions`, { imageId, to: "uat" });
+    expect(toUat.body.error).not.toBe("out_of_order");
+    expect([200, 201, 409]).toContain(toUat.status);
+  });
+});

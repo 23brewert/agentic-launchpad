@@ -15,6 +15,7 @@ import { type Actor, DomainError } from "./repository.js";
 import {
   auditEvents,
   baseImageRules,
+  environments,
   imageEvaluations,
   images,
   orgUnits,
@@ -225,6 +226,12 @@ export function createGatesRepository(db: Database) {
     },
 
     /** What platform policies need to know about the project an image belongs to. */
+    /** The levels a project has, in promotion order. */
+    async projectTiers(projectId: string): Promise<EnvironmentTier[]> {
+      const rows = await db.select({ tier: environments.tier }).from(environments).where(eq(environments.projectId, projectId));
+      return ENVIRONMENT_TIERS.filter((t) => rows.some((r) => r.tier === t));
+    },
+
     async getProjectRef(projectId: string): Promise<{ slug: string; repoUrl: string } | undefined> {
       const [row] = await db
         .select({ slug: projects.slug, repoUrl: projects.repoUrl })

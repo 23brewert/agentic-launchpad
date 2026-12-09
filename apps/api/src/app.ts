@@ -6,6 +6,7 @@ import {
   CreateRoleBindingInput,
   CreateOrgUnitInput,
   CreateProjectInput,
+  chooseEnvironments,
   normalizeRepoUrl,
   DEFAULT_BRANDING,
   HUMAN_ONLY_ACTIONS,
@@ -45,6 +46,7 @@ import { registerDeployRoutes } from "./deploy/routes.js";
 import { registerLifecycleRoutes } from "./lifecycle/routes.js";
 import { registerSecretRoutes } from "./secrets/routes.js";
 import type { RenderContext } from "@launchpad/deploy";
+import { describeEnvironment, environmentCatalog, registerEnvironmentRoutes } from "./environments-routes.js";
 import { effectiveBranding, registerSettingsRoutes } from "./settings-routes.js";
 import { catalogImageSource, registerCatalogImageRoutes } from "./catalog-images.js";
 import type { z } from "zod";
@@ -251,13 +253,22 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     const project = /^[0-9a-f-]{36}$/i.test(id) ? await repo.getProject(id) : undefined;
     if (!project) return reply.code(404).send({ error: "not_found" });
     await authorize(request, "project.read", { type: "project", id });
-    return project;
+    const { catalog } = await environmentCatalog(options.settings);
+    return { ...project, environments: project.environments.map((e) => describeEnvironment(e, catalog)) };
   });
   app.post("/api/v1/projects", async (request, reply) => {
     const input = parse(CreateProjectInput, request.body, reply);
     if (!input) return reply;
     await authorize(request, "project.create", { type: "org_unit", id: input.teamId });
-    return reply.code(201).send(await repo.createProject(actorOf(request), { ...input, repoUrl: normalizeRepoUrl(input.repoUrl) }));
+    const { catalog } = await environmentCatalog(options.settings);
+    const choice = chooseEnvironments(catalog, input.environments);
+    if (!choice.ok) return reply.code(400).send({ error: "invalid_request", message: choice.message });
+    const project = await repo.createProject(actorOf(request), {
+      ...input,
+      repoUrl: normalizeRepoUrl(input.repoUrl),
+      environments: choice.environments,
+    });
+    return reply.code(201).send({ ...project, environments: project.environments.map((e) => describeEnvironment(e, catalog)) });
   });
 
   app.get<{ Querystring: { resourceType?: string; resourceId?: string } }>("/api/v1/audit", async (request) => {
@@ -372,6 +383,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     });
   }
   registerSettingsRoutes(app, { repo, settings: options.settings, envBranding: branding, authorize, actorOf });
+  registerEnvironmentRoutes(app, { repo, settings: options.settings, authorize, actorOf });
   registerCatalogImageRoutes(app, { settings: options.settings, seed: options.catalogImages, source: catalogImages, authorize, actorOf });
   if (options.costs) registerCostRoutes(app, { repo, rbac, costs: options.costs, authorize, actorOf });
   if (options.lifecycle) {

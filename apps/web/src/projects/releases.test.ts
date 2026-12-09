@@ -40,3 +40,13 @@ describe("deploy problems", () => {
     expect(deployProblem(new ApiError(503, "gitops_not_configured", "set LAUNCHPAD_GITOPS_REPOSITORY")).message).toContain("LAUNCHPAD_GITOPS_REPOSITORY");
   });
 });
+
+describe("projects with fewer environments", () => {
+  it("promotes to the next environment the project has", () => {
+    const envs = [{ tier: "dev" as const }, { tier: "prod" as const }];
+    expect(nextTierFor(null, envs)).toBe("dev");
+    expect(nextTierFor("dev", envs)).toBe("prod");
+    expect(nextTierFor("prod", envs)).toBeUndefined();
+    expect(nextTierFor(null, [{ tier: "stage" }])).toBe("stage");
+  });
+});

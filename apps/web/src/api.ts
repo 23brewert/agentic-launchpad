@@ -83,9 +83,29 @@ export interface Environment {
   id: string;
   projectId: string;
   tier: EnvironmentTier;
+  /** Company environment name, such as uat. */
+  name: string;
+  label: string;
   namespace: string;
   clusterId: string | null;
   createdAt: string;
+}
+
+export interface EnvironmentDefinition {
+  name: string;
+  label: string;
+  tier: EnvironmentTier;
+  default: boolean;
+  description?: string;
+}
+
+export interface EnvironmentCatalogView {
+  environments: EnvironmentDefinition[];
+  isDefault: boolean;
+  /** Names projects use, on which level, and how many projects. */
+  inUse: { name: string; tier: EnvironmentTier; projects: number }[];
+  updatedBy: string | null;
+  updatedAt: string | null;
 }
 
 export interface Project {
@@ -242,6 +262,9 @@ export interface InputRequest {
 }
 
 export interface EnvironmentView {
+  id?: string;
+  name?: string;
+  label?: string;
   tier: EnvironmentTier;
   namespace: string;
   cluster: { name: string; baseDomain: string } | null;
@@ -503,7 +526,15 @@ export const api = {
   projects: () => request<{ items: Project[] }>("/api/v1/projects"),
   project: (id: string) => request<ProjectDetail>(`/api/v1/projects/${id}`),
   projectAccess: (id: string) => request<{ items: RoleBinding[] }>(`/api/v1/projects/${id}/role-bindings`),
-  createProject: (input: { slug: string; name: string; teamId: string; costCenter: string; repoUrl: string }) =>
+  environmentCatalog: () => request<EnvironmentCatalogView>("/api/v1/environments"),
+  saveEnvironmentCatalog: (catalog: { environments: EnvironmentDefinition[] }) =>
+    request<{ environments: EnvironmentDefinition[] }>("/api/v1/admin/environments", { method: "PUT", body: JSON.stringify(catalog) }),
+  resetEnvironmentCatalog: () => request<void>("/api/v1/admin/environments", { method: "DELETE" }),
+  addProjectEnvironment: (projectId: string, name: string) =>
+    request<Environment>(`/api/v1/projects/${projectId}/environments`, { method: "POST", body: JSON.stringify({ name }) }),
+  removeProjectEnvironment: (projectId: string, environmentId: string) =>
+    request<void>(`/api/v1/projects/${projectId}/environments/${environmentId}`, { method: "DELETE" }),
+  createProject: (input: { slug: string; name: string; teamId: string; costCenter: string; repoUrl: string; environments?: string[] }) =>
     request<ProjectDetail>("/api/v1/projects", { method: "POST", body: JSON.stringify(input) }),
   roleBindings: () => request<{ items: RoleBinding[] }>("/api/v1/role-bindings"),
   createRoleBinding: (input: NewRoleBinding) =>
