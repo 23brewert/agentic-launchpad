@@ -66,6 +66,8 @@ Cilium with Hubble for network flows, Tetragon for process and file events, Open
 
 ## Roadmap
 
+Release 0.1 covers phases 0 to 2 on RKE2, without canaries, and the runtime sensors and runtime soak gate from phase 3. The rest of phase 3 and phase 4 follow in later releases.
+
 | Phase | Scope | Exit gate |
 | --- | --- | --- |
 | 0. Foundations | Monorepo, CI, OIDC, Postgres, REST API and MCP skeletons, skills | An agent connects with OAuth and reads org policy |
