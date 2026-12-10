@@ -202,10 +202,19 @@ export type BaseImageRuleInput = Pick<BaseImageRule, "repository" | "tags" | "di
   note?: string | null;
 };
 
+export interface ClusterNetwork {
+  /** Ingress controller namespaces let into each environment; null means kube-system. */
+  ingressNamespaces: string[] | null;
+  /** Prometheus or other scraper namespaces let in to every pod; null means none. */
+  monitoringNamespaces: string[] | null;
+}
+
 export interface Cluster {
   name: string;
   baseDomain: string;
   ingressClassName: string | null;
+  ingressNamespaces?: string[] | null;
+  monitoringNamespaces?: string[] | null;
   agentVersion: string | null;
   /** Whether the agent's version is supported by this control plane (docs/upgrading.md). */
   agentCompatibility?: "supported" | "outdated" | "ahead" | "unknown";
@@ -601,7 +610,15 @@ export const api = {
   clusterFleet: (name: string) => request<ClusterFleet>(`/api/v1/clusters/${encodeURIComponent(name)}/fleet`),
   saveClusterFleet: (name: string, settings: FleetSettings) =>
     request<{ cluster: Cluster }>(`/api/v1/clusters/${encodeURIComponent(name)}/fleet`, { method: "PUT", body: JSON.stringify(settings) }),
-  createCluster: (input: { name: string; baseDomain: string; ingressClassName?: string; fleet?: Partial<FleetSettings> & { mode: FleetMode } }) =>
+  saveClusterNetwork: (name: string, network: ClusterNetwork) =>
+    request<{ cluster: Cluster }>(`/api/v1/clusters/${encodeURIComponent(name)}/network`, { method: "PUT", body: JSON.stringify(network) }),
+  createCluster: (input: {
+    name: string;
+    baseDomain: string;
+    ingressClassName?: string;
+    fleet?: Partial<FleetSettings> & { mode: FleetMode };
+    network?: Partial<ClusterNetwork>;
+  }) =>
     request<{ cluster: Cluster; token: string }>("/api/v1/clusters", { method: "POST", body: JSON.stringify(input) }),
   rotateClusterToken: (name: string) =>
     request<{ token: string }>(`/api/v1/clusters/${encodeURIComponent(name)}/token`, { method: "POST", body: "{}" }),

@@ -249,6 +249,14 @@ need nothing beyond this guide.
 
 ### Unreleased
 
+- **Ingress controller and monitoring namespaces per cluster.** Environments
+  used to let in only an ingress controller in `kube-system`, so a Traefik or
+  ingress-nginx in its own namespace timed out, and Prometheus could not
+  scrape exporters. Set both on each cluster's new **Network** tab, then
+  redeploy its environments. Hand-made policies such as `allow-traefik` can be
+  deleted afterwards. Migration 0019 adds `clusters.ingress_namespaces` and
+  `clusters.monitoring_namespaces`.
+
 - **Version alerts clear on their own.** Agent version and component version
   alerts (such as Tetragon below its supported minimum) now resolve at the next
   evaluation after the agent reports a supported version, instead of after ten

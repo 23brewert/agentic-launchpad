@@ -63,6 +63,21 @@ describe("renderEnvironment", () => {
     }
   });
 
+  it("lets in the cluster's ingress controller and monitoring namespaces", () => {
+    const nsOf = (policy: any) => policy.spec.ingress[0].from.map((f: any) => f.namespaceSelector.matchLabels["kubernetes.io/metadata.name"]);
+    const plain = renderEnvironment(spec, ctx()).objects;
+    expect(nsOf(find(plain, "NetworkPolicy", "allow-ingress-controller")[0])).toEqual(["kube-system"]);
+    expect(find(plain, "NetworkPolicy", "allow-monitoring")).toEqual([]);
+
+    const { objects } = renderEnvironment(spec, ctx({ ingressControllerNamespaces: ["traefik", "ingress-nginx"], monitoringNamespaces: ["cattle-monitoring-system"] }));
+    const ingress = find(objects, "NetworkPolicy", "allow-ingress-controller")[0];
+    expect(nsOf(ingress)).toEqual(["traefik", "ingress-nginx"]);
+    expect(ingress.spec.ingress[0].ports.length).toBeGreaterThan(0);
+    const monitoring = find(objects, "NetworkPolicy", "allow-monitoring")[0];
+    expect(monitoring.spec.podSelector).toEqual({});
+    expect(nsOf(monitoring)).toEqual(["cattle-monitoring-system"]);
+  });
+
   it("denies all traffic by default and opens only what is needed", () => {
     const { objects } = renderEnvironment(spec, ctx());
     const names = find(objects, "NetworkPolicy").map((o) => o.metadata.name);

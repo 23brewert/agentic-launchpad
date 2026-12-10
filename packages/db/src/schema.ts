@@ -304,6 +304,10 @@ export const clusters = pgTable("clusters", {
   fleetWorkspace: text("fleet_workspace"),
   /** Secret in that workspace with Git read credentials. Defaults to the install setting. */
   fleetClientSecretName: text("fleet_client_secret_name"),
+  /** Namespaces of the ingress controller(s), let through each environment's network policy. Null: kube-system. */
+  ingressNamespaces: jsonb("ingress_namespaces").$type<string[]>(),
+  /** Namespaces of Prometheus or other scrapers, let in to every pod for metrics. Null: none. */
+  monitoringNamespaces: jsonb("monitoring_namespaces").$type<string[]>(),
   createdBy: text("created_by").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });

@@ -270,6 +270,14 @@ wizard gives you, and the root GitRepo it shows if you have not yet. Paste your
 manifest then carries it as the `launchpad-ca` ConfigMap. The page turns green
 when the agent's first report arrives.
 
+Set **Ingress controller namespace** to where your ingress controller runs:
+`kube-system` for RKE2's bundled Traefik, or for example `traefik` when you
+installed Traefik in its own namespace. Each environment's network policy lets
+traffic in from that namespace only, so with the wrong one the app URL times
+out. If Rancher Monitoring scrapes your apps, add `cattle-monitoring-system`
+under **Monitoring namespaces** on the cluster's **Network** tab. Both can be
+changed there later and apply on the next deploy.
+
 Give hosted apps the CA too, so services that set `trustCA: true` in
 `launchpad.yaml` can call your internal hosts. With trust-manager installed,
 apply [`deploy/trust/ca-bundle.yaml`](../deploy/trust/ca-bundle.yaml) after

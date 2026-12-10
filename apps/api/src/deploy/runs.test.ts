@@ -19,6 +19,7 @@ let t: TestApp;
 let cookie: string;
 let projectId: string;
 let agent: Record<string, string>;
+let gitops: MemoryGitOpsWriter;
 
 async function call(method: "GET" | "POST" | "PUT", url: string, payload?: object, headers: Record<string, string> = { cookie }) {
   const res = await t.app.inject({ method, url, ...(payload ? { payload } : {}), headers });
@@ -71,7 +72,8 @@ async function report(digest: string, ready: boolean, failed = false) {
 const stepStates = (run: { steps: { name: string; state: string }[] }) => Object.fromEntries(run.steps.map((s) => [s.name, s.state]));
 
 beforeEach(async () => {
-  t = await createTestApp({}, { gitops: new MemoryGitOpsWriter() });
+  gitops = new MemoryGitOpsWriter();
+  t = await createTestApp({}, { gitops });
   cookie = await signInAsAdmin(t.app);
   const company = await call("POST", "/api/v1/org-units", { kind: "company", slug: "acme", name: "Acme" });
   const dept = await call("POST", "/api/v1/org-units", { kind: "department", slug: "eng", name: "Eng", parentId: company.body.id });
@@ -115,6 +117,26 @@ describe("operator check", () => {
 
     await components(["v1", "apps/v1", "networking.k8s.io/v1", "policy/v1", "redis.redis.opstreelabs.in/v1beta2"]);
     expect((await call("POST", `/api/v1/projects/${projectId}/environments/dev/deploy`, { spec: withRedis })).status).toBe(201);
+  });
+});
+
+describe("cluster network settings", () => {
+  it("lets each environment's policies in from the cluster's ingress and monitoring namespaces", async () => {
+    await admit(D1, "1.0.0");
+    const exposed = `${SPEC}    ingress: { path: / }\n`;
+    expect((await call("PUT", "/api/v1/clusters/rke2-dev/network", { ingressNamespaces: ["Traefik"] })).status).toBe(400);
+    const saved = await call("PUT", "/api/v1/clusters/rke2-dev/network", { ingressNamespaces: ["traefik"], monitoringNamespaces: ["cattle-monitoring-system"] });
+    expect(saved).toMatchObject({ status: 200, body: { cluster: { ingressNamespaces: ["traefik"], monitoringNamespaces: ["cattle-monitoring-system"] } } });
+    expect((await call("PUT", "/api/v1/clusters/nope/network", { ingressNamespaces: ["traefik"] })).status).toBe(404);
+
+    const deployed = await call("POST", `/api/v1/projects/${projectId}/environments/dev/deploy`, { spec: exposed });
+    expect(deployed.status).toBe(201);
+    const bundle = [...gitops.files.entries()].filter(([path]) => path.startsWith("projects/shop/dev")).map(([, content]) => content).join("\n");
+    expect(bundle).toMatch(/name: allow-ingress-controller[\s\S]*kubernetes.io\/metadata.name: traefik/);
+    expect(bundle).toMatch(/name: allow-monitoring[\s\S]*kubernetes.io\/metadata.name: cattle-monitoring-system/);
+
+    const audit = await call("GET", "/api/v1/audit?action=cluster.network.update");
+    expect(JSON.stringify(audit.body)).toContain("cluster.network.update");
   });
 });
 

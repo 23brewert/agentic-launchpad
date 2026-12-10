@@ -55,6 +55,17 @@ const CreateClusterInput = z
       .regex(/^([a-z0-9]([-a-z0-9]*[a-z0-9])?\.)+[a-z]{2,63}$/, { message: "use a domain such as apps.example.com" }),
     ingressClassName: z.string().min(1).max(63).optional(),
     fleet: z.lazy(() => FleetSettings).optional(),
+    network: z.lazy(() => NetworkSettings).optional(),
+  })
+  .strict();
+
+const NAMESPACE = z.string().regex(/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/, { message: "use a namespace name such as traefik" });
+
+/** Namespaces every environment on the cluster lets in: ingress controllers, and Prometheus or other scrapers. */
+const NetworkSettings = z
+  .object({
+    ingressNamespaces: z.array(NAMESPACE).min(1).max(5).nullable().default(null),
+    monitoringNamespaces: z.array(NAMESPACE).max(5).nullable().default(null),
   })
   .strict();
 
@@ -171,6 +182,18 @@ export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDe
     if (!parsed.success) return reply.code(400).send({ error: "invalid_request", issues: parsed.error.issues });
     await authorize(request, "cluster.manage", { type: "global" });
     const cluster = await clusters.setFleet(actorOf(request), request.params.name, parsed.data);
+    return { cluster };
+  });
+
+  app.put<{ Params: { name: string } }>("/api/v1/clusters/:name/network", async (request, reply) => {
+    const parsed = NetworkSettings.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "invalid_request", issues: parsed.error.issues });
+    await authorize(request, "cluster.manage", { type: "global" });
+    const { ingressNamespaces, monitoringNamespaces } = parsed.data;
+    const cluster = await clusters.setNetwork(actorOf(request), request.params.name, {
+      ingressNamespaces: ingressNamespaces ? [...new Set(ingressNamespaces)] : null,
+      monitoringNamespaces: monitoringNamespaces?.length ? [...new Set(monitoringNamespaces)] : null,
+    });
     return { cluster };
   });
 

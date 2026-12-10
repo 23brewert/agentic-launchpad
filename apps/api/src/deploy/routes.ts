@@ -266,6 +266,8 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
         images,
         baseDomain: cluster.baseDomain,
         ...(cluster.ingressClassName ? { ingressClassName: cluster.ingressClassName } : {}),
+        ...(cluster.ingressNamespaces?.length ? { ingressControllerNamespaces: cluster.ingressNamespaces } : {}),
+        ...(cluster.monitoringNamespaces?.length ? { monitoringNamespaces: cluster.monitoringNamespaces } : {}),
         ...(deps.catalogImages ? { catalogImages: await deps.catalogImages() } : {}),
         ...(deps.tlsClusterIssuer ? { tlsClusterIssuer: deps.tlsClusterIssuer } : {}),
         ...(spec.secrets.length && deps.secretStores

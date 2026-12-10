@@ -50,7 +50,7 @@ Scheduled jobs, TCP or UDP exposure and path rewrites are not supported yet.
 
 - A namespace `<project>-<tier>` enforcing the restricted Pod Security Standard, labelled with project, tier, team and cost center for usage and cost reports.
 - A ResourceQuota (per-tier defaults, overridable by org admins) and a LimitRange with container defaults. LoadBalancer and NodePort services are blocked.
-- Network policies: deny all, then allow traffic inside the namespace, DNS, the ingress controller to exposed services, catalog operators to their instances, Kubernetes API access for PostgreSQL and MinIO pods, and the declared egress.
+- Network policies: deny all, then allow traffic inside the namespace, DNS, the ingress controller to exposed services, catalog operators to their instances, Kubernetes API access for PostgreSQL and MinIO pods, the declared egress, and the cluster's monitoring namespaces to every pod when set. Set the ingress controller and monitoring namespaces on the cluster's **Network** tab (`PUT /api/v1/clusters/:name/network` with `ingressNamespaces` and `monitoringNamespaces`). The ingress default is `kube-system`, where RKE2's bundled Traefik runs; a Traefik or ingress-nginx you installed yourself usually runs in its own namespace, and requests from it time out until you add that namespace.
 - For declared secrets: a ClusterSecretStore per store, usable only from this namespace, and an ExternalSecret per secret whose keys sit under the store's prefix for the project and tier.
 - Per service: a ServiceAccount without a token, a Deployment (non-root, read-only root filesystem, all capabilities dropped, image pinned by digest), a Service, an Ingress when asked, and a PodDisruptionBudget when it runs more than one replica.
 
