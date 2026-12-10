@@ -333,6 +333,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   const catalogImages = catalogImageSource(options.settings, options.catalogImages);
   registerComplianceRoutes(app, {
     catalogImages: () => catalogImages.effective(),
+    clusters: options.clusters,
+    ...(installTls ? { tls: installTls } : {}),
     ...(options.signingTrust ? { signingTrust: options.signingTrust } : {}),
     ...(options.gates ? { gates: options.gates } : {}),
     ...(policies && {

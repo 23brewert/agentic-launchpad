@@ -11,3 +11,4 @@ export * from "./advice.js";
 export * from "./reference.js";
 export * from "./agent-requests.js";
 export * from "./operators.js";
+export * from "./field-reference.js";

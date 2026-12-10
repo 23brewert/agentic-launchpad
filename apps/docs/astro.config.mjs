@@ -34,7 +34,7 @@ export default defineConfig({
         },
         {
           label: "Ship applications",
-          items: [page("deploy"), page("logs"), page("environments"), page("gates"), page("secrets"), page("upgrade-policy")],
+          items: [page("deploy"), page("launchpad-yaml"), page("logs"), page("environments"), page("gates"), page("secrets"), page("upgrade-policy")],
         },
         {
           label: "Operate",
