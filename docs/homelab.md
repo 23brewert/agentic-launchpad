@@ -401,6 +401,9 @@ behind). [upgrading.md](upgrading.md) has the full procedure and rollback.
 
 ## When something is stuck
 
+[troubleshooting.md](troubleshooting.md) covers network policy drops, HTTPS,
+GitOps 403, image pulls, Vault, MetalLB and OpenCost in more depth.
+
 | Symptom | Look at |
 | --- | --- |
 | API restarts with a TLS error to the database or IdP | `trustedCA` points at the right Secret and the bundle has the issuing CA |

@@ -45,6 +45,10 @@ RKE2 ships Cilium as a CNI choice. Select it at install time in
 cni: cilium
 ```
 
+A cluster already running Canal (RKE2's default) needs a new install with
+Cilium. Changing the CNI in place is possible but risky and not recommended;
+see [cilium-migration.md](cilium-migration.md).
+
 1. **Hubble.** Apply [`deploy/runtime/rke2-cilium-config.yaml`](../deploy/runtime/rke2-cilium-config.yaml)
    (copy it to `/var/lib/rancher/rke2/server/manifests/` or `kubectl apply` it).
    It is a `HelmChartConfig` for the bundled `rke2-cilium` chart that turns on
@@ -65,6 +69,8 @@ cni: cilium
    helm install tetragon cilium/tetragon --version 1.8.0 -n kube-system \
      -f deploy/runtime/tetragon-values.yaml
    kubectl apply -f deploy/runtime/tetragon-metrics-service.yaml
+   # The operator creates the TracingPolicy CRD shortly after install.
+   kubectl wait --for condition=established --timeout=120s crd/tracingpolicies.cilium.io
    kubectl apply -f deploy/runtime/tracing-policies.yaml
    ```
 
