@@ -2288,3 +2288,46 @@ p.padded {
   border-radius: var(--lp-radius-input);
   background: var(--lp-warn-bg);
 }
+
+/* Company context */
+.context-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 300px);
+  gap: var(--lp-space-4);
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .context-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.context-body {
+  margin: 0;
+  max-width: 88ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--lp-font-mono);
+  font-size: var(--lp-text-small);
+  line-height: 1.6;
+  color: var(--lp-tx);
+}
+
+.context-editor {
+  min-height: 18rem;
+  line-height: 1.5;
+}
+
+.context-history {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--lp-space-3);
+}
+
+.context-history li[aria-current="true"] > .link-button {
+  font-weight: 600;
+  color: var(--lp-tx);
+}

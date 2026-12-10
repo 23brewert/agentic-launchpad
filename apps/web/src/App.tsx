@@ -23,6 +23,8 @@ import { SignIn } from "./SignIn.js";
 import { SpendPage } from "./spend/SpendPage.js";
 import { TeardownPolicyPage } from "./lifecycle/TeardownPolicyPage.js";
 import { SecretStoresPage } from "./secrets/SecretStoresPage.js";
+import { ContextPage } from "./context/ContextPage.js";
+import { ContextDocumentPage } from "./context/ContextDocumentPage.js";
 import { ErrorMessage } from "./StatusMessage.js";
 import { AlertBell, AlertDetailPage, AlertsPage } from "./capacity/AlertsPage.js";
 import { AlertSettingsPage } from "./capacity/AlertSettingsPage.js";
@@ -86,6 +88,7 @@ const NAV: { head: string; items: NavItem[] }[] = [
     items: [
       { path: "/organization", label: "Organization" },
       { path: "/spend", label: "Spend" },
+      { path: "/context", label: "Company context", prefix: true },
       { path: "/access", label: "Access", adminOnly: true },
       { path: "/audit", label: "Audit log", auditReaders: true },
     ],
@@ -136,6 +139,9 @@ function Page({ path, session, onBrandingChanged }: { path: string; session: Por
   if (path === "/audit") return <AuditPage />;
   if (path === "/admin/agents" && canManageAgents(session.bindings)) return <AgentPolicyPage />;
   if (path === "/spend") return <SpendPage />;
+  if (path === "/context") return <ContextPage />;
+  const contextDoc = /^\/context\/([0-9a-f-]{36})$/i.exec(path);
+  if (contextDoc) return <ContextDocumentPage key={contextDoc[1]} id={contextDoc[1]!} />;
   if (path === "/access" && session.isPlatformAdmin) return <AccessPage />;
   const clusterReader = canReadClusters(session.bindings);
   if (path === "/admin/clusters" && clusterReader) return <ClustersPage />;

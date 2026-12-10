@@ -19,3 +19,4 @@ export * from "./guardrails-repository.js";
 export * from "./agent-request-repository.js";
 export * from "./deployment-run-repository.js";
 export type { DeploymentStep } from "./schema.js";
+export * from "./context-repository.js";

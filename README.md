@@ -126,6 +126,7 @@ MCP tools today:
 | `get_lifecycle` | Whether auto-teardown warned or hibernated a project's environments, and when its renewal is due |
 | `renew_project` | Confirms a project is still in use (recorded in the user's name) and wakes environments a lapsed renewal hibernated |
 | `wake_environment` | Restores the last deployed version of a hibernated environment |
+| `list_company_context`, `get_context_document` | The organization's own documents for agents (design guidelines, security rules, language and style) that apply to a project, with versions; also served as `launchpad://context/{id}` resources |
 | `list_secret_stores` | The org's secret stores a project may use, with the key prefix per tier; agents declare secrets by name and never see values |
 | `register_image`, `list_images`, `get_image` | Register a built, digest-pinned image for verification and see its evidence and history |
 | `get_gate_status` | The gate verdict for an image and environment, with each check and the blocking ones |

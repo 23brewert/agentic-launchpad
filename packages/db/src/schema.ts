@@ -999,3 +999,62 @@ export const deploymentRuns = pgTable(
     index("deployment_runs_environment_idx").on(t.environmentId, t.createdAt),
   ],
 );
+
+// ------------------------------------------------------- company context
+
+/**
+ * Documents admins write for agents: design guidelines, security rules,
+ * language and style. Scoped like secret stores; every save adds a version.
+ */
+export const contextDocuments = pgTable(
+  "context_documents",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    slug: text("slug").notNull(),
+    title: text("title").notNull(),
+    category: text("category").notNull(),
+    priority: text("priority").notNull().default("reference"),
+    summary: text("summary").notNull(),
+    body: text("body").notNull(),
+    scopeType: scopeType("scope_type").notNull(),
+    orgUnitId: uuid("org_unit_id").references(() => orgUnits.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
+    version: integer("version").notNull().default(1),
+    createdBy: text("created_by").notNull(),
+    updatedBy: text("updated_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check(
+      "context_documents_scope_check",
+      sql`(${t.scopeType} = 'global' and ${t.orgUnitId} is null and ${t.projectId} is null)
+        or (${t.scopeType} = 'org_unit' and ${t.orgUnitId} is not null and ${t.projectId} is null)
+        or (${t.scopeType} = 'project' and ${t.projectId} is not null and ${t.orgUnitId} is null)`,
+    ),
+    uniqueIndex("context_documents_global_slug_idx").on(t.slug).where(sql`${t.scopeType} = 'global'`),
+    uniqueIndex("context_documents_unit_slug_idx").on(t.orgUnitId, t.slug).where(sql`${t.orgUnitId} is not null`),
+    uniqueIndex("context_documents_project_slug_idx").on(t.projectId, t.slug).where(sql`${t.projectId} is not null`),
+  ],
+);
+
+/** Every saved version of a context document, newest has the highest number. */
+export const contextDocumentVersions = pgTable(
+  "context_document_versions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    documentId: uuid("document_id")
+      .notNull()
+      .references(() => contextDocuments.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    title: text("title").notNull(),
+    category: text("category").notNull(),
+    priority: text("priority").notNull(),
+    summary: text("summary").notNull(),
+    body: text("body").notNull(),
+    changeNote: text("change_note"),
+    createdBy: text("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("context_document_versions_doc_idx").on(t.documentId, t.version)],
+);
