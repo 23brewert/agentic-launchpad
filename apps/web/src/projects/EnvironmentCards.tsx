@@ -300,6 +300,7 @@ function Card(props: {
               ))}
             </ul>
           )}
+          <PodProblems items={[...env.status.services, ...env.status.dependencies]} />
           <RuntimeFacts tier={env.tier} traffic={env.status.traffic} runtime={env.status.runtime} />
           {urls.map(([service, url]) => (
             <a key={service} href={url} target="_blank" rel="noreferrer" className="env-url mono">
@@ -497,5 +498,20 @@ export function EnvironmentCards({
       {adding && <AddEnvironmentDialog project={project} onClose={() => setAdding(false)} onDone={changed} />}
       {removing && <RemoveEnvironmentDialog project={project} env={removing} onClose={() => setRemoving(undefined)} onDone={changed} />}
     </section>
+  );
+}
+
+/** Why services or dependencies are not ready, as the cluster agent read it from their pods. */
+function PodProblems({ items }: { items: { name: string; podProblem?: string }[] }) {
+  const problems = items.filter((i) => i.podProblem);
+  if (problems.length === 0) return null;
+  return (
+    <ul className="env-problems" aria-label="Why pods are not ready">
+      {problems.map((p) => (
+        <li key={p.name}>
+          <span className="mono">{p.name}</span> <span className="error-text">{p.podProblem}</span>
+        </li>
+      ))}
+    </ul>
   );
 }

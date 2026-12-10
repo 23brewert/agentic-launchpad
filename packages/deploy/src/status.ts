@@ -18,6 +18,8 @@ export const ServiceStatus = z.object({
   ready: z.boolean(),
   failed: z.boolean(),
   message: z.string().optional(),
+  /** Why pods are not ready: unschedulable, image pull, crash loop, failing health check. Reported by agents from this release. */
+  podProblem: z.string().max(500).optional(),
   /** When the current version's ReplicaSet was created; runtime soak counts from here. */
   runningSince: z.iso.datetime({ offset: true }).optional(),
 });
@@ -28,6 +30,8 @@ export const DependencyStatus = z.object({
   kind: CatalogKind,
   ready: z.boolean(),
   message: z.string().optional(),
+  /** Why the instance's pods are not ready. */
+  podProblem: z.string().max(500).optional(),
 });
 export type DependencyStatus = z.infer<typeof DependencyStatus>;
 
@@ -288,6 +292,8 @@ export const ClusterComponents = z.object({
         paths: z.array(z.string().max(1024)).max(100).optional(),
         ready: z.boolean(),
         message: z.string().max(1024).optional(),
+        /** The commit Fleet last fetched. */
+        commit: z.string().max(64).optional(),
       }),
     )
     .max(100)

@@ -295,7 +295,7 @@ func TestComponents(t *testing.T) {
 		"apiVersion": "fleet.cattle.io/v1alpha1", "kind": "GitRepo",
 		"metadata": map[string]any{"name": "launchpad-environments", "namespace": "fleet-local"},
 		"spec":     map[string]any{"repo": "https://github.com/example-org/deployments.git", "branch": "main", "paths": []any{"fleet/gitrepos"}},
-		"status":   map[string]any{"conditions": []any{map[string]any{"type": "Ready", "status": "False", "message": "authentication required"}}},
+		"status":   map[string]any{"commit": "abc1234", "conditions": []any{map[string]any{"type": "Ready", "status": "False", "message": "authentication required"}}},
 	}}
 	c := &Collector{Client: client, Dynamic: dyn(expiring, root), Now: func() time.Time { return time.Unix(0, 0) }}
 	probes, err := ParseProbeOverrides("opencost=monitoring/opencost", DefaultProbes)
@@ -331,7 +331,7 @@ func TestComponents(t *testing.T) {
 	if _, ok := by["csi:rancher.io/local-path"]; ok {
 		t.Error("local-path is not a CSI driver")
 	}
-	if len(h.GitRepos) != 1 || h.GitRepos[0].Repo != "https://github.com/example-org/deployments.git" || h.GitRepos[0].Paths[0] != "fleet/gitrepos" || h.GitRepos[0].Ready || h.GitRepos[0].Message != "authentication required" {
+	if len(h.GitRepos) != 1 || h.GitRepos[0].Repo != "https://github.com/example-org/deployments.git" || h.GitRepos[0].Paths[0] != "fleet/gitrepos" || h.GitRepos[0].Ready || h.GitRepos[0].Message != "authentication required" || h.GitRepos[0].Commit != "abc1234" {
 		t.Errorf("gitRepos = %+v", h.GitRepos)
 	}
 	if strings.Join(h.APIs, ",") != "apps/v1,postgresql.cnpg.io/v1,v1" {

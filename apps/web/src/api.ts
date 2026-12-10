@@ -260,6 +260,8 @@ export interface ServiceStatus {
   ready: boolean;
   failed: boolean;
   message?: string;
+  /** Why pods are not ready, from the cluster agent. */
+  podProblem?: string;
   runningSince?: string;
 }
 
@@ -268,6 +270,7 @@ export interface DependencyStatus {
   kind: string;
   ready: boolean;
   message?: string;
+  podProblem?: string;
 }
 
 /** One environment with where it runs and what its cluster agent last reported. */

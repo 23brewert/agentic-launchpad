@@ -131,6 +131,9 @@ type Service struct {
 	// RunningSince is when the ReplicaSet of the current pod template was
 	// created: how long this version has run. Gates use it for runtime soak.
 	RunningSince *time.Time `json:"runningSince,omitempty"`
+	// PodProblem says why pods are not ready (unschedulable, image pull,
+	// crash loop, failing health check), when the service is not ready.
+	PodProblem string `json:"podProblem,omitempty"`
 }
 
 // Dependency is one catalog service instance.
@@ -139,6 +142,8 @@ type Dependency struct {
 	Kind    string `json:"kind"`
 	Ready   bool   `json:"ready"`
 	Message string `json:"message,omitempty"`
+	// PodProblem says why the instance's pods are not ready.
+	PodProblem string `json:"podProblem,omitempty"`
 }
 
 type catalogKind struct {
@@ -239,9 +244,24 @@ func (c *Collector) environment(ctx context.Context, ns corev1.Namespace) (Envir
 	if err != nil {
 		return env, fmt.Errorf("listing replicasets in %s: %w", ns.Name, err)
 	}
+	// Pods are listed only when something is not ready, to say why.
+	var pods []corev1.Pod
+	podsListed := false
+	listPods := func() []corev1.Pod {
+		if !podsListed {
+			podsListed = true
+			if list, err := c.Client.CoreV1().Pods(ns.Name).List(ctx, metav1.ListOptions{}); err == nil {
+				pods = list.Items
+			}
+		}
+		return pods
+	}
 	for i := range deps.Items {
 		svc := service(&deps.Items[i])
 		svc.RunningSince = runningSince(&deps.Items[i], sets.Items)
+		if !svc.Ready {
+			svc.PodProblem = podProblem(podsOf(listPods(), deps.Items[i].Spec.Selector))
+		}
 		env.Services = append(env.Services, svc)
 	}
 	for _, ck := range catalogKinds {
@@ -255,12 +275,16 @@ func (c *Collector) environment(ctx context.Context, ns corev1.Namespace) (Envir
 		for i := range list.Items {
 			obj := &list.Items[i]
 			ready, msg := ck.ready(ctx, c, obj)
+			problem := ""
+			if !ready {
+				problem = podProblem(podsNamed(listPods(), obj.GetName()))
+			}
 			names := strings.Split(obj.GetLabels()[DependencyLabel], ".")
 			for _, name := range names {
 				if name == "" {
 					name = obj.GetName()
 				}
-				env.Dependencies = append(env.Dependencies, Dependency{Name: name, Kind: ck.kind, Ready: ready, Message: msg})
+				env.Dependencies = append(env.Dependencies, Dependency{Name: name, Kind: ck.kind, Ready: ready, Message: msg, PodProblem: problem})
 			}
 		}
 	}

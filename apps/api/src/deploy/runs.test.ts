@@ -179,6 +179,9 @@ describe("deployment runs", () => {
     let run = (await call("GET", `/api/v1/deployments/${runId}`)).body;
     expect(run).toMatchObject({ state: "rolling_out", environment: "dev", cluster: "rke2-dev", namespace: "shop-dev", spec: SPEC });
     expect(stepStates(run)).toMatchObject({ validate: "done", inputs: "done", approval: "skipped", images: "done", render: "done", capacity: "done", commit: "done", sync: "running", rollout: "pending" });
+    expect(deployed.body.applied).toBe("pending");
+    const envs = async () => (await call("GET", `/api/v1/projects/${projectId}/environments`)).body.items.find((e: { name: string }) => e.name === "dev");
+    expect((await envs()).gitops).toMatchObject({ gitRepo: "shop-dev", state: "unknown", commit: deployed.body.commit.sha });
 
     await report(D1, false, true);
     run = (await call("GET", `/api/v1/deployments/${runId}`)).body;
@@ -189,6 +192,7 @@ describe("deployment runs", () => {
     run = (await call("GET", `/api/v1/deployments/${runId}`)).body;
     expect(run.state).toBe("succeeded");
     expect(stepStates(run).rollout).toBe("done");
+    expect((await envs()).gitops.state).toBe("synced");
 
     // Deploying again changes nothing in Git; the answer says so.
     const again = await call("POST", `/api/v1/projects/${projectId}/environments/dev/deploy`, { spec: SPEC });

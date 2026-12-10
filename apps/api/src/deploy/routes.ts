@@ -383,6 +383,9 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
         images,
         urls: rendered.urls,
         files: Object.keys(fleet.files),
+        applied: "pending",
+        appliedMessage:
+          "Committed to the GitOps repository. Fleet applies it on its next poll; get_environments shows gitops.state (synced, pending, error or missing) and the rollout.",
         generatedSecrets: rendered.generatedSecrets.map((s) => s.name),
         externalSecrets: spec.secrets.map((s) => s.name),
         ...(capacityFit ? { capacity: capacityFit } : {}),

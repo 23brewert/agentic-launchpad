@@ -51,6 +51,8 @@ type GitRepo struct {
 	Paths     []string `json:"paths,omitempty"`
 	Ready     bool     `json:"ready"`
 	Message   string   `json:"message,omitempty"`
+	// Commit is the Git commit Fleet last fetched for the GitRepo.
+	Commit string `json:"commit,omitempty"`
 }
 
 // MaxGitRepos caps the GitRepos in a report.
@@ -214,6 +216,7 @@ func (c *Collector) gitRepos(ctx context.Context) []GitRepo {
 		g.Repo, _, _ = unstructured.NestedString(item.Object, "spec", "repo")
 		g.Branch, _, _ = unstructured.NestedString(item.Object, "spec", "branch")
 		g.Paths, _, _ = unstructured.NestedStringSlice(item.Object, "spec", "paths")
+		g.Commit, _, _ = unstructured.NestedString(item.Object, "status", "commit")
 		conditions, _, _ := unstructured.NestedSlice(item.Object, "status", "conditions")
 		for _, raw := range conditions {
 			cond, ok := raw.(map[string]any)

@@ -8,7 +8,7 @@ import {
   resolveEnvironment,
 } from "@launchpad/core";
 import type { Actor, CapacityRepository, ClusterRepository, DeploymentRunRepository, GuardrailsRepository, Repository, Resource, SettingsRepository } from "@launchpad/db";
-import { checkFleetWatch, type ReportedGitRepo } from "../deploy/fleet-watch.js";
+import { checkFleetWatch, environmentSync, type ReportedGitRepo } from "../deploy/fleet-watch.js";
 import { ClusterStatusReport, type EnvironmentStatus, type IngressTls, operatorStatus } from "@launchpad/deploy";
 import { effectiveTls } from "../deploy/tls.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -316,6 +316,9 @@ export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDe
           const inputs = deps.guardrails ? await deps.guardrails.listInputs(env.id) : [];
           const secrets = report?.secrets ?? [];
           const named = describeEnvironment(env, catalog);
+          const lastRun = deps.runs ? (await deps.runs.list({ environmentId: env.id, limit: 1 }))[0] : undefined;
+          const components = cluster && capacity ? ((await capacity.getCapacity(cluster.name))?.components as { gitRepos?: ReportedGitRepo[] } | undefined) : undefined;
+          const gitops = cluster ? environmentSync(`${project.slug}-${named.name}`, components?.gitRepos, lastRun) : undefined;
           return {
             id: env.id,
             name: named.name,
@@ -327,6 +330,8 @@ export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDe
             inputsMissing: inputs.filter((i) => i.value === null).map((i) => ({ name: i.name, description: i.description, example: i.example })),
             namespace: env.namespace,
             cluster: cluster ? { name: cluster.name, baseDomain: cluster.baseDomain } : null,
+            // Whether Fleet has picked up the last deploy: synced, pending, error, missing, unknown or not_deployed.
+            ...(gitops ? { gitops } : {}),
             status:
               row && report
                 ? {
