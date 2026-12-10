@@ -40,7 +40,7 @@ function Placement(props: { project: ProjectDetail; env: EnvironmentView; cluste
   const [refused, setRefused] = useState<{ cluster: string; fit: FitView; alternatives: string[] } | undefined>();
   const [warning, setWarning] = useState<string | undefined>();
   const [reason, setReason] = useState("");
-  const id = `place-${props.env.tier}`;
+  const id = `place-${props.env.name ?? props.env.tier}`;
 
   async function place(cluster: string | null, overrideReason?: string) {
     setBusy(true);
@@ -49,14 +49,14 @@ function Placement(props: { project: ProjectDetail; env: EnvironmentView; cluste
     try {
       if (cluster && !overrideReason) {
         // Check first, so a refusal explains itself before anything changes.
-        const check = await capacityApi.checkPlacement({ projectId: props.project.id, tier: props.env.tier, cluster });
+        const check = await capacityApi.checkPlacement({ projectId: props.project.id, tier: props.env.name ?? props.env.tier, cluster });
         if (check.fit?.result === "refuse" && check.policy.placement === "refuse") {
           setRefused({ cluster, fit: check.fit, alternatives: check.alternatives ?? [] });
           return;
         }
         if (check.fit && check.fit.result !== "fits") setWarning([...check.fit.shortfalls.map((x) => x.message), ...check.fit.warnings].join(". "));
       }
-      await api.placeEnvironment(props.project.id, props.env.tier, cluster, overrideReason);
+      await api.placeEnvironment(props.project.id, props.env.name ?? props.env.tier, cluster, overrideReason);
       setRefused(undefined);
       props.onPlaced();
     } catch (failure) {
@@ -80,7 +80,7 @@ function Placement(props: { project: ProjectDetail; env: EnvironmentView; cluste
       {warning && <span className="field-hint">Placed with a warning: {warning}</span>}
       {refused && (
         <div className="field-hint error-text" role="alert">
-          {props.env.tier} does not fit on {refused.cluster}: {refused.fit.shortfalls.map((x) => x.message).join("; ")}.
+          {props.env.label ?? props.env.tier} does not fit on {refused.cluster}: {refused.fit.shortfalls.map((x) => x.message).join("; ")}.
           {refused.alternatives.length > 0 && ` It fits on ${refused.alternatives.join(", ")}.`}
           {admin && (
             <form
@@ -159,7 +159,7 @@ function RuntimeFacts(props: { tier: string; traffic: NonNullable<EnvironmentVie
 
 /** Values a person must set before this environment deploys, such as a partner account id. */
 function InputsForm(props: { projectId: string; env: EnvironmentView; onSaved: () => void }) {
-  const [load] = useLoad(() => api.environmentInputs(props.projectId, props.env.tier), [props.projectId, props.env.tier]);
+  const [load] = useLoad(() => api.environmentInputs(props.projectId, props.env.name ?? props.env.tier), [props.projectId, props.env.name, props.env.tier]);
   const [values, setValues] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
@@ -172,7 +172,7 @@ function InputsForm(props: { projectId: string; env: EnvironmentView; onSaved: (
     setBusy(true);
     setError(undefined);
     try {
-      await api.setEnvironmentInputs(props.projectId, props.env.tier, changed);
+      await api.setEnvironmentInputs(props.projectId, props.env.name ?? props.env.tier, changed);
       setValues({});
       props.onSaved();
     } catch (failure) {
@@ -185,14 +185,14 @@ function InputsForm(props: { projectId: string; env: EnvironmentView; onSaved: (
   const items = load.state === "ready" ? load.data.items : (props.env.inputsMissing ?? []).map((i) => ({ ...i, value: null, set: false, setBy: null, setAt: null }));
   return (
     <form className="env-inputs stack-tight" onSubmit={(e) => void save(e)} aria-label={`${props.env.tier} inputs`}>
-      <span className="label">Values needed before {props.env.tier} can deploy</span>
+      <span className="label">Values needed before {props.env.label ?? props.env.tier} can deploy</span>
       {items.map((i) => (
         <div className="field" key={i.name}>
-          <label htmlFor={`input-${props.env.tier}-${i.name}`}>
+          <label htmlFor={`input-${props.env.name ?? props.env.tier}-${i.name}`}>
             <span className="mono">{i.name}</span> {missing.has(i.name) && <Badge tone="warn">Not set</Badge>}
           </label>
           <input
-            id={`input-${props.env.tier}-${i.name}`}
+            id={`input-${props.env.name ?? props.env.tier}-${i.name}`}
             className="input"
             maxLength={4096}
             placeholder={i.value ?? i.example ?? ""}
@@ -304,7 +304,7 @@ function Card(props: {
             </a>
           ))}
           {env.status.connections && (
-            <Link to={`/projects/${props.project.id}/connections/${env.tier}`} className="env-url">
+            <Link to={`/projects/${props.project.id}/connections/${env.name ?? env.tier}`} className="env-url">
               Connection map: {env.status.connections.count} connections
               {env.status.connections.dropped > 0 ? `, ${env.status.connections.dropped} with drops` : ""}
             </Link>
@@ -329,7 +329,7 @@ function Card(props: {
       {deploying && env.cluster && (
         <DeployDialog
           projectId={props.project.id}
-          tier={env.tier}
+          tier={env.name ?? env.tier}
           cluster={env.cluster.name}
           onClose={() => setDeploying(false)}
           onDone={() => {

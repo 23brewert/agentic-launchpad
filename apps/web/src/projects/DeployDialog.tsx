@@ -1,4 +1,3 @@
-import type { EnvironmentTier } from "@launchpad/core";
 import { useState } from "react";
 import { ApiError, api, type DeployResult } from "../api.js";
 import { describeError, Field, FormDialog } from "../lib/ui.js";
@@ -26,7 +25,7 @@ export function deployProblem(error: unknown): { message: string; items: string[
   return { message: describeError(error), items: [] };
 }
 
-export function DeployDialog(props: { projectId: string; tier: EnvironmentTier; cluster: string; onClose: () => void; onDone: () => void }) {
+export function DeployDialog(props: { projectId: string; /** Environment name, or its level. */ tier: string; cluster: string; onClose: () => void; onDone: () => void }) {
   const [spec, setSpec] = useState(() => localStorage.getItem(specKey(props.projectId)) ?? "");
   const [result, setResult] = useState<DeployResult | undefined>();
   const [problem, setProblem] = useState<{ message: string; items: string[] } | undefined>();

@@ -158,6 +158,23 @@ describe("company environments", () => {
     expect(unknown.body.message).toContain("unknown environment perf");
   });
 
+  it("addresses each of several environments on one level by name", async () => {
+    await call(admin, "PUT", "/api/v1/admin/environments", CATALOG);
+    const project = (await createProject("orders", ["qa", "sit", "prod"])).body;
+    await call(admin, "POST", "/api/v1/clusters", { name: "rke2-a", baseDomain: "apps.example.internal" });
+    expect((await call(admin, "PUT", `/api/v1/projects/${project.id}/environments/sit/cluster`, { cluster: "rke2-a" })).status).toBe(204);
+    const envs = (await call(admin, "GET", `/api/v1/projects/${project.id}/environments`)).body.items;
+    expect(envs.map((e: { name: string; cluster: { name: string } | null }) => [e.name, e.cluster?.name ?? null])).toEqual([
+      ["qa", null],
+      ["sit", "rke2-a"],
+      ["prod", null],
+    ]);
+    expect((await call(admin, "GET", `/api/v1/projects/${project.id}/environments/sit/inputs`)).status).toBe(200);
+    expect((await call(admin, "GET", `/api/v1/projects/${project.id}/environments/test/inputs`)).status).toBe(404);
+    const fit = await call(admin, "POST", "/api/v1/placement/check", { projectId: project.id, tier: "sit", cluster: "rke2-a" });
+    expect(fit.status).toBe(200);
+  });
+
   it("reorders projects when the company changes the order", async () => {
     await call(admin, "PUT", "/api/v1/admin/environments", CATALOG);
     const project = (

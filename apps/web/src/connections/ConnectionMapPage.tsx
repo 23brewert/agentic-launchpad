@@ -1,4 +1,4 @@
-import { ENVIRONMENT_TIERS, type EnvironmentTier, type MapEdge, type MapNode } from "@launchpad/core";
+import { ENVIRONMENT_TIERS, type MapEdge, type MapNode } from "@launchpad/core";
 import { useMemo, useState } from "react";
 import { api, connectionsApi, type EnvironmentConnectionsView } from "../api.js";
 import { formatDateTime } from "../lib/model.js";
@@ -198,7 +198,7 @@ function ConnectionTable({ data, edges }: { data: Ready; edges: MapEdge[] }) {
   );
 }
 
-export function ConnectionMapPage({ projectId, tier }: { projectId: string; tier: EnvironmentTier }) {
+export function ConnectionMapPage({ projectId, tier }: { projectId: string; /** Environment name, or its level. */ tier: string }) {
   const [load, reload] = useLoad(() => Promise.all([api.project(projectId), connectionsApi.get(projectId, tier)]), [projectId, tier]);
   const [selected, setSelected] = useState<string | undefined>();
   const [flaggedOnly, setFlaggedOnly] = useState(false);
@@ -228,9 +228,14 @@ export function ConnectionMapPage({ projectId, tier }: { projectId: string; tier
         }
       />
       <nav className="segmented-links" aria-label="Environment">
-        {ENVIRONMENT_TIERS.map((t) => (
-          <Link key={t} to={`/projects/${projectId}/connections/${t}`} className="button button-small" aria-current={t === tier ? "page" : undefined}>
-            {t}
+        {(project?.environments.map((e) => ({ name: e.name ?? e.tier, label: e.label ?? e.tier })) ?? ENVIRONMENT_TIERS.map((t) => ({ name: t, label: t }))).map((e) => (
+          <Link
+            key={e.name}
+            to={`/projects/${projectId}/connections/${e.name}`}
+            className="button button-small"
+            aria-current={e.name === tier ? "page" : undefined}
+          >
+            {e.label}
           </Link>
         ))}
       </nav>

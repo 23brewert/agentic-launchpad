@@ -545,7 +545,7 @@ export const api = {
     request<RoleBinding>("/api/v1/role-bindings", { method: "POST", body: JSON.stringify(input) }),
   deleteRoleBinding: (id: string) => request<void>(`/api/v1/role-bindings/${id}`, { method: "DELETE" }),
   environments: (projectId: string) => request<{ items: EnvironmentView[] }>(`/api/v1/projects/${projectId}/environments`),
-  placeEnvironment: (projectId: string, tier: EnvironmentTier, cluster: string | null, overrideReason?: string) =>
+  placeEnvironment: (projectId: string, tier: string, cluster: string | null, overrideReason?: string) =>
     request<void>(`/api/v1/projects/${projectId}/environments/${tier}/cluster`, {
       method: "PUT",
       body: JSON.stringify({ cluster, ...(overrideReason ? { capacityOverride: { reason: overrideReason } } : {}) }),
@@ -589,7 +589,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify(note ? { note } : {}),
     }),
-  deploy: (projectId: string, tier: EnvironmentTier, spec: string) =>
+  deploy: (projectId: string, tier: string, spec: string) =>
     request<DeployResult>(`/api/v1/projects/${projectId}/environments/${tier}/deploy`, { method: "POST", body: JSON.stringify({ spec }) }),
   clusters: () => request<{ items: Cluster[]; controlPlaneVersion?: string }>("/api/v1/clusters"),
   clusterFleet: (name: string) => request<ClusterFleet>(`/api/v1/clusters/${encodeURIComponent(name)}/fleet`),
@@ -641,9 +641,9 @@ export const api = {
   localMfa: (code: string) => request<{ ok: true }>("/auth/local/mfa", { method: "POST", body: JSON.stringify({ code }) }),
   logout: () => request<{ ok: true }>("/auth/logout", { method: "POST", body: "{}" }),
   logoutEverywhere: () => request<{ ok: true; sessions: number }>("/auth/logout-all", { method: "POST", body: "{}" }),
-  environmentInputs: (projectId: string, tier: EnvironmentTier) =>
+  environmentInputs: (projectId: string, tier: string) =>
     request<{ items: EnvironmentInput[] }>(`/api/v1/projects/${projectId}/environments/${tier}/inputs`),
-  setEnvironmentInputs: (projectId: string, tier: EnvironmentTier, values: Record<string, string | null>) =>
+  setEnvironmentInputs: (projectId: string, tier: string, values: Record<string, string | null>) =>
     request<void>(`/api/v1/projects/${projectId}/environments/${tier}/inputs`, { method: "PUT", body: JSON.stringify({ values }) }),
   approvals: (state?: ApprovalState) => request<{ items: AgentApproval[] }>(`/api/v1/agent-approvals${state ? `?state=${state}` : ""}`),
   approval: (id: string) => request<AgentApproval>(`/api/v1/agent-approvals/${id}`),
@@ -785,6 +785,8 @@ export interface LifecycleReason {
 
 export interface LifecycleEnvironment {
   tier: EnvironmentTier;
+  /** Environment name, such as uat. */
+  environment?: string;
   deployed: boolean;
   state: "active" | "warning" | "hibernated";
   hibernatedAt: string | null;
@@ -820,7 +822,7 @@ export const lifecycleApi = {
       method: "POST",
       body: JSON.stringify(note ? { note } : {}),
     }),
-  wake: (projectId: string, tier: EnvironmentTier) =>
+  wake: (projectId: string, tier: string) =>
     request<{ commit: { sha: string } }>(`/api/v1/projects/${projectId}/environments/${tier}/wake`, { method: "POST", body: "{}" }),
 };
 
@@ -869,6 +871,6 @@ export type EnvironmentConnectionsView =
     });
 
 export const connectionsApi = {
-  get: (projectId: string, tier: EnvironmentTier) =>
+  get: (projectId: string, tier: string) =>
     request<EnvironmentConnectionsView>(`/api/v1/projects/${projectId}/environments/${tier}/connections`),
 };

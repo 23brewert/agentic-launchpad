@@ -1,4 +1,4 @@
-import { type Branding, DEFAULT_BRANDING, type EnvironmentTier } from "@launchpad/core";
+import { type Branding, DEFAULT_BRANDING } from "@launchpad/core";
 import { useCallback, useEffect, useState } from "react";
 import { AccessPage } from "./access/AccessPage.js";
 import { ApiError, ApiUnreachableError, api } from "./api.js";
@@ -122,8 +122,8 @@ function Page({ path, session, onBrandingChanged }: { path: string; session: Por
   if (path === "/projects/new") return <NewProjectPage />;
   const project = /^\/projects\/([0-9a-f-]{36})$/i.exec(path);
   if (project) return <ProjectDetailPage key={project[1]} id={project[1]!} />;
-  const connections = /^\/projects\/([0-9a-f-]{36})\/connections\/(dev|test|stage|prod)$/i.exec(path);
-  if (connections) return <ConnectionMapPage projectId={connections[1]!} tier={connections[2] as EnvironmentTier} />;
+  const connections = /^\/projects\/([0-9a-f-]{36})\/connections\/([a-z][a-z0-9-]{0,19})$/.exec(path);
+  if (connections) return <ConnectionMapPage projectId={connections[1]!} tier={connections[2]!} />;
   if (path === "/connect") return <ConnectPage />;
   if (path === "/approve-agent") return <ApprovePage me={session.me} />;
   if (path === "/organization") return <OrgPage />;
