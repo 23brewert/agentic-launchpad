@@ -7,8 +7,8 @@ const manifest = agentManifest({ cluster: "gke-prod", apiUrl: "https://launchpad
 describe("cluster agent install manifest", () => {
   it("contains the namespace, role, token secret and agent in apply order", () => {
     const kinds = [...manifest.matchAll(/^kind: (\w+)$/gm)].map((m) => m[1]);
-    expect(kinds).toEqual(["Namespace", "ServiceAccount", "ClusterRole", "ClusterRoleBinding", "Secret", "Deployment"]);
-    expect(manifest.split(/^---$/m)).toHaveLength(6);
+    expect(kinds).toEqual(["Namespace", "ServiceAccount", "ClusterRole", "ClusterRoleBinding", "Role", "RoleBinding", "Secret", "Deployment"]);
+    expect(manifest.split(/^---$/m)).toHaveLength(8);
   });
 
   it("points the agent at this cluster and Launchpad", () => {
@@ -62,7 +62,12 @@ describe("cluster agent install manifest", () => {
 
   it("keeps the agent least privileged", () => {
     expect(manifest).toContain("pod-security.kubernetes.io/enforce: restricted");
-    expect(manifest).not.toMatch(/verbs: \[.*\b(update|patch|delete|\*)\b/);
+    // The only write beyond creating secrets: patching its own Deployment, for upgrades.
+    const writes = manifest.split(/^---$/m).filter((doc) => /verbs: \[.*\b(update|patch|delete|\*)\b/.test(doc));
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toContain("kind: Role\n");
+    expect(writes[0]).toContain("namespace: launchpad-system");
+    expect(writes[0]).toMatch(/resourceNames: \[cluster-agent\]\n\s+verbs: \[get, patch\]/);
   });
 });
 

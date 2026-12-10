@@ -1,7 +1,9 @@
 import { brandingFromEnv } from "@launchpad/core";
 import {
   connect,
+  createAgentRequestRepository,
   createAuditRepository,
+  createDeploymentRunRepository,
   createAuthRepository,
   createCapacityRepository,
   createClusterRepository,
@@ -98,6 +100,9 @@ const app = await buildApp({
   capacity,
   alertSender,
   audit: createAuditRepository(db),
+  agentRequests: createAgentRequestRepository(db),
+  ...(env.LAUNCHPAD_AGENT_IMAGE_REPOSITORY ? { agentImageRepository: env.LAUNCHPAD_AGENT_IMAGE_REPOSITORY } : {}),
+  runs: createDeploymentRunRepository(db),
   guardrails: createGuardrailsRepository(db),
   rateLimitPerMinute: Number(env.LAUNCHPAD_RATE_LIMIT_PER_MINUTE ?? 600),
   deploys: createDeployRepository(db),

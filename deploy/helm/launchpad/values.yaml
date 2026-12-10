@@ -171,6 +171,12 @@ demoData: false
 # Use valueFrom for anything secret.
 extraEnv: []
 
+# Cluster agents upgraded from the Clusters page pull from here. Empty means
+# ghcr.io/23brewert/agentic-launchpad/cluster-agent. A mirror must keep the
+# signatures (cosign copy).
+clusterAgent:
+  imageRepository: ""
+
 serviceAccount:
   create: true
   # Defaults to the release's full name.
@@ -227,6 +233,11 @@ worker:
     scanner: trivy
     policies:
       dirs: [/etc/launchpad/policies/gates]
+  # Cluster agent upgrades from the Clusters page install only images this
+  # signer signed (empty: Launchpad's own release workflows).
+  agentSigner:
+    identityRegexp: ""
+    issuer: ""
   # Scanner databases and cosign's cache. Lost on restart unless you mount a volume.
   cacheSizeLimit: 4Gi
   resources:

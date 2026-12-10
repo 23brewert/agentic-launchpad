@@ -165,6 +165,12 @@ on `main` (a README is enough). Launchpad writes to it; Fleet reads it.
   kubectl apply -f root-gitrepo.yaml
   ```
 
+  `spec.repo` is the **GitOps (deployments) repository** Launchpad commits to,
+  the one in `gitops.repository`, not the agentic-launchpad code repository
+  and not your app's repository. Fleet finds nothing to apply in any other
+  repository, so deploys "succeed" and nothing runs. The cluster's **Fleet**
+  tab in Launchpad warns when no GitRepo watches the right repository and path.
+
 Rancher registers its own cluster in Fleet as `local` in `fleet-local`, and
 downstream clusters in `fleet-default`. If your apps run on a downstream
 cluster instead, put the Secret and root GitRepo in `fleet-default` and leave
@@ -263,6 +269,14 @@ wizard gives you, and the root GitRepo it shows if you have not yet. Paste your
 `ca.crt` into **Private CA** so the agent trusts Launchpad's certificate; the
 manifest then carries it as the `launchpad-ca` ConfigMap. The page turns green
 when the agent's first report arrives.
+
+Set **Ingress controller namespace** to where your ingress controller runs:
+`kube-system` for RKE2's bundled Traefik, or for example `traefik` when you
+installed Traefik in its own namespace. Each environment's network policy lets
+traffic in from that namespace only, so with the wrong one the app URL times
+out. If Rancher Monitoring scrapes your apps, add `cattle-monitoring-system`
+under **Monitoring namespaces** on the cluster's **Network** tab. Both can be
+changed there later and apply on the next deploy.
 
 Give hosted apps the CA too, so services that set `trustCA: true` in
 `launchpad.yaml` can call your internal hosts. With trust-manager installed,

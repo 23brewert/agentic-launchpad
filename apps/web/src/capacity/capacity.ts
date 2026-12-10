@@ -110,6 +110,14 @@ export interface ThresholdView {
   setBy?: string;
 }
 
+export interface OperatorStatus {
+  name: string;
+  apiVersion: string;
+  usedFor: string;
+  install: string;
+  installed: boolean;
+}
+
 export interface ClusterCapacityDetail {
   cluster: string;
   agent: { version: string | null; compatibility: string; lastReportAt: string | null; silent: boolean };
@@ -117,6 +125,8 @@ export interface ClusterCapacityDetail {
   capacityObservedAt: string | null;
   components: ComponentsView | null;
   componentsObservedAt: string | null;
+  /** Catalog operators; null until the agent reports the cluster's APIs. */
+  operators?: OperatorStatus[] | null;
   thresholds: Record<string, ThresholdView>;
   openAlerts: AlertView[];
 }

@@ -1,7 +1,9 @@
 import { randomBytes } from "node:crypto";
 import {
   type Connection,
+  createAgentRequestRepository,
   createAuditRepository,
+  createDeploymentRunRepository,
   createAuthRepository,
   createCapacityRepository,
   createClusterRepository,
@@ -61,6 +63,8 @@ export async function createTestApp(
     capacity: createCapacityRepository(conn.db),
     audit: createAuditRepository(conn.db),
     guardrails: createGuardrailsRepository(conn.db),
+    agentRequests: createAgentRequestRepository(conn.db),
+    runs: createDeploymentRunRepository(conn.db),
     rateLimitPerMinute: 0,
     ...extra,
     auth: {

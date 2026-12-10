@@ -9,3 +9,5 @@ export * from "./hibernate.js";
 export * from "./secrets.js";
 export * from "./advice.js";
 export * from "./reference.js";
+export * from "./agent-requests.js";
+export * from "./operators.js";

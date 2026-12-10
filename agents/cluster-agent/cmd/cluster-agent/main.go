@@ -9,6 +9,10 @@
 //	LAUNCHPAD_CA_DIR            extra PEM CA certificates to trust for LAUNCHPAD_API_URL (default /etc/launchpad/ca)
 //	LAUNCHPAD_AGENT_TOKEN_FILE  file holding the agent's bearer token
 //	LAUNCHPAD_SYNC_INTERVAL     time between syncs, default 30s
+//	LAUNCHPAD_LOGS              "off" stops the agent from reading pod logs for the control plane
+//	LAUNCHPAD_SELF_UPGRADE      "off" stops upgrades from the Clusters page (docs/upgrading.md)
+//	LAUNCHPAD_UPGRADE_REPOSITORIES  comma list of image repositories an upgrade may move to besides the current one
+//	LAUNCHPAD_AGENT_DEPLOYMENT  this agent's Deployment, default cluster-agent (container "agent")
 //	KUBECONFIG                  only when running outside the cluster
 //
 // Runtime monitoring (all optional, see docs/runtime.md):
@@ -63,11 +67,14 @@ import (
 	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/capacity"
 	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/flows"
 	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/health"
+	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/logs"
 	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/report"
 	lpruntime "github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/runtime"
 	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/secrets"
 	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/status"
+	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/upgrade"
 	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/version"
+	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/work"
 )
 
 func main() {
@@ -172,7 +179,27 @@ func run(log *slog.Logger, once, printJSON bool) error {
 		go flows.Stream(ctx, *flowCfg, agg, log)
 		collector.Connections = agg.Snapshot
 	}
-	log.Info("cluster agent started", "version", version.Version, "cluster", cluster, "interval", interval.String(), "reporting", sender != nil, "runtimeMonitoring", monitor != nil, "connectionMap", flowCfg != nil)
+	logsOn := !strings.EqualFold(os.Getenv("LAUNCHPAD_LOGS"), "off")
+	upgradeOn := !strings.EqualFold(os.Getenv("LAUNCHPAD_SELF_UPGRADE"), "off")
+	if sender != nil && !once {
+		handlers := map[string]work.Handler{}
+		if logsOn {
+			handlers["logs"] = (&logs.Reader{Client: client}).Handle
+		}
+		if upgradeOn {
+			handlers["upgrade"] = (&upgrade.Upgrader{
+				Client:       client,
+				Namespace:    ownNamespace(),
+				Deployment:   envOr("LAUNCHPAD_AGENT_DEPLOYMENT", "cluster-agent"),
+				Container:    "agent",
+				Current:      version.Version,
+				Repositories: splitList(os.Getenv("LAUNCHPAD_UPGRADE_REPOSITORIES")),
+			}).Handle
+		}
+		poller := &work.Poller{Client: sender, Handlers: handlers, Log: log}
+		go poller.Run(ctx)
+	}
+	log.Info("cluster agent started", "version", version.Version, "cluster", cluster, "interval", interval.String(), "reporting", sender != nil, "runtimeMonitoring", monitor != nil, "connectionMap", flowCfg != nil, "logs", logsOn && sender != nil, "selfUpgrade", upgradeOn && sender != nil)
 
 	for {
 		syncErr := sync(ctx, log, client, collector, capCfg, state, sender, cluster, printJSON)
@@ -422,4 +449,12 @@ func sync(ctx context.Context, log *slog.Logger, client kubernetes.Interface, co
 	}
 	log.Info("sync complete", "environments", len(rep.Environments), "secretsCreated", len(res.Created), "capacity", rep.Capacity != nil)
 	return errors.Join(res.Errors...)
+}
+
+// ownNamespace is the namespace this pod runs in, from its service account.
+func ownNamespace() string {
+	if b, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/namespace"); err == nil && strings.TrimSpace(string(b)) != "" {
+		return strings.TrimSpace(string(b))
+	}
+	return "launchpad-system"
 }

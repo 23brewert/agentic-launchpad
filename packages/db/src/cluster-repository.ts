@@ -6,6 +6,12 @@ import { auditEvents, clusters, environmentStatus, environments } from "./schema
 export type ClusterRow = typeof clusters.$inferSelect;
 /** A cluster as shown to people: never includes the token hash. */
 export type Cluster = Omit<ClusterRow, "tokenHash">;
+
+/** Namespaces a cluster's environments let in; null means the default (kube-system for ingress, none for monitoring). */
+export interface ClusterNetworkSettings {
+  ingressNamespaces: string[] | null;
+  monitoringNamespaces: string[] | null;
+}
 export interface ClusterFleetSettings {
   mode: ClusterRow["fleetMode"];
   clusterName: string | null;
@@ -51,10 +57,17 @@ export function createClusterRepository(db: Database) {
     /** Registers a cluster. The caller generates the agent token and passes only its hash. */
     async createCluster(
       actor: Actor,
-      input: { name: string; baseDomain: string; ingressClassName?: string | null; tokenHash: string; fleet?: Partial<ClusterFleetSettings> },
+      input: {
+        name: string;
+        baseDomain: string;
+        ingressClassName?: string | null;
+        tokenHash: string;
+        fleet?: Partial<ClusterFleetSettings>;
+        network?: Partial<ClusterNetworkSettings>;
+      },
     ): Promise<Cluster> {
       if (!CLUSTER_NAME.test(input.name)) throw new DomainError("invalid", "cluster names are DNS labels");
-      const { fleet, ...rest } = input;
+      const { fleet, network, ...rest } = input;
       try {
         return await db.transaction(async (tx) => {
           const [row] = await tx
@@ -66,6 +79,8 @@ export function createClusterRepository(db: Database) {
               fleetClusterName: fleet?.clusterName ?? null,
               fleetWorkspace: fleet?.workspace ?? null,
               fleetClientSecretName: fleet?.clientSecretName ?? null,
+              ingressNamespaces: network?.ingressNamespaces ?? null,
+              monitoringNamespaces: network?.monitoringNamespaces ?? null,
               createdBy: actor.id,
             })
             .returning();
@@ -88,6 +103,20 @@ export function createClusterRepository(db: Database) {
           .returning();
         if (!row) throw new DomainError("not_found", `cluster ${name} not found`);
         await audit(tx as unknown as Database, actor, "cluster.fleet.update", name, { ...fleet });
+        return publicView(row);
+      });
+    },
+
+    /** Which namespaces each environment's network policy lets in. Takes effect on each environment's next deploy. */
+    async setNetwork(actor: Actor, name: string, network: ClusterNetworkSettings): Promise<Cluster> {
+      return db.transaction(async (tx) => {
+        const [row] = await tx
+          .update(clusters)
+          .set({ ingressNamespaces: network.ingressNamespaces, monitoringNamespaces: network.monitoringNamespaces })
+          .where(eq(clusters.name, name))
+          .returning();
+        if (!row) throw new DomainError("not_found", `cluster ${name} not found`);
+        await audit(tx as unknown as Database, actor, "cluster.network.update", name, { ...network });
         return publicView(row);
       });
     },

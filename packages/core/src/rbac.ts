@@ -28,6 +28,7 @@ export const ACTIONS = [
   "alert.manage",
   "alert.respond",
   "agent.manage",
+  "project.logs",
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 
@@ -60,6 +61,7 @@ export const PERMISSIONS: Record<Role, readonly Action[]> = {
     "secret_store.manage",
     "cluster.read",
     "agent.manage",
+    "project.logs",
   ],
   org_unit_admin: [
     "org.manage",
@@ -86,8 +88,9 @@ export const PERMISSIONS: Record<Role, readonly Action[]> = {
     "project.renew",
     "alert.manage",
     "alert.respond",
+    "project.logs",
   ],
-  developer: ["project.read", "project.deploy", "cost.read"],
+  developer: ["project.read", "project.deploy", "cost.read", "project.logs"],
   approver: ["project.read", "promotion.approve", "waiver.manage", "cost.read"],
   viewer: ["project.read", "audit.read", "cost.read"],
   cluster_viewer: ["cluster.read", "alert.respond", "cost.read"],

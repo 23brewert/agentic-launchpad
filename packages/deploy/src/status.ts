@@ -275,6 +275,23 @@ export const ClusterComponents = z.object({
   kubernetesVersion: z.string().max(128),
   distribution: z.string().max(32),
   components: z.array(ComponentHealth).max(100),
+  /** Group/versions the API server serves, so deploys can check for operators. */
+  apis: z.array(z.string().max(253)).max(1000).optional(),
+  /** Fleet GitRepos on this cluster, when Fleet's manager runs on it. */
+  gitRepos: z
+    .array(
+      z.object({
+        namespace: z.string().max(253),
+        name: z.string().max(253),
+        repo: z.string().max(2048),
+        branch: z.string().max(255).optional(),
+        paths: z.array(z.string().max(1024)).max(100).optional(),
+        ready: z.boolean(),
+        message: z.string().max(1024).optional(),
+      }),
+    )
+    .max(100)
+    .optional(),
 });
 export type ClusterComponents = z.infer<typeof ClusterComponents>;
 

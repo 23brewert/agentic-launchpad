@@ -14,6 +14,8 @@ import {
 } from "@launchpad/core";
 import {
   type Actor,
+  type AgentRequestRepository,
+  type DeploymentRunRepository,
   type AuditRepository,
   type CapacityRepository,
   type ClusterRepository,
@@ -39,6 +41,9 @@ import { canonicalResource, registerOAuthServer } from "./oauth/server.js";
 import { registerPortalRoutes } from "./portal-routes.js";
 import { registerComplianceRoutes } from "./compliance-routes.js";
 import { AGENT_STATUS_PATH, registerClusterRoutes } from "./routes/clusters.js";
+import { AGENT_WORK_PATH, registerLogsRoutes } from "./logs-routes.js";
+import { registerAgentUpgradeRoutes } from "./agent-upgrade-routes.js";
+import { registerRunRoutes } from "./deploy/runs-routes.js";
 import { registerCapacityRoutes } from "./capacity/routes.js";
 import type { Sender } from "./capacity/channels.js";
 import type { GitOpsWriter } from "./deploy/gitops.js";
@@ -108,6 +113,12 @@ export interface AppOptions {
   audit?: AuditRepository;
   /** Agent approvals, the agent policy and environment inputs. Needs audit too. */
   guardrails?: GuardrailsRepository;
+  /** Deployment runs and the queue. The run routes are left out when unset. */
+  runs?: DeploymentRunRepository;
+  /** Work for cluster agents, such as reading logs. The log routes are left out when unset. */
+  agentRequests?: AgentRequestRepository;
+  /** LAUNCHPAD_AGENT_IMAGE_REPOSITORY: where cluster agents pull upgrades from. */
+  agentImageRepository?: string;
   /** API requests per minute per user (or address before sign-in). 0 turns it off. Default 600. */
   rateLimitPerMinute?: number;
 }
@@ -192,7 +203,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     oauthRepo: options.oauthRepo,
     mcpResource,
     publicPaths: ["/api/v1/branding"],
-    publicPatterns: [AGENT_STATUS_PATH],
+    publicPatterns: [AGENT_STATUS_PATH, AGENT_WORK_PATH],
   });
   registerHardening(app, {
     appUrl: options.auth.appUrl,
@@ -330,7 +341,35 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   });
   const capacityDeps = options.capacity ? { capacity: options.capacity, settings: options.settings } : {};
   const guardrailDeps = options.guardrails ? { guardrails: options.guardrails } : {};
-  registerClusterRoutes(app, { repo, clusters: options.clusters, authorize, can, actorOf, ...capacityDeps, ...guardrailDeps, ...(options.gitops ? { gitops: options.gitops } : {}) });
+  registerClusterRoutes(app, {
+    repo,
+    clusters: options.clusters,
+    authorize,
+    can,
+    actorOf,
+    ...capacityDeps,
+    ...guardrailDeps,
+    ...(options.gitops ? { gitops: options.gitops } : {}),
+    ...(options.runs ? { runs: options.runs } : {}),
+  });
+  if (options.agentRequests) {
+    registerLogsRoutes(app, {
+      repo,
+      clusters: options.clusters,
+      requests: options.agentRequests,
+      ...(options.audit ? { audit: options.audit } : {}),
+      authorize,
+      actorOf,
+    });
+    registerAgentUpgradeRoutes(app, {
+      clusters: options.clusters,
+      requests: options.agentRequests,
+      ...(options.audit ? { audit: options.audit } : {}),
+      ...(options.agentImageRepository ? { imageRepository: options.agentImageRepository } : {}),
+      authorize,
+      actorOf,
+    });
+  }
   if (options.capacity) {
     registerCapacityRoutes(app, {
       repo,
@@ -362,6 +401,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     ...capacityDeps,
     ...guardrailDeps,
     agentPolicy,
+    ...(options.runs ? { runs: options.runs } : {}),
     agentDeployLimit: deployLimiter(),
     appUrl: options.auth.appUrl,
     authorize,
@@ -378,6 +418,18 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       oauthRepo: options.oauthRepo,
       policy: agentPolicy,
       runDeploy,
+      ...(options.runs ? { runs: options.runs } : {}),
+      authorize,
+      actorOf,
+    });
+  }
+  if (options.runs) {
+    registerRunRoutes(app, {
+      repo,
+      rbac,
+      runs: options.runs,
+      runDeploy,
+      ...(options.guardrails ? { guardrails: options.guardrails } : {}),
       authorize,
       actorOf,
     });

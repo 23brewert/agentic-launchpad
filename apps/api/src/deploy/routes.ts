@@ -1,6 +1,6 @@
 import { type Action, environmentNameOf, formatImageRef, parseImageRef, resolveEnvironment } from "@launchpad/core";
-import type { Actor, CapacityRepository, ClusterRepository, DeployRepository, GuardrailsRepository, LifecycleRepository, Repository, Resource, SecretStoreRepository, SettingsRepository } from "@launchpad/db";
-import { credentialEnvIssues, type EnvironmentStatus, inputsFor, RenderError, type RenderContext, parseSpec, renderEnvironment, renderFleet } from "@launchpad/deploy";
+import type { Actor, CapacityRepository, ClusterRepository, DeployRepository, DeploymentRunRepository, GuardrailsRepository, LifecycleRepository, Repository, Resource, SecretStoreRepository, SettingsRepository } from "@launchpad/db";
+import { credentialEnvIssues, type EnvironmentStatus, inputsFor, missingApis, RenderError, type RenderContext, parseSpec, renderEnvironment, renderFleet } from "@launchpad/deploy";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { GitOpsError, type GitOpsWriter } from "./gitops.js";
@@ -35,17 +35,37 @@ export interface DeployRouteDeps {
   /** Counts an agent's deploy; returns seconds to wait when over the hourly limit. */
   agentDeployLimit?: (request: FastifyRequest, perHour: number) => number;
   appUrl?: string;
+  /** Deployment runs: each deploy's steps, for the queue and project pages. */
+  runs?: DeploymentRunRepository;
 }
 
 /** Runs a deploy request that a person approved for an agent. */
 export type DeployRunner = (
   request: FastifyRequest,
   reply: FastifyReply,
-  input: { projectId: string; tier: string; body: unknown; approvalId?: string },
+  input: {
+    projectId: string;
+    tier: string;
+    body: unknown;
+    approvalId?: string;
+    /** retry or rollback, with the run it repeats. */
+    kind?: "deploy" | "retry" | "rollback";
+    sourceRunId?: string;
+  },
 ) => Promise<FastifyReply>;
 
+/** The steps every run shows, in order. */
+export const RUN_STEPS = ["validate", "inputs", "approval", "images", "render", "capacity", "commit", "sync", "rollout"] as const;
+
 const UUID = /^[0-9a-f-]{36}$/i;
-const DeployInput = z.object({ spec: z.string().min(1).max(256 * 1024), capacityOverride: CapacityOverride.optional() }).strict();
+const DeployInput = z
+  .object({
+    spec: z.string().min(1).max(256 * 1024),
+    capacityOverride: CapacityOverride.optional(),
+    /** Exact images per service, for a retry or rollback. Each must still be admitted to the environment. */
+    images: z.record(z.string(), z.string().min(1)).optional(),
+  })
+  .strict();
 
 function repositoryKey(ref: string): string | undefined {
   try {
@@ -64,7 +84,42 @@ function repositoryKey(ref: string): string | undefined {
 export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps): DeployRunner {
   const { repo, clusters, deploys, gitops, authorize, actorOf } = deps;
 
+  const runs = deps.runs;
+
   const run: DeployRunner = async (request, reply, params) => {
+    const tracked: { id?: string } = {};
+    let payload: unknown;
+    const send = reply.send.bind(reply);
+    reply.send = ((body?: unknown) => {
+      payload = body;
+      return send(body);
+    }) as typeof reply.send;
+    try {
+      const result = await deploy(request, reply, params, tracked);
+      if (runs && tracked.id) {
+        const body = (payload ?? {}) as { error?: string; message?: string; approval?: { id: string } };
+        if (reply.statusCode === 202 && body.approval) {
+          await runs.patch(tracked.id, { state: "waiting_approval", approvalId: body.approval.id });
+          await runs.setStep(tracked.id, "approval", "running", "waiting for a person to approve");
+        } else if (reply.statusCode >= 400) {
+          await runs.finish(tracked.id, "failed", { error: body.message ?? body.error ?? `HTTP ${reply.statusCode}` });
+        }
+      }
+      return result;
+    } catch (error) {
+      if (runs && tracked.id) await runs.finish(tracked.id, "failed", { error: (error as Error).message });
+      throw error;
+    } finally {
+      reply.send = send as typeof reply.send;
+    }
+  };
+
+  const deploy = async (
+    request: FastifyRequest,
+    reply: FastifyReply,
+    params: Parameters<DeployRunner>[2],
+    tracked: { id?: string },
+  ): Promise<FastifyReply> => {
       const project = UUID.test(params.projectId) ? await repo.getProject(params.projectId) : undefined;
       const env = project ? resolveEnvironment(project.environments, params.tier) : undefined;
       const tier = env ? ({ success: true, data: env.tier } as const) : ({ success: false } as const);
@@ -75,6 +130,37 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
       if (!input.success) return reply.code(400).send({ error: "invalid_request", issues: input.error.issues });
       await authorize(request, "project.deploy", { type: "project", id: project.id });
       const viaAgent = request.principal?.via === "agent";
+      const step = async (name: (typeof RUN_STEPS)[number], message?: string) => {
+        if (runs && tracked.id) await runs.step(tracked.id, name, message);
+      };
+      const skip = async (name: (typeof RUN_STEPS)[number], message?: string) => {
+        if (runs && tracked.id) await runs.setStep(tracked.id, name, "skipped", message);
+      };
+      if (runs) {
+        const resumed = params.approvalId ? await runs.byApproval(params.approvalId) : undefined;
+        if (resumed) {
+          tracked.id = resumed.id;
+          await runs.patch(resumed.id, { state: "running" });
+          await runs.setStep(resumed.id, "approval", "done", `approved, request ${params.approvalId}`);
+        } else {
+          tracked.id = (
+            await runs.create({
+              projectId: project.id,
+              environmentId: env.id,
+              environment: envName,
+              tier: tier.data,
+              clusterName: env.clusterId,
+              actor: actorOf(request),
+              kind: params.kind ?? "deploy",
+              ...(params.sourceRunId ? { sourceRunId: params.sourceRunId } : {}),
+              spec: input.data.spec,
+              steps: [...RUN_STEPS],
+            })
+          ).id;
+          await runs.patch(tracked.id, { namespace: env.namespace });
+        }
+        await step("validate");
+      }
       if (viaAgent && input.data.capacityOverride) {
         return reply.code(403).send({ error: "human_only", message: "Only a person can override a capacity refusal, in the portal." });
       }
@@ -94,6 +180,7 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
       if (leaked.length) return reply.code(400).send({ error: "invalid_spec", issues: leaked });
 
       // Inputs a person must set for this environment before it can deploy.
+      await step("inputs");
       const needed = inputsFor(spec, tier.data);
       let inputValues: Record<string, string> = {};
       if (needed.length) {
@@ -116,6 +203,7 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
       }
 
       // Agents: deploys per hour, and tiers that need a person to approve.
+      if (!params.approvalId) await skip("approval", "not needed");
       if (viaAgent && deps.agentPolicy) {
         const policy = await deps.agentPolicy.get();
         const wait = deps.agentDeployLimit?.(request, policy.deploysPerHour) ?? 0;
@@ -142,12 +230,17 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
       }
 
       // Only images the gates admitted to this tier can run in it.
+      await step("images");
       const admitted = await deploys.admittedImages(project.id, tier.data, envName);
       const images: Record<string, string> = {};
       const missing: string[] = [];
+      const pinned = input.data.images ?? {};
       for (const svc of spec.services) {
         const key = repositoryKey(svc.image);
-        const match = key ? admitted.find((a) => repositoryKey(a.ref) === key) : undefined;
+        const wanted = pinned[svc.name] ? /@(sha256:[0-9a-f]{64})$/.exec(pinned[svc.name]!)?.[1] : undefined;
+        const match = key
+          ? admitted.find((a) => repositoryKey(a.ref) === key && (!pinned[svc.name] || a.digest === wanted))
+          : undefined;
         if (!match) {
           missing.push(svc.name);
           continue;
@@ -173,6 +266,8 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
         images,
         baseDomain: cluster.baseDomain,
         ...(cluster.ingressClassName ? { ingressClassName: cluster.ingressClassName } : {}),
+        ...(cluster.ingressNamespaces?.length ? { ingressControllerNamespaces: cluster.ingressNamespaces } : {}),
+        ...(cluster.monitoringNamespaces?.length ? { monitoringNamespaces: cluster.monitoringNamespaces } : {}),
         ...(deps.catalogImages ? { catalogImages: await deps.catalogImages() } : {}),
         ...(deps.tlsClusterIssuer ? { tlsClusterIssuer: deps.tlsClusterIssuer } : {}),
         ...(spec.secrets.length && deps.secretStores
@@ -180,6 +275,7 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
           : {}),
         ...(needed.length ? { inputs: inputValues } : {}),
       };
+      await step("render");
       let fleet;
       let rendered;
       try {
@@ -190,7 +286,28 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
         throw error;
       }
 
+      // The operators behind catalog dependencies and secrets must be on the
+      // cluster, or Fleet applies the bundle and the pods never come up.
+      if (deps.capacity) {
+        const served = ((await deps.capacity.getCapacity(cluster.name))?.components as { apis?: string[] } | null | undefined)?.apis;
+        const missing = missingApis(rendered.objects, served);
+        if (missing?.length) {
+          return reply.code(409).send({
+            error: "operators_missing",
+            message: `${cluster.name} does not serve ${missing.map((m) => `${m.apiVersion} (${m.kinds.join(", ")})`).join(", ")}; install ${missing.map((m) => m.operator?.name ?? m.apiVersion).join(", ")} on it first`,
+            cluster: cluster.name,
+            missing: missing.map((m) => ({
+              apiVersion: m.apiVersion,
+              kinds: m.kinds,
+              ...(m.operator ? { operator: m.operator.name, usedFor: m.operator.usedFor, install: m.operator.install } : {}),
+            })),
+            fix: "A cluster admin installs the operator (commands under install, also on the cluster's Components tab), waits for the next agent report (5 minutes), then deploys again.",
+          });
+        }
+      }
+
       const actor = actorOf(request);
+      await step("capacity");
       let capacityFit;
       if (deps.capacity && deps.settings && deps.can) {
         const running = (await clusters.statusForProject(project.id)).some((s) => s.environmentId === env.id && s.clusterName === cluster.name);
@@ -218,6 +335,7 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
         "",
         ...Object.entries(images).map(([svc, ref]) => `- ${svc}: ${ref}`),
       ].join("\n");
+      await step("commit");
       let commit;
       try {
         commit = await gitops.commit(fleet.files, params.approvalId ? `${message}\n\nApproved request ${params.approvalId} from an AI agent.` : message, {
@@ -229,6 +347,17 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
           return reply.code(502).send({ error: error.code, message: error.message });
         }
         throw error;
+      }
+      if (runs && tracked.id) {
+        await runs.setStep(
+          tracked.id,
+          "commit",
+          "done",
+          commit.changed ? `commit ${commit.sha.slice(0, 7)}` : `no change: the repository already had these files at ${commit.sha.slice(0, 7)}`,
+        );
+        await runs.patch(tracked.id, { state: "rolling_out", images, commitSha: commit.sha, commitChanged: commit.changed, clusterName: cluster.name, namespace: rendered.namespace });
+        await runs.setStep(tracked.id, "sync", "running", `waiting for Fleet on ${cluster.name} to apply it`);
+        await runs.supersede(env.id, tracked.id);
       }
       // A deploy is activity, and its files are what a wake restores.
       await deps.lifecycle?.recordActive(env.id, fleet.files);
@@ -261,6 +390,16 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
             }
           : {}),
         ...(params.approvalId ? { approvalId: params.approvalId } : {}),
+        ...(tracked.id ? { runId: tracked.id } : {}),
+        ...(commit.changed
+          ? {}
+          : {
+              unchanged: true,
+              note:
+                "Nothing changed in the GitOps repository, so Fleet has nothing new to apply. If the cluster does not run this " +
+                "yet, Fleet is not picking up the repository: check the cluster's Fleet tab in the portal (root GitRepo, repository " +
+                "and path), then watch the run with get_deployment.",
+            }),
       });
   };
 

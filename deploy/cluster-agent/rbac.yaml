@@ -1,6 +1,10 @@
 # Least-privilege access for the Launchpad cluster agent. It can list what it
 # reports on and create secrets, but it cannot read, change or delete any
-# secret, and it cannot change workloads. Runtime monitoring (docs/runtime.md)
+# secret, and it cannot change workloads other than its own Deployment, which
+# it updates only to an upgrade whose signature the control plane verified
+# (LAUNCHPAD_SELF_UPGRADE=off stops that). It reads pod logs and events only
+# when the control plane asks, and only in namespaces Launchpad manages (the
+# agent checks the namespace's managed-by label; LAUNCHPAD_LOGS=off stops it). Runtime monitoring (docs/runtime.md)
 # reads metrics over HTTP and needs no further Kubernetes access.
 apiVersion: v1
 kind: Namespace
@@ -47,8 +51,8 @@ rules:
     resources: [tenants]
     verbs: [list]
   # Capacity (docs/capacity.md): read-only. Pods are listed for their
-  # requests and scheduling state only; the agent never reads pod logs,
-  # exec or secrets.
+  # requests and scheduling state; the agent never execs into pods or reads
+  # secrets.
   - apiGroups: [""]
     resources: [nodes, pods, persistentvolumeclaims, resourcequotas]
     verbs: [list]
@@ -72,6 +76,18 @@ rules:
   - apiGroups: [external-secrets.io]
     resources: [externalsecrets]
     verbs: [list]
+  # Fleet tab (docs/deploy.md): which GitRepos Fleet's manager has, on
+  # Rancher's own cluster. Read-only.
+  - apiGroups: [fleet.cattle.io]
+    resources: [gitrepos]
+    verbs: [list]
+  # Troubleshooting (docs/logs.md): logs and events of Launchpad namespaces.
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [list]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -81,6 +97,34 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: launchpad-cluster-agent
+subjects:
+  - kind: ServiceAccount
+    name: cluster-agent
+    namespace: launchpad-system
+---
+# Upgrades from the Clusters page (docs/upgrading.md): the agent may update
+# its own Deployment and nothing else. Delete this Role to upgrade agents by
+# hand only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: launchpad-cluster-agent-upgrade
+  namespace: launchpad-system
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [cluster-agent]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: launchpad-cluster-agent-upgrade
+  namespace: launchpad-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: launchpad-cluster-agent-upgrade
 subjects:
   - kind: ServiceAccount
     name: cluster-agent

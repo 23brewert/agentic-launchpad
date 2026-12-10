@@ -92,10 +92,11 @@ func dyn(objects ...*unstructured.Unstructured) *dynfake.FakeDynamicClient {
 		longhornNodeGVR:   "NodeList",
 		certificateGVR:    "CertificateList",
 		externalSecretGVR: "ExternalSecretList",
+		gitRepoGVR:        "GitRepoList",
 	})
 	for _, o := range objects {
 		gvr := map[string]schema.GroupVersionResource{
-			"NodeMetrics": nodeMetricsGVR, "Node": longhornNodeGVR, "Certificate": certificateGVR, "ExternalSecret": externalSecretGVR,
+			"NodeMetrics": nodeMetricsGVR, "Node": longhornNodeGVR, "Certificate": certificateGVR, "ExternalSecret": externalSecretGVR, "GitRepo": gitRepoGVR,
 		}[o.GetKind()]
 		if _, err := c.Resource(gvr).Namespace(o.GetNamespace()).Create(context.Background(), o, metav1.CreateOptions{}); err != nil {
 			panic(err)
@@ -277,6 +278,11 @@ func TestComponents(t *testing.T) {
 		launchpadNS("shop-dev", "dev", false),
 	)
 	client.Discovery().(*fakediscovery.FakeDiscovery).FakedServerVersion = &version.Info{GitVersion: "v1.35.1+rke2r1"}
+	client.Discovery().(*fakediscovery.FakeDiscovery).Resources = []*metav1.APIResourceList{
+		{GroupVersion: "v1"},
+		{GroupVersion: "apps/v1"},
+		{GroupVersion: "postgresql.cnpg.io/v1"},
+	}
 	expiring := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "cert-manager.io/v1", "kind": "Certificate",
 		"metadata": map[string]any{"name": "web-tls", "namespace": "shop-dev"},
@@ -285,7 +291,13 @@ func TestComponents(t *testing.T) {
 			"conditions": []any{map[string]any{"type": "Ready", "status": "True"}},
 		},
 	}}
-	c := &Collector{Client: client, Dynamic: dyn(expiring), Now: func() time.Time { return time.Unix(0, 0) }}
+	root := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "fleet.cattle.io/v1alpha1", "kind": "GitRepo",
+		"metadata": map[string]any{"name": "launchpad-environments", "namespace": "fleet-local"},
+		"spec":     map[string]any{"repo": "https://github.com/example-org/deployments.git", "branch": "main", "paths": []any{"fleet/gitrepos"}},
+		"status":   map[string]any{"conditions": []any{map[string]any{"type": "Ready", "status": "False", "message": "authentication required"}}},
+	}}
+	c := &Collector{Client: client, Dynamic: dyn(expiring, root), Now: func() time.Time { return time.Unix(0, 0) }}
 	probes, err := ParseProbeOverrides("opencost=monitoring/opencost", DefaultProbes)
 	if err != nil {
 		t.Fatal(err)
@@ -318,6 +330,12 @@ func TestComponents(t *testing.T) {
 	}
 	if _, ok := by["csi:rancher.io/local-path"]; ok {
 		t.Error("local-path is not a CSI driver")
+	}
+	if len(h.GitRepos) != 1 || h.GitRepos[0].Repo != "https://github.com/example-org/deployments.git" || h.GitRepos[0].Paths[0] != "fleet/gitrepos" || h.GitRepos[0].Ready || h.GitRepos[0].Message != "authentication required" {
+		t.Errorf("gitRepos = %+v", h.GitRepos)
+	}
+	if strings.Join(h.APIs, ",") != "apps/v1,postgresql.cnpg.io/v1,v1" {
+		t.Errorf("apis = %v", h.APIs)
 	}
 	if _, err := ParseProbeOverrides("bad", DefaultProbes); err == nil {
 		t.Error("want an error")

@@ -31,6 +31,7 @@ import { NotificationsPage } from "./capacity/NotificationsPage.js";
 import { canReadClusters } from "./capacity/capacity.js";
 import { AgentPolicyPage } from "./agents/AgentPolicyPage.js";
 import { ApprovalDetailPage, ApprovalsPage } from "./agents/ApprovalsPage.js";
+import { DeploymentsPage } from "./deployments/DeploymentsPage.js";
 import { AuditPage } from "./audit/AuditPage.js";
 import { canManageAgents, canReadAudit } from "./lib/model.js";
 
@@ -75,6 +76,7 @@ const NAV: { head: string; items: NavItem[] }[] = [
     items: [
       { path: "/projects", label: "Projects", prefix: true },
       { path: "/connect", label: "Connect an agent" },
+      { path: "/deployments", label: "Deployments", prefix: true },
       { path: "/approvals", label: "Approvals", prefix: true },
       { path: "/alerts", label: "Alerts", prefix: true },
     ],
@@ -127,6 +129,7 @@ function Page({ path, session, onBrandingChanged }: { path: string; session: Por
   if (path === "/connect") return <ConnectPage />;
   if (path === "/approve-agent") return <ApprovePage me={session.me} />;
   if (path === "/organization") return <OrgPage />;
+  if (path === "/deployments") return <DeploymentsPage />;
   if (path === "/approvals") return <ApprovalsPage />;
   const approval = /^\/approvals\/([0-9a-f-]{36})$/i.exec(path);
   if (approval) return <ApprovalDetailPage key={approval[1]} id={approval[1]!} />;

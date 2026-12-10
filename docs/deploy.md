@@ -50,7 +50,7 @@ Scheduled jobs, TCP or UDP exposure and path rewrites are not supported yet.
 
 - A namespace `<project>-<tier>` enforcing the restricted Pod Security Standard, labelled with project, tier, team and cost center for usage and cost reports.
 - A ResourceQuota (per-tier defaults, overridable by org admins) and a LimitRange with container defaults. LoadBalancer and NodePort services are blocked.
-- Network policies: deny all, then allow traffic inside the namespace, DNS, the ingress controller to exposed services, catalog operators to their instances, Kubernetes API access for PostgreSQL and MinIO pods, and the declared egress.
+- Network policies: deny all, then allow traffic inside the namespace, DNS, the ingress controller to exposed services, catalog operators to their instances, Kubernetes API access for PostgreSQL and MinIO pods, the declared egress, and the cluster's monitoring namespaces to every pod when set. Set the ingress controller and monitoring namespaces on the cluster's **Network** tab (`PUT /api/v1/clusters/:name/network` with `ingressNamespaces` and `monitoringNamespaces`). The ingress default is `kube-system`, where RKE2's bundled Traefik runs; a Traefik or ingress-nginx you installed yourself usually runs in its own namespace, and requests from it time out until you add that namespace.
 - For declared secrets: a ClusterSecretStore per store, usable only from this namespace, and an ExternalSecret per secret whose keys sit under the store's prefix for the project and tier.
 - Per service: a ServiceAccount without a token, a Deployment (non-root, read-only root filesystem, all capabilities dropped, image pinned by digest), a Service, an Ingress when asked, and a PodDisruptionBudget when it runs more than one replica.
 
@@ -128,6 +128,14 @@ from every other folder in the same commit, so the old cluster stops running
 it. Changing a cluster's Fleet settings also takes effect on each environment's
 next deploy. The Fleet tab shows the root GitRepo to apply, with the right
 folder, workspace and credentials secret.
+
+The Fleet tab also checks it is applied. A cluster agent on Rancher's own
+cluster reports the GitRepos there, and the tab warns when none watches the
+cluster's folder in the GitOps repository, when one watches it in another
+repository (a common slip is the agentic-launchpad code repository), another
+folder or another branch, or when the GitRepo is not ready. For a central
+Rancher, run an agent on Rancher's cluster too so the check has something to
+read.
 
 ## Cluster agent
 
@@ -223,8 +231,48 @@ cluster, and the latest status (phase, URLs, services, dependencies, and
    repository. Re-deploying unchanged config makes no commit. Fleet applies it.
 
 The answer lists the commit, namespace, pinned images, public URLs and the
-secrets the cluster agent will generate. Every deploy is audited as
-`environment.deploy`.
+secrets the cluster agent will generate, plus `runId`. When nothing changed
+since the last deploy it also has `unchanged: true` and a `note`: no commit was
+made, so check the cluster's Fleet tab or `get_deployment` instead of waiting
+for a rollout. Every deploy is audited as `environment.deploy`.
+
+### Deployment runs
+
+Each deploy is a run you can follow, with these steps:
+
+| Step | Done when |
+| --- | --- |
+| `validate` | launchpad.yaml parses and passes the rules. |
+| `inputs` | Required environment inputs are set. |
+| `approval` | A second person approved it, or none was needed (skipped). |
+| `images` | Every service has an image its gates admitted. |
+| `render` | Manifests rendered for the cluster. |
+| `capacity` | The placement check passed. |
+| `commit` | The bundle is committed to the GitOps repository. |
+| `sync` | The cluster agent reports the new image digests applied. |
+| `rollout` | Every service reports ready. |
+
+A run is `running`, `waiting_approval`, `rolling_out`, `succeeded`, `failed`,
+`aborted` or `superseded` (a newer deploy of the same environment replaced it).
+The cluster agent's reports move `sync` and `rollout` on; a rollout that is not
+ready after 15 minutes fails with the services that never came up.
+
+**Deployments** in the portal shows the queue across every project you can
+read, and the project page shows its own runs. With `project.deploy` you can:
+
+- **Abort** a run waiting for approval (the approval is rejected) or rolling
+  out. Aborting a rollout redeploys the environment's last successful run,
+  unless you untick that.
+- **Retry** a failed, aborted or replaced run with the same launchpad.yaml.
+- **Roll back** to any successful run: it redeploys that launchpad.yaml with
+  the exact image digests it used.
+
+API: `GET /api/v1/deployments` (`projectId`, `environment`, `active`,
+`limit`), `GET /api/v1/deployments/:id`, and `POST .../abort`
+(`{reason, rollback}`), `.../retry` and `.../rollback`. MCP tools:
+`list_deployments`, `get_deployment`, `abort_deployment`, `retry_deployment`
+and `rollback_deployment`. Aborts, retries and rollbacks are audited as
+`deployment.abort`, `deployment.retry` and `deployment.rollback`.
 
 | Variable | Meaning |
 | --- | --- |
@@ -244,6 +292,14 @@ the MinIO operator, an ingress controller, cert-manager if you want TLS, and the
 External Secrets Operator if projects read from a secret store.
 The operator namespaces default to `cnpg-system`, `redis-operator` and
 `minio-operator` and can be changed in the render context.
+
+The cluster agent reports which APIs the cluster serves. A deploy whose
+manifests need an API the cluster lacks (for example a `redis` dependency
+without the Redis operator) is refused with `operators_missing`, the operator's
+name and its Helm install commands, before anything is committed. The
+cluster's **Components** tab lists each catalog operator as installed or not,
+and the Clusters list counts the missing ones. Agents older than this check
+report no APIs, and deploys to their clusters skip it.
 
 ## Try it
 

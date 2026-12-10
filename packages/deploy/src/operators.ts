@@ -1,0 +1,98 @@
+import type { K8sObject } from "./context.js";
+
+/** Kubernetes APIs every conformant cluster serves; nothing to install for them. */
+export const BUILT_IN_APIS = new Set([
+  "v1",
+  "apps/v1",
+  "batch/v1",
+  "policy/v1",
+  "networking.k8s.io/v1",
+  "autoscaling/v2",
+  "rbac.authorization.k8s.io/v1",
+  "storage.k8s.io/v1",
+]);
+
+export interface Operator {
+  /** Short name people know it by. */
+  name: string;
+  /** The API group/version Launchpad renders for it. */
+  apiVersion: string;
+  /** What in launchpad.yaml needs it. */
+  usedFor: string;
+  /** Shell commands that install it with Helm. */
+  install: string;
+}
+
+/** The operators behind the service catalog and secrets, by the API they serve. */
+export const OPERATORS: Operator[] = [
+  {
+    name: "CloudNativePG",
+    apiVersion: "postgresql.cnpg.io/v1",
+    usedFor: "postgres dependencies",
+    install: [
+      "helm repo add cnpg https://cloudnative-pg.github.io/charts",
+      "helm upgrade --install cnpg cnpg/cloudnative-pg -n cnpg-system --create-namespace",
+    ].join("\n"),
+  },
+  {
+    name: "Redis Operator (OT-Container-Kit)",
+    apiVersion: "redis.redis.opstreelabs.in/v1beta2",
+    usedFor: "redis dependencies",
+    install: [
+      "helm repo add ot-helm https://ot-container-kit.github.io/helm-charts/",
+      "helm upgrade --install redis-operator ot-helm/redis-operator -n redis-operator --create-namespace",
+    ].join("\n"),
+  },
+  {
+    name: "MinIO Operator",
+    apiVersion: "minio.min.io/v2",
+    usedFor: "object storage dependencies",
+    install: [
+      "helm repo add minio-operator https://operator.min.io",
+      "helm upgrade --install minio-operator minio-operator/operator -n minio-operator --create-namespace",
+    ].join("\n"),
+  },
+  {
+    name: "External Secrets Operator",
+    apiVersion: "external-secrets.io/v1",
+    usedFor: "secrets from a secret store",
+    install: [
+      "helm repo add external-secrets https://charts.external-secrets.io",
+      "helm upgrade --install external-secrets external-secrets/external-secrets -n external-secrets --create-namespace",
+    ].join("\n"),
+  },
+];
+
+export interface MissingApi {
+  apiVersion: string;
+  kinds: string[];
+  operator?: Operator;
+}
+
+/**
+ * The APIs rendered objects need that the cluster does not serve. Undefined
+ * when the cluster has not reported its APIs (agents older than this check),
+ * so callers skip the check instead of refusing.
+ */
+export function missingApis(objects: readonly Pick<K8sObject, "apiVersion" | "kind">[], served: readonly string[] | undefined): MissingApi[] | undefined {
+  if (!served || served.length === 0) return undefined;
+  const have = new Set(served);
+  const missing = new Map<string, Set<string>>();
+  for (const o of objects) {
+    if (BUILT_IN_APIS.has(o.apiVersion) || have.has(o.apiVersion)) continue;
+    const kinds = missing.get(o.apiVersion) ?? new Set<string>();
+    kinds.add(o.kind);
+    missing.set(o.apiVersion, kinds);
+  }
+  return [...missing].map(([apiVersion, kinds]) => {
+    const operator = OPERATORS.find((op) => op.apiVersion === apiVersion);
+    return { apiVersion, kinds: [...kinds].sort(), ...(operator ? { operator } : {}) };
+  });
+}
+
+/** Which catalog operators a cluster has, for the Clusters page. */
+export function operatorStatus(served: readonly string[] | undefined): (Operator & { installed: boolean })[] | undefined {
+  if (!served || served.length === 0) return undefined;
+  const have = new Set(served);
+  return OPERATORS.map((op) => ({ ...op, installed: have.has(op.apiVersion) }));
+}

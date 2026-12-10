@@ -15,10 +15,10 @@ Scopes inherit downward: global covers everything, a company covers its departme
 | Role value | Who it is for | Allowed actions |
 | --- | --- | --- |
 | `platform_admin` | Runs Launchpad. Global scope only. | All actions |
-| `security_admin` | Security team | `project.read`, `waiver.manage`, `threshold.manage`, `base_image.manage`, `audit.read`, `cost.read`, `secret_store.manage`, `cluster.read`, `agent.manage` |
+| `security_admin` | Security team | `project.read`, `waiver.manage`, `threshold.manage`, `base_image.manage`, `audit.read`, `cost.read`, `secret_store.manage`, `cluster.read`, `agent.manage`, `project.logs` |
 | `org_unit_admin` | Head of a department or team | `org.manage`, `cost_center.manage`, `project.create`, `project.read`, `project.update`, `threshold.manage`, `role_binding.manage`, `cost.read`, `budget.manage`, `project.renew`, `secret_store.manage`, `alert.manage`, `alert.respond` |
-| `project_maintainer` | Owns a project | `project.read`, `project.update`, `project.deploy`, `promotion.approve`, `threshold.manage`, `cost.read`, `project.renew`, `alert.manage`, `alert.respond` |
-| `developer` | Works on a project | `project.read`, `project.deploy`, `cost.read` |
+| `project_maintainer` | Owns a project | `project.read`, `project.update`, `project.deploy`, `promotion.approve`, `threshold.manage`, `cost.read`, `project.renew`, `alert.manage`, `alert.respond`, `project.logs` |
+| `developer` | Works on a project | `project.read`, `project.deploy`, `cost.read`, `project.logs` |
 | `approver` | Signs off promotions | `project.read`, `promotion.approve`, `waiver.manage`, `cost.read` |
 | `viewer` | Read only | `project.read`, `audit.read`, `cost.read` |
 | `cluster_viewer` | Operations staff who watch clusters. Global scope only. | `cluster.read`, `alert.respond`, `cost.read` |
@@ -48,6 +48,7 @@ Scopes inherit downward: global covers everything, a company covers its departme
 | `budget.manage` | `POST /api/v1/budgets`, `PATCH`, `DELETE /api/v1/budgets/:id` | The org unit, the cost center's owning unit, or the project |
 | `secret_store.manage` | `POST /api/v1/secret-stores`, `PUT`, `DELETE /api/v1/secret-stores/:id`; filters `GET /api/v1/secret-stores` to the stores the caller can manage | The store's scope: global, the org unit or the project |
 | `audit.read` | `GET /api/v1/audit`, `GET /api/v1/audit/export`, `GET /api/v1/audit/verify` | The company |
+| `project.logs` | `GET /api/v1/projects/:id/environments/:env/logs` and the `get_logs` MCP tool: pod logs and events, read through the cluster agent and audited (see [logs.md](logs.md)) | The project |
 | `agent.manage` | `GET`, `PUT /api/v1/admin/agent-policy` (kill switch, limits, approval tiers), `POST /api/v1/admin/agent-tokens/revoke-all` | Global (platform and security admins) |
 | `project.deploy` | Also: approving or rejecting an agent's held deploy (`POST /api/v1/agent-approvals/:id/approve`, `/reject`), setting environment inputs | The project |
 

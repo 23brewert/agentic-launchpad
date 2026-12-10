@@ -77,6 +77,10 @@ export interface RenderContext {
   tlsClusterIssuer?: string;
   /** Namespace of the ingress controller, allowed through the network policy. */
   ingressControllerNamespace?: string;
+  /** Namespaces of the ingress controllers; wins over ingressControllerNamespace. Default kube-system. */
+  ingressControllerNamespaces?: string[];
+  /** Namespaces of Prometheus or other scrapers, let in to every pod. Default none. */
+  monitoringNamespaces?: string[];
   quota?: EnvironmentQuota;
   catalogReplicas?: Partial<Record<EnvironmentTier, number>>;
   operatorNamespaces?: Partial<Record<CatalogKind, string>>;

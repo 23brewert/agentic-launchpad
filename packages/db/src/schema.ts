@@ -3,6 +3,7 @@ import {
   type AnyPgColumn,
   bigint,
   bigserial,
+  boolean,
   check,
   date,
   doublePrecision,
@@ -303,6 +304,10 @@ export const clusters = pgTable("clusters", {
   fleetWorkspace: text("fleet_workspace"),
   /** Secret in that workspace with Git read credentials. Defaults to the install setting. */
   fleetClientSecretName: text("fleet_client_secret_name"),
+  /** Namespaces of the ingress controller(s), let through each environment's network policy. Null: kube-system. */
+  ingressNamespaces: jsonb("ingress_namespaces").$type<string[]>(),
+  /** Namespaces of Prometheus or other scrapers, let in to every pod for metrics. Null: none. */
+  monitoringNamespaces: jsonb("monitoring_namespaces").$type<string[]>(),
   createdBy: text("created_by").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -893,4 +898,94 @@ export const agentApprovals = pgTable(
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   },
   (t) => [index("agent_approvals_state_idx").on(t.state, t.createdAt), index("agent_approvals_project_idx").on(t.projectId)],
+);
+
+export const agentRequestState = pgEnum("agent_request_state", ["verifying", "pending", "claimed", "done", "failed"]);
+
+/**
+ * Work the control plane asks a cluster agent to do, such as reading pod
+ * logs. Agents only call out, so they fetch these with a long poll and post
+ * the result back. Rows are short-lived: results are cleared once read.
+ */
+export const agentRequests = pgTable(
+  "agent_requests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    clusterName: text("cluster_name")
+      .notNull()
+      .references(() => clusters.name, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    request: jsonb("request").$type<Record<string, unknown>>().notNull(),
+    state: agentRequestState("state").notNull().default("pending"),
+    result: jsonb("result").$type<Record<string, unknown>>(),
+    error: text("error"),
+    requestedBy: text("requested_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    claimedAt: timestamp("claimed_at", { withTimezone: true }),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("agent_requests_cluster_state_idx").on(t.clusterName, t.state, t.createdAt)],
+);
+
+export const deploymentRunState = pgEnum("deployment_run_state", [
+  "running",
+  "waiting_approval",
+  "rolling_out",
+  "succeeded",
+  "failed",
+  "aborted",
+  "superseded",
+]);
+
+/** One step of a deployment run, as the portal and get_deployment show it. */
+export interface DeploymentStep {
+  name: string;
+  state: "pending" | "running" | "done" | "failed" | "skipped";
+  startedAt?: string;
+  finishedAt?: string;
+  message?: string;
+}
+
+/**
+ * Every deploy, from the request to the rollout on the cluster: who asked,
+ * each step with its time and outcome, the images and the GitOps commit.
+ * The spec is kept (launchpad.yaml never holds secret values) so a run can be
+ * retried or rolled back to.
+ */
+export const deploymentRuns = pgTable(
+  "deployment_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    environmentId: uuid("environment_id").references(() => environments.id, { onDelete: "set null" }),
+    environment: text("environment").notNull(),
+    tier: environmentTier("tier").notNull(),
+    clusterName: text("cluster_name"),
+    namespace: text("namespace"),
+    state: deploymentRunState("state").notNull().default("running"),
+    steps: jsonb("steps").$type<DeploymentStep[]>().notNull().default([]),
+    requestedBy: text("requested_by").notNull(),
+    actorType: actorType("actor_type").notNull(),
+    approvalId: uuid("approval_id"),
+    /** The run this one rolls back to or retries. */
+    sourceRunId: uuid("source_run_id"),
+    kind: text("kind").notNull().default("deploy"),
+    spec: text("spec"),
+    images: jsonb("images").$type<Record<string, string>>(),
+    commitSha: text("commit_sha"),
+    commitChanged: boolean("commit_changed"),
+    error: text("error"),
+    finishedBy: text("finished_by"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("deployment_runs_state_idx").on(t.state, t.createdAt),
+    index("deployment_runs_project_idx").on(t.projectId, t.createdAt),
+    index("deployment_runs_environment_idx").on(t.environmentId, t.createdAt),
+  ],
 );

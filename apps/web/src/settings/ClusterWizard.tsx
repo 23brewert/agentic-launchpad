@@ -6,6 +6,7 @@ import { formatDateTime } from "../lib/model.js";
 import { Badge, describeError, Field, PageHeader } from "../lib/ui.js";
 import { clusterState } from "./ClustersPage.js";
 import { FLEET_MODES, RootGitRepo } from "./FleetPanel.js";
+import { parseNamespaces } from "./NetworkPanel.js";
 import {
   AGENT_IMAGE,
   agentImageFor,
@@ -80,6 +81,7 @@ export function ClusterWizard() {
   const [name, setName] = useState("");
   const [baseDomain, setBaseDomain] = useState("");
   const [ingressClass, setIngressClass] = useState(providerById("rke2").ingressClass);
+  const [ingressNamespace, setIngressNamespace] = useState("kube-system");
   const [apiUrl, setApiUrl] = useState(window.location.origin);
   const [agentImage, setAgentImage] = useState(DEFAULT_AGENT_IMAGE);
   const [fleetMode, setFleetMode] = useState<FleetMode>("central");
@@ -139,6 +141,7 @@ export function ClusterWizard() {
         name: name.trim(),
         baseDomain: baseDomain.trim(),
         ...(ingressClass.trim() ? { ingressClassName: ingressClass.trim() } : {}),
+        ...(parseNamespaces(ingressNamespace).length ? { network: { ingressNamespaces: parseNamespaces(ingressNamespace) } } : {}),
         fleet: { mode: fleetMode, ...(fleetName.trim() ? { clusterName: fleetName.trim() } : {}) },
       });
       // The root GitRepo needs the server's GitOps settings; deploys may not be configured yet.
@@ -220,6 +223,13 @@ export function ClusterWizard() {
           </Field>
           <Field label="Ingress class" htmlFor="w-ingress" hint={provider.ingressHint}>
             <input id="w-ingress" className="mono" maxLength={63} value={ingressClass} onChange={(e) => setIngressClass(e.target.value)} />
+          </Field>
+          <Field
+            label="Ingress controller namespace"
+            htmlFor="w-ingress-ns"
+            hint="Where the ingress controller's pods run. Each environment's network policy lets traffic in from here only. RKE2's bundled Traefik runs in kube-system; a Traefik you installed yourself often runs in traefik. Separate several with commas."
+          >
+            <input id="w-ingress-ns" className="mono" value={ingressNamespace} onChange={(e) => setIngressNamespace(e.target.value)} />
           </Field>
           {provider.fields.map((f) => (
             <Field key={f.key} label={f.label} htmlFor={`w-${f.key}`} hint={f.hint}>
@@ -332,6 +342,8 @@ export function ClusterWizard() {
                 <dd className="mono">{baseDomain.trim()}</dd>
                 <dt>Ingress class</dt>
                 <dd className="mono">{ingressClass.trim() || "Cluster default"}</dd>
+                <dt>Ingress controller namespace</dt>
+                <dd className="mono">{parseNamespaces(ingressNamespace).join(", ") || "kube-system"}</dd>
                 <dt>Launchpad URL</dt>
                 <dd className="mono">{apiUrl.trim()}</dd>
               </dl>

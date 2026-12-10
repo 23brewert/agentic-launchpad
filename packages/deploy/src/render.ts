@@ -182,10 +182,22 @@ function networkPolicies(spec: LaunchpadSpec, ctx: RenderContext, ns: string): K
         policyTypes: ["Ingress"],
         ingress: [
           {
-            from: [nsSelector(ctx.ingressControllerNamespace ?? "kube-system")],
+            from: (ctx.ingressControllerNamespaces?.length ? ctx.ingressControllerNamespaces : [ctx.ingressControllerNamespace ?? "kube-system"]).map(nsSelector),
             ports: [...new Set(exposed.map((s) => s.port))].map((port) => ({ protocol: "TCP", port })),
           },
         ],
+      }),
+    );
+  }
+
+  // Prometheus and other scrapers read metrics from services and catalog
+  // exporters (Redis 9121, PostgreSQL 9187) on ports Launchpad does not know.
+  if (ctx.monitoringNamespaces?.length) {
+    policies.push(
+      np("allow-monitoring", {
+        podSelector: {},
+        policyTypes: ["Ingress"],
+        ingress: [{ from: ctx.monitoringNamespaces.map(nsSelector) }],
       }),
     );
   }
