@@ -45,7 +45,7 @@ import { AGENT_WORK_PATH, registerLogsRoutes } from "./logs-routes.js";
 import { registerAgentUpgradeRoutes } from "./agent-upgrade-routes.js";
 import { registerRunRoutes } from "./deploy/runs-routes.js";
 import { registerCapacityRoutes } from "./capacity/routes.js";
-import type { Sender } from "./capacity/channels.js";
+import type { SecretKeyCheck, Sender } from "./capacity/channels.js";
 import type { GitOpsWriter } from "./deploy/gitops.js";
 import { registerDeployRoutes } from "./deploy/routes.js";
 import { registerLifecycleRoutes } from "./lifecycle/routes.js";
@@ -111,6 +111,8 @@ export interface AppOptions {
   capacity?: CapacityRepository;
   /** Delivers alerts to notification channels; needed for channel test sends. */
   alertSender?: Sender;
+  /** Checks a notification channel's secret keys exist in the mounted channel secrets before it is saved. */
+  channelSecretKeyExists?: SecretKeyCheck;
   /** Audit export, chain check, and a record of every agent call. */
   audit?: AuditRepository;
   /** Agent approvals, the agent policy and environment inputs. Needs audit too. */
@@ -389,6 +391,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         (async () => {
           throw new Error("no alert sender configured");
         }),
+      ...(options.channelSecretKeyExists ? { secretKeyExists: options.channelSecretKeyExists } : {}),
       authorize,
       can,
       actorOf,

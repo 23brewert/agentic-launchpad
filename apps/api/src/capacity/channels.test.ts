@@ -81,3 +81,22 @@ describe("notification channels", () => {
     expect(sent.labels).toMatchObject({ alertname: "capacity.cpu_requested_pct", severity: "critical", cluster: "rke2-dev" });
   });
 });
+
+describe("channel secrets on disk", () => {
+  it("explains a missing key without repeating it, and checks keys before a channel is saved", async () => {
+    const { mkdtemp, writeFile } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { fileSecretKeyCheck, fileSecretReader } = await import("./channels.js");
+    const dir = await mkdtemp(join(tmpdir(), "channels-"));
+    await writeFile(join(dir, "smtp-password"), "s3cret\n");
+    expect(await fileSecretReader(dir)("smtp-password")).toBe("s3cret");
+    const typedValue = "609ab2922596e3fd5e1913b57f95691b-52834eda";
+    const error = await fileSecretReader(dir)(typedValue).catch((e: Error) => e);
+    expect((error as Error).message).toMatch(/not the secret value itself/);
+    expect((error as Error).message).not.toContain(typedValue);
+    expect(await fileSecretKeyCheck(dir)("smtp-password")).toBe(true);
+    expect(await fileSecretKeyCheck(dir)(typedValue)).toBe(false);
+    expect(await fileSecretKeyCheck(join(dir, "absent"))("smtp-password")).toBe(false);
+  });
+});

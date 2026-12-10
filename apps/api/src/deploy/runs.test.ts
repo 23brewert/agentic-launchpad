@@ -163,7 +163,7 @@ describe("cluster HTTPS settings", () => {
     expect((await call("POST", `/api/v1/projects/${projectId}/environments/dev/deploy`, { spec: exposed })).body.urls.api).toMatch(/^http:\/\//);
     expect(bundle()).not.toContain("cert-manager.io");
 
-    expect((await call("PUT", "/api/v1/clusters/rke2-dev/tls", null)).body.cluster.tls).toBeNull();
+    expect((await call("PUT", "/api/v1/clusters/rke2-dev/tls")).body.cluster.tls).toBeNull();
     const audit = await call("GET", "/api/v1/audit?action=cluster.tls.update");
     expect(JSON.stringify(audit.body)).toContain("cluster.tls.update");
   });

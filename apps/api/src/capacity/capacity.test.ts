@@ -168,6 +168,21 @@ describe("cluster capacity", () => {
   });
 });
 
+describe("notification channel secrets", () => {
+  it("refuses a channel whose secret key is not mounted, without repeating the key", async () => {
+    await t.close();
+    t = await createTestApp({}, { channelSecretKeyExists: async (key) => key === "slack-ops" });
+    cookie = await signInAsAdmin(t.app);
+    const typed = "609ab2922596e3fd5e1913b57f95691b";
+    const refused = await call("POST", "/api/v1/notification-channels", { name: "mail", kind: "slack", config: {}, secretKey: typed, scopeType: "global" });
+    expect(refused.status).toBe(400);
+    expect(refused.body).toMatchObject({ error: "secret_key_missing", fields: ["secretKey"] });
+    expect(JSON.stringify(refused.body)).not.toContain(typed);
+    const saved = await call("POST", "/api/v1/notification-channels", { name: "mail", kind: "slack", config: {}, secretKey: "slack-ops", scopeType: "global" });
+    expect(saved.status).toBe(201);
+  });
+});
+
 describe("alerts", () => {
   it("fires, routes, lists and acknowledges an alert", async () => {
     await registerCluster();
