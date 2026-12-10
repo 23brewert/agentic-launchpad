@@ -162,7 +162,7 @@ export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDe
       configured: true,
       target: { clusterName: target.clusterName, workspace, gitRepoDir: target.gitRepoDir, clientSecretName: target.clientSecretName ?? null },
       rootGitRepo: rootGitRepo(cluster, deps.gitops),
-      watch: checkFleetWatch({ repo: deps.gitops.fleetRepoUrl, branch: deps.gitops.branch, path: target.gitRepoDir, workspace }, reports),
+      watch: checkFleetWatch({ repo: deps.gitops.fleetRepoUrl, branch: deps.gitops.branch, path: target.gitRepoDir ?? "fleet/gitrepos", workspace }, reports),
     };
   });
 
