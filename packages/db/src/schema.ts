@@ -79,11 +79,19 @@ export const environments = pgTable(
       .notNull()
       .references(() => projects.id, { onDelete: "cascade" }),
     tier: environmentTier("tier").notNull(),
+    /** The company environment this is (for example uat on the stage level). Null means the level's own name. */
+    name: text("name"),
+    /** Place in the company's list, so several environments on one level keep their order. */
+    position: integer("position"),
     namespace: text("namespace").notNull(),
     clusterId: text("cluster_id"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("environments_project_tier_idx").on(t.projectId, t.tier)],
+  (t) => [
+    // Several environments may share a level (qa and sit on test); names are unique per project.
+    index("environments_project_tier_idx").on(t.projectId, t.tier),
+    uniqueIndex("environments_project_name_idx").on(t.projectId, t.name),
+  ],
 );
 
 /** Append-only record of every decision, allowed or denied. */
@@ -387,6 +395,8 @@ export const imageEvaluations = pgTable(
       .notNull()
       .references(() => images.id, { onDelete: "cascade" }),
     tier: environmentTier("tier").notNull(),
+    /** The environment evaluated for. Null on rows from before names: the level's own environment. */
+    environment: text("environment"),
     status: evaluationStatus("status").notNull().default("pending"),
     verdict: gateVerdict("verdict"),
     checks: jsonb("checks").$type<unknown[]>().notNull().default([]),
@@ -443,6 +453,9 @@ export const promotions = pgTable(
       .references(() => images.id, { onDelete: "cascade" }),
     fromTier: environmentTier("from_tier"),
     toTier: environmentTier("to_tier").notNull(),
+    /** Environment names. Null on rows from before names: the level's own environment. */
+    fromEnvironment: text("from_environment"),
+    toEnvironment: text("to_environment"),
     outcome: promotionOutcome("outcome").notNull(),
     blocking: jsonb("blocking").$type<string[]>().notNull().default([]),
     checks: jsonb("checks").$type<unknown[]>().notNull().default([]),

@@ -1,10 +1,19 @@
-import { type Action, agentCompatibility, buildConnectionMap, EnvironmentTier, LAUNCHPAD_VERSION } from "@launchpad/core";
+import {
+  type Action,
+  agentCompatibility,
+  buildConnectionMap,
+  DEFAULT_ENVIRONMENT_CATALOG,
+  EnvironmentTier,
+  LAUNCHPAD_VERSION,
+  resolveEnvironment,
+} from "@launchpad/core";
 import type { Actor, CapacityRepository, ClusterRepository, GuardrailsRepository, Repository, Resource, SettingsRepository } from "@launchpad/db";
 import { ClusterStatusReport, type EnvironmentStatus } from "@launchpad/deploy";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { randomToken, sha256 } from "../auth/crypto.js";
 import { CapacityOverride, capacityGate } from "../capacity/gate.js";
+import { describeEnvironment, environmentCatalog } from "../environments-routes.js";
 import { agentSilent, reservationFromQuota } from "../capacity/placement.js";
 import { fleetTargetFor, rootGitRepo } from "../deploy/fleet-target.js";
 import type { GitOpsWriter } from "../deploy/gitops.js";
@@ -188,8 +197,7 @@ export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDe
     "/api/v1/projects/:id/environments/:tier/cluster",
     async (request, reply) => {
       const project = UUID.test(request.params.id) ? await repo.getProject(request.params.id) : undefined;
-      const tier = EnvironmentTier.safeParse(request.params.tier);
-      const env = tier.success ? project?.environments.find((e) => e.tier === tier.data) : undefined;
+      const env = project ? resolveEnvironment(project.environments, request.params.tier) : undefined;
       if (!project || !env) return reply.code(404).send({ error: "not_found" });
       const parsed = PlacementInput.safeParse(request.body);
       if (!parsed.success) return reply.code(400).send({ error: "invalid_request", issues: parsed.error.issues });
@@ -223,6 +231,7 @@ export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDe
     if (!project) return reply.code(404).send({ error: "not_found" });
     await authorize(request, "project.read", { type: "project", id: project.id });
     const statuses = new Map((await clusters.statusForProject(project.id)).map((s) => [s.environmentId, s]));
+    const { catalog } = deps.settings ? await environmentCatalog(deps.settings) : { catalog: DEFAULT_ENVIRONMENT_CATALOG };
     const now = Date.now();
     const order = EnvironmentTier.options;
     const items = await Promise.all(
@@ -234,7 +243,11 @@ export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDe
           const report = row?.report as EnvironmentStatus | undefined;
           const inputs = deps.guardrails ? await deps.guardrails.listInputs(env.id) : [];
           const secrets = report?.secrets ?? [];
+          const named = describeEnvironment(env, catalog);
           return {
+            id: env.id,
+            name: named.name,
+            label: named.label,
             tier: env.tier,
             // Values a person has to provide before the environment works:
             // store values the cluster could not read, and unset inputs.
@@ -273,8 +286,7 @@ export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDe
   // The connection map of one environment: who its workloads talk to, on which port and protocol.
   app.get<{ Params: { id: string; tier: string } }>("/api/v1/projects/:id/environments/:tier/connections", async (request, reply) => {
     const project = UUID.test(request.params.id) ? await repo.getProject(request.params.id) : undefined;
-    const tier = EnvironmentTier.safeParse(request.params.tier);
-    const env = tier.success ? project?.environments.find((e) => e.tier === tier.data) : undefined;
+    const env = project ? resolveEnvironment(project.environments, request.params.tier) : undefined;
     if (!project || !env) return reply.code(404).send({ error: "not_found" });
     await authorize(request, "project.read", { type: "project", id: project.id });
     const row = (await clusters.statusForProject(project.id)).find((s) => s.environmentId === env.id);

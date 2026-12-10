@@ -1,4 +1,4 @@
-import type { RenderContext } from "./context.js";
+import { environmentName, type RenderContext } from "./context.js";
 
 /** Label and annotation prefix for everything Launchpad renders. */
 export const LABEL_PREFIX = "launchpad";
@@ -22,8 +22,10 @@ function labelValue(value: string): string {
     .replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "");
 }
 
-export function namespaceName(ctx: Pick<RenderContext, "project" | "tier">): string {
-  return `${ctx.project}-${ctx.tier}`;
+export function namespaceName(
+  ctx: Pick<RenderContext, "project" | "tier" | "environment">,
+): string {
+  return `${ctx.project}-${environmentName(ctx)}`;
 }
 
 /** Labels on every object, so cost and usage roll up by project, tier, team and cost center. */

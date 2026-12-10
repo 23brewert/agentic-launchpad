@@ -125,9 +125,9 @@ export function ProjectDetailPage({ id }: { id: string }) {
 
       <LifecyclePanel projectId={project.id} onChanged={reload} />
 
-      <EnvironmentCards project={project} canPlace={session.isPlatformAdmin} />
+      <EnvironmentCards project={project} canPlace={session.isPlatformAdmin} onChanged={reload} />
 
-      <ReleasesPanel projectId={project.id} />
+      <ReleasesPanel projectId={project.id} environments={project.environments} />
 
       <ProjectSpendPanel projectId={project.id} />
 

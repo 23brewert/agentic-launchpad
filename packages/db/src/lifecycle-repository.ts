@@ -14,6 +14,8 @@ export interface LifecycleCandidate {
   projectName: string;
   projectCreatedAt: Date;
   tier: EnvironmentTier;
+  /** The environment's name (the level's for environments made before names existed). */
+  environment: string;
   clusterId: string | null;
   state: LifecycleState;
   lastFiles: Record<string, string> | null;
@@ -54,6 +56,7 @@ export function createLifecycleRepository(db: Database) {
         projectName: projects.name,
         projectCreatedAt: projects.createdAt,
         tier: environments.tier,
+        environment: sql<string>`coalesce(${environments.name}, ${environments.tier}::text)`,
         clusterId: environments.clusterId,
         state: sql<LifecycleState>`coalesce(${environmentLifecycle.state}, 'active')`,
         lastFiles: environmentLifecycle.lastFiles,
@@ -86,6 +89,15 @@ export function createLifecycleRepository(db: Database) {
       return row as LifecycleCandidate | undefined;
     },
 
+    async getEnvironmentById(
+      environmentId: string,
+    ): Promise<LifecycleCandidate | undefined> {
+      const [row] = await candidateQuery().where(
+        eq(environments.id, environmentId),
+      );
+      return row as LifecycleCandidate | undefined;
+    },
+
     /** A deploy or wake: the environment is active again, with these files as what runs. */
     async recordActive(environmentId: string, files: Record<string, string>, at = new Date()): Promise<void> {
       const values = { state: "active" as const, lastFiles: files, lastActivityAt: at, warnedFor: null, hibernatedAt: null, reason: null, updatedAt: at };
@@ -101,7 +113,12 @@ export function createLifecycleRepository(db: Database) {
           .update(environmentLifecycle)
           .set({ state: "warning", warnedFor: dueAt, reason, updatedAt: new Date() })
           .where(eq(environmentLifecycle.environmentId, env.environmentId));
-        await audit(tx, actor, "environment.teardown_warning", env.projectId, { tier: env.tier, dueAt: dueAt.toISOString(), reason });
+        await audit(tx, actor, "environment.teardown_warning", env.projectId, {
+          tier: env.tier,
+          environment: env.environment,
+          dueAt: dueAt.toISOString(),
+          reason,
+        });
       });
     },
 
@@ -119,7 +136,12 @@ export function createLifecycleRepository(db: Database) {
           .update(environmentLifecycle)
           .set({ state: "hibernated", hibernatedAt: new Date(), reason, updatedAt: new Date() })
           .where(eq(environmentLifecycle.environmentId, env.environmentId));
-        await audit(tx, actor, "environment.hibernate", env.projectId, { tier: env.tier, reason, commit: commit.sha });
+        await audit(tx, actor, "environment.hibernate", env.projectId, {
+          tier: env.tier,
+          environment: env.environment,
+          reason,
+          commit: commit.sha,
+        });
       });
     },
 
@@ -129,7 +151,12 @@ export function createLifecycleRepository(db: Database) {
           .update(environmentLifecycle)
           .set({ state: "active", hibernatedAt: null, warnedFor: null, reason: null, lastActivityAt: new Date(), updatedAt: new Date() })
           .where(eq(environmentLifecycle.environmentId, env.environmentId));
-        await audit(tx, actor, "environment.wake", env.projectId, { tier: env.tier, commit: commit.sha, cause });
+        await audit(tx, actor, "environment.wake", env.projectId, {
+          tier: env.tier,
+          environment: env.environment,
+          commit: commit.sha,
+          cause,
+        });
       });
     },
 

@@ -1,4 +1,4 @@
-import { type Action, EnvironmentTier, formatImageRef, parseImageRef } from "@launchpad/core";
+import { type Action, environmentNameOf, formatImageRef, parseImageRef, resolveEnvironment } from "@launchpad/core";
 import type { Actor, CapacityRepository, ClusterRepository, DeployRepository, GuardrailsRepository, LifecycleRepository, Repository, Resource, SecretStoreRepository, SettingsRepository } from "@launchpad/db";
 import { credentialEnvIssues, type EnvironmentStatus, inputsFor, RenderError, type RenderContext, parseSpec, renderEnvironment, renderFleet } from "@launchpad/deploy";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -66,9 +66,11 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
 
   const run: DeployRunner = async (request, reply, params) => {
       const project = UUID.test(params.projectId) ? await repo.getProject(params.projectId) : undefined;
-      const tier = EnvironmentTier.safeParse(params.tier);
-      const env = tier.success ? project?.environments.find((e) => e.tier === tier.data) : undefined;
+      const env = project ? resolveEnvironment(project.environments, params.tier) : undefined;
+      const tier = env ? ({ success: true, data: env.tier } as const) : ({ success: false } as const);
       if (!project || !env || !tier.success) return reply.code(404).send({ error: "not_found" });
+      // The environment's name (uat, qa-eu): namespaces, GitOps paths, hosts, secrets and admitted images follow it.
+      const envName = environmentNameOf(env);
       const input = DeployInput.safeParse(params.body);
       if (!input.success) return reply.code(400).send({ error: "invalid_request", issues: input.error.issues });
       await authorize(request, "project.deploy", { type: "project", id: project.id });
@@ -82,7 +84,7 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
       }
       const cluster = env.clusterId ? await clusters.getCluster(env.clusterId) : undefined;
       if (!cluster) {
-        return reply.code(409).send({ error: "not_placed", message: `place ${env.tier} on a cluster before deploying` });
+        return reply.code(409).send({ error: "not_placed", message: `place ${envName} on a cluster before deploying` });
       }
 
       const parsed = parseSpec(input.data.spec);
@@ -104,10 +106,10 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
             env.id,
             missingInputs.map((i) => ({ name: i.name, description: i.description, ...(i.example ? { example: i.example } : {}) })),
           );
-          const where = deps.appUrl ? `${deps.appUrl.replace(/\/$/, "")}/projects/${project.id}?inputs=${tier.data}` : `the project page`;
+          const where = deps.appUrl ? `${deps.appUrl.replace(/\/$/, "")}/projects/${project.id}?inputs=${envName}` : `the project page`;
           return reply.code(409).send({
             error: "inputs_required",
-            message: `A person must set ${missingInputs.map((i) => i.name).join(", ")} for ${tier.data} before it can deploy. Ask the user to fill them in at ${where}, then deploy again.`,
+            message: `A person must set ${missingInputs.map((i) => i.name).join(", ")} for ${envName} before it can deploy. Ask the user to fill them in at ${where}, then deploy again.`,
             inputs: missingInputs,
           });
         }
@@ -127,20 +129,20 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
             projectId: project.id,
             tier: tier.data,
             ...(request.principal?.clientId ? { clientId: request.principal.clientId } : {}),
-            request: { spec: input.data.spec },
-            summary: `Deploy ${project.slug} to ${tier.data}: ${spec.services.map((s) => s.name).join(", ")}`,
+            request: { spec: input.data.spec, environment: envName },
+            summary: `Deploy ${project.slug} to ${envName}: ${spec.services.map((s) => s.name).join(", ")}`,
             ttlHours: policy.approvalTtlHours,
           });
           const link = deps.appUrl ? `${deps.appUrl.replace(/\/$/, "")}/approvals/${approval.id}` : `/approvals/${approval.id}`;
           return reply.code(202).send({
             approval: { id: approval.id, state: approval.state, expiresAt: approval.expiresAt.toISOString(), url: link },
-            message: `Deploys to ${tier.data} need a person's approval. Ask the user to review it at ${link}.${policy.separateApprover ? " Someone other than the user you act for must approve it." : ""} Check its state with get_approval; once approved, Launchpad runs the deploy itself.`,
+            message: `Deploys to ${envName} need a person's approval. Ask the user to review it at ${link}.${policy.separateApprover ? " Someone other than the user you act for must approve it." : ""} Check its state with get_approval; once approved, Launchpad runs the deploy itself.`,
           });
         }
       }
 
       // Only images the gates admitted to this tier can run in it.
-      const admitted = await deploys.admittedImages(project.id, tier.data);
+      const admitted = await deploys.admittedImages(project.id, tier.data, envName);
       const images: Record<string, string> = {};
       const missing: string[] = [];
       for (const svc of spec.services) {
@@ -157,15 +159,16 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
       if (missing.length) {
         return reply.code(409).send({
           error: "images_not_admitted",
-          message: `no image admitted to ${tier.data} for: ${missing.join(", ")}`,
+          message: `no image admitted to ${envName} for: ${missing.join(", ")}`,
           services: missing,
-          fix: `Each service's image repository needs a digest that passed the gates for ${tier.data}: build and push it, register_image the digest, check get_gate_status, then promote it to ${tier.data}. Services that share one image repository need it only once.`,
+          fix: `Each service's image repository needs a digest that passed the gates for ${envName}: build and push it, register_image the digest, check get_gate_status, then promote it to ${envName}. Services that share one image repository need it only once.`,
         });
       }
 
       const ctx: RenderContext = {
         project: project.slug,
         tier: tier.data,
+        environment: envName,
         ...(await deploys.ownership(project.teamId, project.costCenterId)),
         images,
         baseDomain: cluster.baseDomain,
@@ -173,7 +176,7 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
         ...(deps.catalogImages ? { catalogImages: await deps.catalogImages() } : {}),
         ...(deps.tlsClusterIssuer ? { tlsClusterIssuer: deps.tlsClusterIssuer } : {}),
         ...(spec.secrets.length && deps.secretStores
-          ? { secretStores: await resolvedStoresFor(deps.secretStores, project, tier.data, deps.secretsNamespace) }
+          ? { secretStores: await resolvedStoresFor(deps.secretStores, project, tier.data, deps.secretsNamespace, envName) }
           : {}),
         ...(needed.length ? { inputs: inputValues } : {}),
       };
@@ -209,7 +212,7 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
         if (outcome.fit.result !== "fits") capacityFit = outcome.fit;
       }
       const message = [
-        `Deploy ${project.slug} to ${tier.data} on ${cluster.name}`,
+        `Deploy ${project.slug} to ${envName} on ${cluster.name}`,
         "",
         `Requested by ${actor.id} through Agentic Launchpad.`,
         "",
@@ -231,6 +234,7 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
       await deps.lifecycle?.recordActive(env.id, fleet.files);
       await deploys.recordDeploy(actor, project.id, {
         tier: tier.data,
+        environment: envName,
         cluster: cluster.name,
         commit: commit.sha,
         changed: commit.changed,

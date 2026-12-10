@@ -8,7 +8,9 @@ import {
   mergeThresholds,
   RECOMMENDED_COMPANY_THRESHOLDS,
   isRuntimeGateKey,
-  previousTier,
+  ENVIRONMENT_TIERS,
+  nextEnvironment,
+  previousEnvironment,
   type RuntimeEvidence,
   runtimeEvidence,
   type ThresholdLayer,
@@ -69,18 +71,41 @@ export function createGateService(gates: GatesRepository, options: GateServiceOp
     return !!image.evidenceAt && now().getTime() - image.evidenceAt.getTime() <= options.evidenceMaxAgeMs;
   }
 
-  /** Runtime evidence from the tier below, only when a runtime threshold applies to this tier. */
+  /**
+   * Runtime evidence from the environment before this one in the project's
+   * order, only when a runtime threshold applies to this level.
+   */
   async function runtimeFor(
     image: ImageRow,
     digest: string,
     tier: EnvironmentTier,
+    environment: string,
     effective: MergeResult["effective"],
   ): Promise<RuntimeEvidence | undefined> {
-    if (!Object.keys(thresholdsForTier(effective, tier)).some(isRuntimeGateKey)) return undefined;
-    const from = previousTier(tier);
-    const status = from && options.runtimeStatus ? await options.runtimeStatus(image.projectId, from) : undefined;
-    const evidence = runtimeEvidence({ tier, digest, status });
-    if (from && !options.runtimeStatus) evidence.reason = "this server does not read cluster status";
+    if (!Object.keys(thresholdsForTier(effective, tier)).some(isRuntimeGateKey))
+      return undefined;
+    const envs = await gates.projectEnvironments(image.projectId);
+    const previous = envs.some((e) => e.name === environment)
+      ? (previousEnvironment(envs, environment) ?? null)
+      : (envs
+          .filter(
+            (e) =>
+              ENVIRONMENT_TIERS.indexOf(e.tier) <
+              ENVIRONMENT_TIERS.indexOf(tier),
+          )
+          .pop() ?? null);
+    const status =
+      previous && options.runtimeStatus
+        ? await options.runtimeStatus(image.projectId, previous.name)
+        : undefined;
+    const evidence = runtimeEvidence({
+      tier,
+      digest,
+      status,
+      previous: previous && { name: previous.name, tier: previous.tier },
+    });
+    if (previous && !options.runtimeStatus)
+      evidence.reason = "this server does not read cluster status";
     return evidence;
   }
 
@@ -88,7 +113,11 @@ export function createGateService(gates: GatesRepository, options: GateServiceOp
   async function evaluate(
     image: ImageRow,
     tier: EnvironmentTier,
-  ): Promise<{ result: GateResult; thresholds: MergeResult["effective"] } | undefined> {
+    /** The environment's name; defaults to the level's own environment. */
+    environment: string = tier,
+  ): Promise<
+    { result: GateResult; thresholds: MergeResult["effective"] } | undefined
+  > {
     const evidence = evidenceOf(image);
     if (!evidence) return undefined;
     const [{ effective }, rules, waivers, upgradePolicy] = await Promise.all([
@@ -97,7 +126,13 @@ export function createGateService(gates: GatesRepository, options: GateServiceOp
       gates.listWaivers(image.projectId),
       options.upgradePolicy?.(image.projectId),
     ]);
-    const runtime = await runtimeFor(image, evidence.digest, tier, effective);
+    const runtime = await runtimeFor(
+      image,
+      evidence.digest,
+      tier,
+      environment,
+      effective,
+    );
     const tag = parseImageRef(image.ref).tag;
     const result = evaluateGate({
       evidence,
@@ -131,14 +166,32 @@ export function createGateService(gates: GatesRepository, options: GateServiceOp
       const { evidence, warnings } = await collect(image.ref, project ? { project } : {});
       for (const warning of warnings) log(`${image.digest}: ${warning}`);
       await gates.saveEvidence(image.id, evidence, now());
-      const evaluated = (await evaluate({ ...image, evidence, evidenceAt: now() }, job.tier))!;
-      await gates.completeEvaluation(job.id, evaluated.result, evaluated.thresholds);
-      if (job.tier === "dev" && (await gates.currentTier(image.id)) === undefined) {
+      const jobEnvironment = job.environment ?? job.tier;
+      const evaluated = (await evaluate(
+        { ...image, evidence, evidenceAt: now() },
+        job.tier,
+        jobEnvironment,
+      ))!;
+      await gates.completeEvaluation(
+        job.id,
+        evaluated.result,
+        evaluated.thresholds,
+      );
+      // The project's first environment admits a new image on its own evaluation.
+      const entry = nextEnvironment(
+        await gates.projectEnvironments(image.projectId),
+      );
+      if (
+        entry &&
+        jobEnvironment === entry.name &&
+        (await gates.currentEnvironment(image.id)) === undefined
+      ) {
         await gates.recordPromotion(SYSTEM, {
           imageId: image.id,
           projectId: image.projectId,
           fromTier: null,
-          toTier: "dev",
+          toTier: entry.tier,
+          toEnvironment: entry.name,
           outcome: evaluated.result.verdict === "pass" ? "admitted" : "blocked",
           blocking: evaluated.result.blocking,
           checks: evaluated.result.checks,

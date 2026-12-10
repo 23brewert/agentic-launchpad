@@ -4,7 +4,10 @@ import {
   type AlertThresholdLayer as Layer,
   type CapacitySnapshot,
   CapacityPolicy,
+  EnvironmentRef,
   EnvironmentTier,
+  environmentNameOf,
+  resolveEnvironment,
   type FitResult,
   agentCompatibility,
   daysUntil,
@@ -115,7 +118,8 @@ const SilenceInput = z
 const PlacementCheckInput = z
   .object({
     projectId: z.uuid(),
-    tier: EnvironmentTier,
+    /** Environment name (uat) or level (stage). */
+    tier: EnvironmentRef,
     /** launchpad.yaml; without it the tier's quota is used. */
     spec: z.string().max(256 * 1024).optional(),
     cluster: z.string().min(1).max(63).optional(),
@@ -275,8 +279,11 @@ export function registerCapacityRoutes(app: FastifyInstance, deps: CapacityRoute
     const project = await repo.getProject(input.projectId);
     if (!project) return reply.code(404).send({ error: "not_found" });
     await authorize(request, "project.read", { type: "project", id: project.id });
-    const env = project.environments.find((e) => e.tier === input.tier);
-    let need = reservationFromQuota(input.tier);
+    const env = resolveEnvironment(project.environments, input.tier);
+    const levelOnly = EnvironmentTier.safeParse(input.tier);
+    if (!env && !levelOnly.success) return reply.code(404).send({ error: "not_found", message: `the project has no environment ${input.tier}` });
+    const level = env?.tier ?? (levelOnly.data as EnvironmentTier);
+    let need = reservationFromQuota(level);
     if (input.spec) {
       const parsed = parseSpec(input.spec);
       if (!parsed.ok) return reply.code(422).send({ error: "invalid_spec", issues: parsed.issues });
@@ -286,7 +293,8 @@ export function registerCapacityRoutes(app: FastifyInstance, deps: CapacityRoute
       try {
         const rendered = renderEnvironment(parsed.spec, {
           project: project.slug,
-          tier: input.tier,
+          tier: level,
+          ...(env ? { environment: environmentNameOf(env) } : {}),
           team: project.teamId,
           costCenter: project.costCenterId ?? "",
           images,

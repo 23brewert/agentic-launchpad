@@ -216,6 +216,27 @@ need nothing beyond this guide.
 
 ### Unreleased
 
+- **Redis starts in restricted namespaces.** Launchpad namespaces enforce the
+  restricted Pod Security Standard, and the Redis and Sentinel pods the
+  operator created did not meet it, so the StatefulSet never made a pod and
+  apps got "connection refused". Redis and RedisReplication now set a
+  restricted security context. Redeploy each environment that uses a `redis`
+  dependency.
+- **Configurable environments.** dev, test, stage and prod are now company
+  defaults that a platform admin can rename, extend (for example `qa`, `sit`
+  and `uat`), reorder or trim under Admin > Environments. Each project picks
+  any number of them, several on one level if it likes, and images promote
+  through them in the company's order. Migration 0017 adds nullable
+  `environments.name` and `environments.position`, `image_evaluations.environment`
+  and `promotions.from_environment` / `to_environment`, a unique index on
+  project and name, and swaps the unique index on project and level for a
+  plain one (a `DROP INDEX`, which only loosens a rule). Existing projects
+  keep all four environments, their namespaces, GitOps paths, hosts and
+  secret prefixes, so nothing changes until an admin edits the list. API
+  inputs that took a level (`dev`) also accept an environment name (`uat`);
+  project responses add `name` and `label` to each environment, image
+  responses add `currentEnvironment`, and promotions add `fromEnvironment`
+  and `toEnvironment`. See [environments.md](environments.md).
 - **Agents see the trusted signers.** The chart copies
   `worker.verifierConfig.trust` into `LAUNCHPAD_SIGNING_TRUST`, and
   `get_policy` shows it under `signing.trusted`, with how allowlist entries

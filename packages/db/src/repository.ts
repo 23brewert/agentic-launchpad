@@ -1,7 +1,11 @@
-import { ENVIRONMENT_TIERS } from "@launchpad/core";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import {
+  ENVIRONMENT_TIERS,
+  orderEnvironments,
+  type ProjectEnvironmentChoice,
+} from "@launchpad/core";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { Database } from "./client.js";
-import { auditEvents, costCenters, environments, orgUnits, projects } from "./schema.js";
+import { auditEvents, costCenters, environmentStatus, environments, orgUnits, projects } from "./schema.js";
 
 export type OrgUnit = typeof orgUnits.$inferSelect;
 export type CostCenter = typeof costCenters.$inferSelect;
@@ -30,7 +34,32 @@ function isUniqueViolation(error: unknown): boolean {
   return e.code === "23505" || e.cause?.code === "23505";
 }
 
+/** Kubernetes limits namespace names to 63 characters (RFC 1123 labels). */
+const MAX_NAMESPACE_LENGTH = 63;
+
 export function createRepository(db: Database) {
+  /**
+   * Refuses namespaces Kubernetes would reject, and namespaces another project
+   * already has. With custom environment names, `app` + `qa-x` and `app-qa` +
+   * `x` both make `app-qa-x`; two projects must never share a namespace.
+   */
+  async function checkNamespaces(namespaces: string[]): Promise<void> {
+    for (const ns of namespaces) {
+      if (ns.length > MAX_NAMESPACE_LENGTH) {
+        throw new DomainError(
+          "invalid",
+          `namespace ${ns} is ${ns.length} characters and Kubernetes allows ${MAX_NAMESPACE_LENGTH}; use a shorter project slug or environment name`,
+        );
+      }
+    }
+    const [taken] = await db
+      .select({ namespace: environments.namespace })
+      .from(environments)
+      .where(inArray(environments.namespace, namespaces))
+      .limit(1);
+    if (taken) throw new DomainError("conflict", `namespace ${taken.namespace} is already used by another project`);
+  }
+
   async function audit(
     tx: Database,
     actor: Actor,
@@ -117,18 +146,51 @@ export function createRepository(db: Database) {
       return db.select().from(costCenters).orderBy(asc(costCenters.code));
     },
 
-    /** Creates a project and its four environments in one transaction. */
+    /**
+     * Creates a project and its environments in one transaction. Without a
+     * choice the project gets dev, test, stage and prod; callers pass the
+     * company's checked choice (see chooseEnvironments).
+     */
     async createProject(
       actor: Actor,
-      input: { slug: string; name: string; teamId: string; costCenter: string; repoUrl: string },
+      input: {
+        slug: string;
+        name: string;
+        teamId: string;
+        costCenter: string;
+        repoUrl: string;
+        environments?: readonly ProjectEnvironmentChoice[];
+      },
     ): Promise<ProjectRow & { environments: EnvironmentRow[] }> {
       const [team] = await db
         .select()
         .from(orgUnits)
         .where(and(eq(orgUnits.id, input.teamId), eq(orgUnits.kind, "team")));
       if (!team) throw new DomainError("not_found", "team not found");
-      const [costCenter] = await db.select().from(costCenters).where(eq(costCenters.code, input.costCenter));
-      if (!costCenter) throw new DomainError("not_found", `cost center ${input.costCenter} not found`);
+      const [costCenter] = await db
+        .select()
+        .from(costCenters)
+        .where(eq(costCenters.code, input.costCenter));
+      if (!costCenter)
+        throw new DomainError(
+          "not_found",
+          `cost center ${input.costCenter} not found`,
+        );
+      const chosen = (
+        input.environments ??
+        ENVIRONMENT_TIERS.map((tier, position) => ({
+          name: tier,
+          tier,
+          position,
+        }))
+      ).map((env) => ({
+        ...env,
+        namespace: `${input.slug}-${env.name}`,
+      }));
+      // A taken slug is the clearer error; check it before the namespaces it implies.
+      const [existing] = await db.select({ id: projects.id }).from(projects).where(eq(projects.slug, input.slug));
+      if (existing) throw new DomainError("conflict", `project ${input.slug} already exists`);
+      await checkNamespaces(chosen.map((env) => env.namespace));
 
       try {
         return await db.transaction(async (tx) => {
@@ -144,18 +206,116 @@ export function createRepository(db: Database) {
             .returning();
           const envs = await tx
             .insert(environments)
-            .values(ENVIRONMENT_TIERS.map((tier) => ({ projectId: project!.id, tier, namespace: `${input.slug}-${tier}` })))
+            .values(
+              chosen.map((env) => ({
+                projectId: project!.id,
+                tier: env.tier,
+                name: env.name,
+                position: env.position,
+                namespace: env.namespace,
+              })),
+            )
             .returning();
           await audit(tx, actor, "project.create", "project", project!.id, {
             slug: input.slug,
             costCenter: input.costCenter,
+            environments: envs.map((e) => e.name),
           });
-          return { ...project!, environments: envs };
+          return { ...project!, environments: orderEnvironments(envs) };
         });
       } catch (error) {
         if (isUniqueViolation(error)) throw new DomainError("conflict", `project ${input.slug} already exists`);
         throw error;
       }
+    },
+
+    /** Adds a company environment to a project. It takes its place in the company's order. */
+    async addEnvironment(
+      actor: Actor,
+      projectId: string,
+      env: ProjectEnvironmentChoice,
+    ): Promise<EnvironmentRow> {
+      const [project] = await db
+        .select()
+        .from(projects)
+        .where(eq(projects.id, projectId));
+      if (!project) throw new DomainError("not_found", "project not found");
+      const existing = await db
+        .select()
+        .from(environments)
+        .where(eq(environments.projectId, projectId));
+      if (existing.some((e) => (e.name ?? e.tier) === env.name))
+        throw new DomainError(
+          "conflict",
+          `the project already has ${env.name}`,
+        );
+      const namespace = `${project.slug}-${env.name}`;
+      await checkNamespaces([namespace]);
+      try {
+        return await db.transaction(async (tx) => {
+          const [row] = await tx
+            .insert(environments)
+            .values({
+              projectId,
+              tier: env.tier,
+              name: env.name,
+              position: env.position,
+              namespace,
+            })
+            .returning();
+          await audit(tx, actor, "environment.add", "project", projectId, { name: env.name, tier: env.tier });
+          return row!;
+        });
+      } catch (error) {
+        if (isUniqueViolation(error)) throw new DomainError("conflict", `the project already has ${env.name}`);
+        throw error;
+      }
+    },
+
+    /**
+     * Removes an environment from a project. Refused while a cluster agent
+     * still reports it: tear the environment down first.
+     */
+    async removeEnvironment(actor: Actor, projectId: string, environmentId: string): Promise<void> {
+      const all = await db.select().from(environments).where(eq(environments.projectId, projectId));
+      const env = all.find((e) => e.id === environmentId);
+      if (!env) throw new DomainError("not_found", "environment not found");
+      if (all.length === 1) throw new DomainError("invalid", "a project needs at least one environment");
+      const [status] = await db.select().from(environmentStatus).where(eq(environmentStatus.environmentId, env.id));
+      if (status) {
+        throw new DomainError(
+          "conflict",
+          `${env.name ?? env.tier} is still running on ${status.clusterName}; tear it down before removing it`,
+        );
+      }
+      await db.transaction(async (tx) => {
+        await tx.delete(environments).where(eq(environments.id, env.id));
+        await audit(tx, actor, "environment.remove", "project", projectId, { name: env.name ?? env.tier, tier: env.tier });
+      });
+    },
+
+    /** Keeps every project's environments in the company's order after the list changes. */
+    async reorderEnvironments(order: readonly string[]): Promise<void> {
+      await db.transaction(async (tx) => {
+        for (const [position, name] of order.entries()) {
+          await tx
+            .update(environments)
+            .set({ position })
+            .where(
+              sql`coalesce(${environments.name}, ${environments.tier}::text) = ${name}`,
+            );
+        }
+      });
+    },
+
+    /** Which environment names projects use, on which level, and how many projects use each. */
+    async environmentUsage(): Promise<{ name: string; tier: (typeof ENVIRONMENT_TIERS)[number]; projects: number }[]> {
+      const name = sql<string>`coalesce(${environments.name}, ${environments.tier}::text)`;
+      const rows = await db
+        .select({ name, tier: environments.tier, projects: sql<number>`count(distinct ${environments.projectId})::int` })
+        .from(environments)
+        .groupBy(name, environments.tier);
+      return rows.sort((a, b) => ENVIRONMENT_TIERS.indexOf(a.tier) - ENVIRONMENT_TIERS.indexOf(b.tier) || a.name.localeCompare(b.name));
     },
 
     listProjects(only: "all" | string[] = "all"): Promise<ProjectRow[]> {
@@ -180,10 +340,11 @@ export function createRepository(db: Database) {
     async getProject(id: string): Promise<(ProjectRow & { environments: EnvironmentRow[] }) | undefined> {
       const [project] = await db.select().from(projects).where(eq(projects.id, id));
       if (!project) return undefined;
-      const envs = await db.select().from(environments).where(eq(environments.projectId, id));
-      const order = new Map(ENVIRONMENT_TIERS.map((tier, i) => [tier, i]));
-      envs.sort((a, b) => order.get(a.tier)! - order.get(b.tier)!);
-      return { ...project, environments: envs };
+      const envs = await db
+        .select()
+        .from(environments)
+        .where(eq(environments.projectId, id));
+      return { ...project, environments: orderEnvironments(envs) };
     },
 
     listAudit(resourceType?: string, resourceId?: string): Promise<AuditEvent[]> {

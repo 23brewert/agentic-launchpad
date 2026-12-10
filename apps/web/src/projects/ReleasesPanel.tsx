@@ -1,13 +1,54 @@
-import { ENVIRONMENT_TIERS, type EnvironmentTier, isWaivable, MAX_WAIVER_DAYS } from "@launchpad/core";
-import { useState } from "react";
+import {
+  ENVIRONMENT_TIERS,
+  type EnvironmentTier,
+  environmentNameOf,
+  isWaivable,
+  MAX_WAIVER_DAYS,
+  nextEnvironment,
+  sortTiers,
+} from "@launchpad/core";
+import { createContext, useContext, useState } from "react";
 import { ApiError, api, type GateCheck, type GateStatus, type ImageDetail, type ImageSummary, type WaiverRow } from "../api.js";
 import { formatDate, formatDateTime } from "../lib/model.js";
 import { Badge, describeError, EmptyState, Field, FormDialog, LoadError, Loading, type Tone, useLoad } from "../lib/ui.js";
 
-/** The tier an image moves to next, or undefined once it is in prod. */
-export function nextTierFor(current: EnvironmentTier | null): EnvironmentTier | undefined {
-  if (!current) return "dev";
-  return ENVIRONMENT_TIERS[ENVIRONMENT_TIERS.indexOf(current) + 1];
+/** A project environment as the releases panel shows it. */
+export interface ProjectEnv {
+  tier: EnvironmentTier;
+  name?: string;
+  label?: string;
+}
+
+const ALL: ProjectEnv[] = ENVIRONMENT_TIERS.map((tier) => ({ tier }));
+const Envs = createContext<ProjectEnv[]>(ALL);
+
+/** The project environment an image moves to next, or undefined once it is in the last one. */
+export function nextEnvFor(
+  current: string | null,
+  envs: ProjectEnv[] = ALL,
+): ProjectEnv | undefined {
+  return nextEnvironment(envs, current ?? undefined);
+}
+
+/** The levels the project's environments sit on, for waivers, which apply per level. */
+export function levelsOf(
+  envs: ProjectEnv[],
+): { tier: EnvironmentTier; label: string }[] {
+  return sortTiers(envs.map((e) => e.tier)).map((tier) => ({
+    tier,
+    label: envs
+      .filter((e) => e.tier === tier)
+      .map((e) => e.label ?? environmentNameOf(e))
+      .join(", "),
+  }));
+}
+
+/** What to call an environment, by name or level: its label. */
+function labelOf(envs: ProjectEnv[], name: string): string {
+  const env =
+    envs.find((e) => environmentNameOf(e) === name) ??
+    envs.find((e) => e.tier === name);
+  return env?.label ?? name;
 }
 
 /** "registry/repo@sha256:abcdef123456" shortened for tables. */
@@ -51,7 +92,8 @@ function WaiverDialog(props: {
   onDone: () => void;
 }) {
   const [checkId, setCheckId] = useState(props.initial?.checkId ?? "");
-  const [tiers, setTiers] = useState<EnvironmentTier[]>(props.initial ? [props.initial.tier] : ["dev"]);
+  const envs = useContext(Envs);
+  const [tiers, setTiers] = useState<EnvironmentTier[]>(props.initial ? [props.initial.tier] : [envs[0]?.tier ?? "dev"]);
   const [thisImage, setThisImage] = useState(!!props.initial);
   const [reason, setReason] = useState("");
   const [days, setDays] = useState(14);
@@ -82,16 +124,16 @@ function WaiverDialog(props: {
         </p>
       )}
       <fieldset className="check-group">
-        <legend>Environments</legend>
+        <legend>Levels</legend>
         <div className="row">
-          {ENVIRONMENT_TIERS.map((tier) => (
-            <label key={tier} className="check">
+          {levelsOf(envs).map(({ tier, label }) => (
+            <label key={tier} className="check" title={`${tier} level`}>
               <input
                 type="checkbox"
                 checked={tiers.includes(tier)}
                 onChange={(e) => setTiers(e.target.checked ? [...tiers, tier] : tiers.filter((t) => t !== tier))}
               />
-              {tier}
+              {label}
             </label>
           ))}
         </div>
@@ -129,8 +171,14 @@ function GateView({ gate }: { gate: GateStatus }) {
 }
 
 function ImageReview(props: { projectId: string; image: ImageSummary; onChanged: () => void; onWaive: (check: string, tier: EnvironmentTier) => void }) {
-  const next = nextTierFor(props.image.currentTier);
-  const [load, reload] = useLoad(async (): Promise<{ detail: ImageDetail; gate: GateStatus | "no_evidence" | undefined }> => {
+  const envs = useContext(Envs);
+  const current = props.image.currentEnvironment ?? props.image.currentTier;
+  const nextEnv = nextEnvFor(current, envs);
+  const next = nextEnv ? environmentNameOf(nextEnv) : undefined;
+  const [load, reload] = useLoad(async (): Promise<{
+    detail: ImageDetail;
+    gate: GateStatus | "no_evidence" | undefined;
+  }> => {
     const [detail, gate] = await Promise.all([
       api.image(props.projectId, props.image.id),
       next
@@ -141,7 +189,7 @@ function ImageReview(props: { projectId: string; image: ImageSummary; onChanged:
         : Promise.resolve(undefined),
     ]);
     return { detail, gate };
-  }, [props.image.id, props.image.currentTier]);
+  }, [props.image.id, current]);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<{ tone: "ok" | "error" | "hint"; text: string } | undefined>();
 
@@ -167,17 +215,30 @@ function ImageReview(props: { projectId: string; image: ImageSummary; onChanged:
   return (
     <div className="stack image-review">
       <ol className="tier-track" aria-label="Promotion path">
-        {ENVIRONMENT_TIERS.map((tier) => {
-          const reached = props.image.currentTier && ENVIRONMENT_TIERS.indexOf(tier) <= ENVIRONMENT_TIERS.indexOf(props.image.currentTier);
+        {envs.map((env, index) => {
+          const name = environmentNameOf(env);
+          const at = current
+            ? envs.findIndex((e) => environmentNameOf(e) === current)
+            : -1;
+          const reached = at >= 0 && index <= at;
           return (
-            <li key={tier} data-reached={reached ? "" : undefined} aria-current={tier === next ? "step" : undefined}>
-              {tier}
+            <li
+              key={name}
+              data-reached={reached ? "" : undefined}
+              aria-current={name === next ? "step" : undefined}
+            >
+              {env.label ?? name}
             </li>
           );
         })}
       </ol>
 
-      {!next && <p>This image is in prod. Nothing left to promote.</p>}
+      {!next && (
+        <p>
+          This image is in {labelOf(envs, current ?? "prod")}, the project's
+          last environment. Nothing left to promote.
+        </p>
+      )}
       {next && gate === "no_evidence" && (
         <p className="hint">
           {pending ? "Verification is running. Results appear here when it finishes." : "This image has not been verified yet."}
@@ -186,7 +247,7 @@ function ImageReview(props: { projectId: string; image: ImageSummary; onChanged:
       {next && gate && gate !== "no_evidence" && (
         <>
           <div className="row">
-            <strong>Gate for {next}</strong>
+            <strong>Gate for {labelOf(envs, next)}</strong>
             <Badge tone={gate.verdict === "pass" ? "ok" : "error"}>{gate.verdict === "pass" ? "Passes" : `${gate.blocking.length} blocking`}</Badge>
             {!gate.fresh && <Badge tone="warn">Evidence is stale</Badge>}
             {gate.evidenceAt && <span className="hint">Verified {formatDateTime(gate.evidenceAt)}</span>}
@@ -195,13 +256,18 @@ function ImageReview(props: { projectId: string; image: ImageSummary; onChanged:
           {gate.blocking.length > 0 && (
             <div className="row">
               {gate.blocking.map((id) =>
-                isWaivable(id, [next]) ? (
-                  <button key={id} type="button" className="button button-small" onClick={() => props.onWaive(id, next)}>
+                isWaivable(id, [nextEnv!.tier]) ? (
+                  <button
+                    key={id}
+                    type="button"
+                    className="button button-small"
+                    onClick={() => props.onWaive(id, nextEnv!.tier)}
+                  >
                     Request waiver for {id}
                   </button>
                 ) : (
                   <span key={id} className="hint">
-                    {id} cannot be waived for {next}.
+                    {id} cannot be waived for {nextEnv!.tier}.
                   </span>
                 ),
               )}
@@ -284,7 +350,16 @@ type Dialog =
   | { kind: "decide"; waiver: WaiverRow; verb: "approve" | "reject" | "revoke" };
 
 /** Images, their gate results and promotions, and the project's waivers. */
-export function ReleasesPanel({ projectId }: { projectId: string }) {
+export function ReleasesPanel({ projectId, environments }: { projectId: string; environments?: ProjectEnv[] }) {
+  return (
+    <Envs.Provider value={environments?.length ? environments : ALL}>
+      <Releases projectId={projectId} />
+    </Envs.Provider>
+  );
+}
+
+function Releases({ projectId }: { projectId: string }) {
+  const envs = useContext(Envs);
   const [load, reload] = useLoad(async () => {
     const [images, waivers] = await Promise.all([api.images(projectId), api.waivers(projectId)]);
     return { images: images.items, waivers: waivers.items };
@@ -310,7 +385,9 @@ export function ReleasesPanel({ projectId }: { projectId: string }) {
         <div className="section-head padded">
           <div>
             <h2 id="images-title">Images and promotions</h2>
-            <p className="hint">Each image moves dev, test, stage, prod by digest once that tier's gate passes.</p>
+            <p className="hint">
+              Each image moves {envs.map((e) => e.label ?? e.tier).join(", ")} by digest once that environment's gate passes.
+            </p>
           </div>
           <button type="button" className="button button-small button-primary" onClick={() => setDialog({ kind: "register" })}>
             Register image
@@ -338,9 +415,25 @@ export function ReleasesPanel({ projectId }: { projectId: string }) {
                     <td className="mono break" title={i.ref}>
                       {shortRef(i.ref)}
                     </td>
-                    <td>{i.currentTier ? <Badge tone="accent">{i.currentTier}</Badge> : <span className="muted">Not promoted</span>}</td>
-                    <td className="muted nowrap">{i.evidenceAt ? formatDateTime(i.evidenceAt) : "Waiting"}</td>
-                    <td className="muted nowrap" title={`Registered by ${i.registeredBy}`}>
+                    <td>
+                      {(i.currentEnvironment ?? i.currentTier) ? (
+                        <Badge tone="accent">
+                          {labelOf(
+                            envs,
+                            (i.currentEnvironment ?? i.currentTier)!,
+                          )}
+                        </Badge>
+                      ) : (
+                        <span className="muted">Not promoted</span>
+                      )}
+                    </td>
+                    <td className="muted nowrap">
+                      {i.evidenceAt ? formatDateTime(i.evidenceAt) : "Waiting"}
+                    </td>
+                    <td
+                      className="muted nowrap"
+                      title={`Registered by ${i.registeredBy}`}
+                    >
                       {formatDate(i.createdAt)}
                     </td>
                     <td className="actions">

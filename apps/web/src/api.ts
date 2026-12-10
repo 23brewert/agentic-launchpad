@@ -83,9 +83,29 @@ export interface Environment {
   id: string;
   projectId: string;
   tier: EnvironmentTier;
+  /** Company environment name, such as uat. */
+  name: string;
+  label: string;
   namespace: string;
   clusterId: string | null;
   createdAt: string;
+}
+
+export interface EnvironmentDefinition {
+  name: string;
+  label: string;
+  tier: EnvironmentTier;
+  default: boolean;
+  description?: string;
+}
+
+export interface EnvironmentCatalogView {
+  environments: EnvironmentDefinition[];
+  isDefault: boolean;
+  /** Names projects use, on which level, and how many projects. */
+  inUse: { name: string; tier: EnvironmentTier; projects: number }[];
+  updatedBy: string | null;
+  updatedAt: string | null;
 }
 
 export interface Project {
@@ -242,6 +262,9 @@ export interface InputRequest {
 }
 
 export interface EnvironmentView {
+  id?: string;
+  name?: string;
+  label?: string;
   tier: EnvironmentTier;
   namespace: string;
   cluster: { name: string; baseDomain: string } | null;
@@ -321,6 +344,8 @@ export interface ImageSummary {
   createdAt: string;
   hasEvidence: boolean;
   currentTier: EnvironmentTier | null;
+  /** Name of the environment the image was last admitted to. */
+  currentEnvironment?: string | null;
 }
 
 export interface Evaluation {
@@ -348,6 +373,8 @@ export interface Promotion {
 export interface ImageDetail {
   image: Omit<ImageSummary, "hasEvidence" | "currentTier">;
   currentTier: EnvironmentTier | null;
+  /** Name of the environment the image was last admitted to. */
+  currentEnvironment?: string | null;
   evaluations: Evaluation[];
   promotions: Promotion[];
 }
@@ -503,14 +530,22 @@ export const api = {
   projects: () => request<{ items: Project[] }>("/api/v1/projects"),
   project: (id: string) => request<ProjectDetail>(`/api/v1/projects/${id}`),
   projectAccess: (id: string) => request<{ items: RoleBinding[] }>(`/api/v1/projects/${id}/role-bindings`),
-  createProject: (input: { slug: string; name: string; teamId: string; costCenter: string; repoUrl: string }) =>
+  environmentCatalog: () => request<EnvironmentCatalogView>("/api/v1/environments"),
+  saveEnvironmentCatalog: (catalog: { environments: EnvironmentDefinition[] }) =>
+    request<{ environments: EnvironmentDefinition[] }>("/api/v1/admin/environments", { method: "PUT", body: JSON.stringify(catalog) }),
+  resetEnvironmentCatalog: () => request<void>("/api/v1/admin/environments", { method: "DELETE" }),
+  addProjectEnvironment: (projectId: string, name: string) =>
+    request<Environment>(`/api/v1/projects/${projectId}/environments`, { method: "POST", body: JSON.stringify({ name }) }),
+  removeProjectEnvironment: (projectId: string, environmentId: string) =>
+    request<void>(`/api/v1/projects/${projectId}/environments/${environmentId}`, { method: "DELETE" }),
+  createProject: (input: { slug: string; name: string; teamId: string; costCenter: string; repoUrl: string; environments?: string[] }) =>
     request<ProjectDetail>("/api/v1/projects", { method: "POST", body: JSON.stringify(input) }),
   roleBindings: () => request<{ items: RoleBinding[] }>("/api/v1/role-bindings"),
   createRoleBinding: (input: NewRoleBinding) =>
     request<RoleBinding>("/api/v1/role-bindings", { method: "POST", body: JSON.stringify(input) }),
   deleteRoleBinding: (id: string) => request<void>(`/api/v1/role-bindings/${id}`, { method: "DELETE" }),
   environments: (projectId: string) => request<{ items: EnvironmentView[] }>(`/api/v1/projects/${projectId}/environments`),
-  placeEnvironment: (projectId: string, tier: EnvironmentTier, cluster: string | null, overrideReason?: string) =>
+  placeEnvironment: (projectId: string, tier: string, cluster: string | null, overrideReason?: string) =>
     request<void>(`/api/v1/projects/${projectId}/environments/${tier}/cluster`, {
       method: "PUT",
       body: JSON.stringify({ cluster, ...(overrideReason ? { capacityOverride: { reason: overrideReason } } : {}) }),
@@ -518,13 +553,29 @@ export const api = {
   images: (projectId: string) => request<{ items: ImageSummary[] }>(`/api/v1/projects/${projectId}/images`),
   image: (projectId: string, imageId: string) => request<ImageDetail>(`/api/v1/projects/${projectId}/images/${imageId}`),
   registerImage: (projectId: string, ref: string) =>
-    request<{ image: ImageSummary }>(`/api/v1/projects/${projectId}/images`, { method: "POST", body: JSON.stringify({ ref }) }),
-  gateStatus: (projectId: string, imageId: string, tier: EnvironmentTier) =>
-    request<GateStatus>(`/api/v1/projects/${projectId}/images/${imageId}/gates/${tier}`),
-  reverify: (projectId: string, imageId: string, tier: EnvironmentTier) =>
-    request<Evaluation>(`/api/v1/projects/${projectId}/images/${imageId}/evaluations`, { method: "POST", body: JSON.stringify({ tier }) }),
-  promote: async (projectId: string, imageId: string, to: EnvironmentTier): Promise<PromoteResult> => {
-    const body = await request<{ promotion?: Promotion; status?: string; message?: string }>(`/api/v1/projects/${projectId}/promotions`, {
+    request<{ image: ImageSummary }>(`/api/v1/projects/${projectId}/images`, {
+      method: "POST",
+      body: JSON.stringify({ ref }),
+    }),
+  gateStatus: (projectId: string, imageId: string, tier: string) =>
+    request<GateStatus>(
+      `/api/v1/projects/${projectId}/images/${imageId}/gates/${tier}`,
+    ),
+  reverify: (projectId: string, imageId: string, tier: string) =>
+    request<Evaluation>(
+      `/api/v1/projects/${projectId}/images/${imageId}/evaluations`,
+      { method: "POST", body: JSON.stringify({ tier }) },
+    ),
+  promote: async (
+    projectId: string,
+    imageId: string,
+    to: string,
+  ): Promise<PromoteResult> => {
+    const body = await request<{
+      promotion?: Promotion;
+      status?: string;
+      message?: string;
+    }>(`/api/v1/projects/${projectId}/promotions`, {
       method: "POST",
       body: JSON.stringify({ imageId, to }),
     });
@@ -538,7 +589,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify(note ? { note } : {}),
     }),
-  deploy: (projectId: string, tier: EnvironmentTier, spec: string) =>
+  deploy: (projectId: string, tier: string, spec: string) =>
     request<DeployResult>(`/api/v1/projects/${projectId}/environments/${tier}/deploy`, { method: "POST", body: JSON.stringify({ spec }) }),
   clusters: () => request<{ items: Cluster[]; controlPlaneVersion?: string }>("/api/v1/clusters"),
   clusterFleet: (name: string) => request<ClusterFleet>(`/api/v1/clusters/${encodeURIComponent(name)}/fleet`),
@@ -590,9 +641,9 @@ export const api = {
   localMfa: (code: string) => request<{ ok: true }>("/auth/local/mfa", { method: "POST", body: JSON.stringify({ code }) }),
   logout: () => request<{ ok: true }>("/auth/logout", { method: "POST", body: "{}" }),
   logoutEverywhere: () => request<{ ok: true; sessions: number }>("/auth/logout-all", { method: "POST", body: "{}" }),
-  environmentInputs: (projectId: string, tier: EnvironmentTier) =>
+  environmentInputs: (projectId: string, tier: string) =>
     request<{ items: EnvironmentInput[] }>(`/api/v1/projects/${projectId}/environments/${tier}/inputs`),
-  setEnvironmentInputs: (projectId: string, tier: EnvironmentTier, values: Record<string, string | null>) =>
+  setEnvironmentInputs: (projectId: string, tier: string, values: Record<string, string | null>) =>
     request<void>(`/api/v1/projects/${projectId}/environments/${tier}/inputs`, { method: "PUT", body: JSON.stringify({ values }) }),
   approvals: (state?: ApprovalState) => request<{ items: AgentApproval[] }>(`/api/v1/agent-approvals${state ? `?state=${state}` : ""}`),
   approval: (id: string) => request<AgentApproval>(`/api/v1/agent-approvals/${id}`),
@@ -734,6 +785,8 @@ export interface LifecycleReason {
 
 export interface LifecycleEnvironment {
   tier: EnvironmentTier;
+  /** Environment name, such as uat. */
+  environment?: string;
   deployed: boolean;
   state: "active" | "warning" | "hibernated";
   hibernatedAt: string | null;
@@ -769,7 +822,7 @@ export const lifecycleApi = {
       method: "POST",
       body: JSON.stringify(note ? { note } : {}),
     }),
-  wake: (projectId: string, tier: EnvironmentTier) =>
+  wake: (projectId: string, tier: string) =>
     request<{ commit: { sha: string } }>(`/api/v1/projects/${projectId}/environments/${tier}/wake`, { method: "POST", body: "{}" }),
 };
 
@@ -818,6 +871,6 @@ export type EnvironmentConnectionsView =
     });
 
 export const connectionsApi = {
-  get: (projectId: string, tier: EnvironmentTier) =>
+  get: (projectId: string, tier: string) =>
     request<EnvironmentConnectionsView>(`/api/v1/projects/${projectId}/environments/${tier}/connections`),
 };

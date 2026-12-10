@@ -54,7 +54,14 @@ export const DEFAULT_OPERATOR_NAMESPACES: Record<CatalogKind, string> = {
 export interface RenderContext {
   /** Project slug, a DNS label. */
   project: string;
+  /** The environment's level: decides replicas, protections and the prod host. */
   tier: EnvironmentTier;
+  /**
+   * The environment's name, such as uat or qa-eu. Namespaces, GitOps paths and
+   * hosts use it, so two environments on one level never collide. Defaults to
+   * the level, which is what every environment was called before names existed.
+   */
+  environment?: string;
   /** Owning team and cost center, copied onto every object for cost and usage reports. */
   team?: string;
   costCenter?: string;
@@ -106,4 +113,11 @@ export class RenderError extends Error {
     this.name = "RenderError";
     this.code = code;
   }
+}
+
+/** The name an environment goes by in namespaces, paths and hosts. */
+export function environmentName(
+  ctx: Pick<RenderContext, "tier" | "environment">,
+): string {
+  return ctx.environment ?? ctx.tier;
 }

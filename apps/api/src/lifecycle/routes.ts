@@ -1,4 +1,4 @@
-import { type Action, EnvironmentTier, LifecyclePolicy, renewalDueAt, RenewInput } from "@launchpad/core";
+import { type Action, LifecyclePolicy, renewalDueAt, RenewInput, resolveEnvironment } from "@launchpad/core";
 import type { Actor, Repository, Resource } from "@launchpad/db";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { type LifecycleDeps, loadPolicy, renewProject, sweep, verdictFor, wake } from "./service.js";
@@ -53,6 +53,7 @@ export function registerLifecycleRoutes(app: FastifyInstance, deps: LifecycleRou
       const verdict = verdictFor(policy, env, renewal, now);
       return {
         tier: env.tier,
+        environment: env.environment,
         deployed: env.lastFiles !== null,
         state: env.state,
         hibernatedAt: env.hibernatedAt,
@@ -90,14 +91,15 @@ export function registerLifecycleRoutes(app: FastifyInstance, deps: LifecycleRou
 
   app.post<{ Params: { id: string; tier: string } }>("/api/v1/projects/:id/environments/:tier/wake", async (request, reply) => {
     const project = UUID.test(request.params.id) ? await repo.getProject(request.params.id) : undefined;
-    const tier = EnvironmentTier.safeParse(request.params.tier);
+    const found = project ? resolveEnvironment(project.environments, request.params.tier) : undefined;
+    const tier = found ? ({ success: true, data: found.tier } as const) : ({ success: false } as const);
     if (!project || !tier.success) return reply.code(404).send({ error: "not_found" });
     await authorize(request, "project.deploy", { type: "project", id: project.id });
-    const env = await deps.lifecycle.getEnvironment(project.id, tier.data);
+    const env = await deps.lifecycle.getEnvironmentById(found!.id);
     if (!env) return reply.code(404).send({ error: "not_found" });
-    if (env.state !== "hibernated") return reply.code(409).send({ error: "not_hibernated", message: `${tier.data} is not hibernated` });
+    if (env.state !== "hibernated") return reply.code(409).send({ error: "not_hibernated", message: `${env.environment} is not hibernated` });
     if (!deps.gitops) return reply.code(503).send({ error: "gitops_not_configured", message: "set LAUNCHPAD_GITOPS_REPOSITORY" });
     const commit = await wake(deps, actorOf(request), env, "woken from the portal or API");
-    return { commit, tier: tier.data };
+    return { commit, tier: tier.data, environment: env.environment };
   });
 }

@@ -63,7 +63,7 @@ export function LifecyclePanel({ projectId, onChanged }: { projectId: string; on
   const renewalSoon = renewDays !== undefined && renewDays <= data.warnDays;
   if (!flagged.length && !data.renewal.enabled && !message) return null;
 
-  async function wake(tier: EnvironmentTier) {
+  async function wake(tier: string) {
     setMessage(undefined);
     try {
       await lifecycleApi.wake(projectId, tier);
@@ -100,15 +100,15 @@ export function LifecyclePanel({ projectId, onChanged }: { projectId: string; on
           {flagged.map((env) => {
             const summary = lifecycleSummary(env)!;
             return (
-              <li key={env.tier} className="row">
-                <span className="mono strong">{env.tier}</span>
+              <li key={env.environment ?? env.tier} className="row">
+                <span className="mono strong">{env.environment ?? env.tier}</span>
                 <Badge tone={summary.tone}>{summary.label}</Badge>
                 <span className="hint">
                   {summary.detail} {env.reason ? `Reason: ${env.reason}.` : ""}
                 </span>
                 {env.state === "hibernated" && (
-                  <button type="button" className="button button-small" onClick={() => void wake(env.tier)}>
-                    Wake {env.tier}
+                  <button type="button" className="button button-small" onClick={() => void wake(env.environment ?? env.tier)}>
+                    Wake {env.environment ?? env.tier}
                   </button>
                 )}
               </li>

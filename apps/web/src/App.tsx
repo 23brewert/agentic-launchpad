@@ -1,4 +1,4 @@
-import { type Branding, DEFAULT_BRANDING, type EnvironmentTier } from "@launchpad/core";
+import { type Branding, DEFAULT_BRANDING } from "@launchpad/core";
 import { useCallback, useEffect, useState } from "react";
 import { AccessPage } from "./access/AccessPage.js";
 import { ApiError, ApiUnreachableError, api } from "./api.js";
@@ -13,6 +13,7 @@ import { OrgPage } from "./org/OrgPage.js";
 import { NewProjectPage } from "./projects/NewProjectPage.js";
 import { ProjectDetailPage } from "./projects/ProjectDetailPage.js";
 import { ProjectsPage } from "./projects/ProjectsPage.js";
+import { EnvironmentsPage } from "./settings/EnvironmentsPage.js";
 import { BrandingPage } from "./settings/BrandingPage.js";
 import { ClusterWizard } from "./settings/ClusterWizard.js";
 import { ClustersPage } from "./settings/ClustersPage.js";
@@ -90,6 +91,7 @@ const NAV: { head: string; items: NavItem[] }[] = [
   {
     head: "Admin",
     items: [
+      { path: "/admin/environments", label: "Environments", adminOnly: true },
       { path: "/admin/clusters", label: "Clusters", clusterReaders: true, prefix: true },
       { path: "/admin/alerts", label: "Capacity and alerts", clusterReaders: true },
       { path: "/admin/notifications", label: "Notifications" },
@@ -120,8 +122,8 @@ function Page({ path, session, onBrandingChanged }: { path: string; session: Por
   if (path === "/projects/new") return <NewProjectPage />;
   const project = /^\/projects\/([0-9a-f-]{36})$/i.exec(path);
   if (project) return <ProjectDetailPage key={project[1]} id={project[1]!} />;
-  const connections = /^\/projects\/([0-9a-f-]{36})\/connections\/(dev|test|stage|prod)$/i.exec(path);
-  if (connections) return <ConnectionMapPage projectId={connections[1]!} tier={connections[2] as EnvironmentTier} />;
+  const connections = /^\/projects\/([0-9a-f-]{36})\/connections\/([a-z][a-z0-9-]{0,19})$/.exec(path);
+  if (connections) return <ConnectionMapPage projectId={connections[1]!} tier={connections[2]!} />;
   if (path === "/connect") return <ConnectPage />;
   if (path === "/approve-agent") return <ApprovePage me={session.me} />;
   if (path === "/organization") return <OrgPage />;
@@ -145,6 +147,7 @@ function Page({ path, session, onBrandingChanged }: { path: string; session: Por
   if (path === "/admin/images") return <ImagesPage />;
   if (path === "/admin/secrets") return <SecretStoresPage />;
   if (path === "/admin/upgrade-policy") return <UpgradePolicyPage />;
+  if (path === "/admin/environments" && session.isPlatformAdmin) return <EnvironmentsPage />;
   if (path === "/admin/teardown" && session.isPlatformAdmin) return <TeardownPolicyPage />;
   if (path === "/admin/branding" && session.isPlatformAdmin) return <BrandingPage onBrandingChanged={onBrandingChanged} />;
   return (

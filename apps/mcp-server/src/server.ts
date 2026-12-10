@@ -1,4 +1,4 @@
-import { CreateCostCenterInput, CreateOrgUnitInput, CreateProjectInput, LAUNCHPAD_VERSION } from "@launchpad/core";
+import { CreateCostCenterInput, CreateOrgUnitInput, CreateProjectInput, EnvironmentRef, LAUNCHPAD_VERSION } from "@launchpad/core";
 import { configReference } from "@launchpad/deploy";
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -17,7 +17,8 @@ Typical flow:
 3. Find the team with list_org_units (kind "team") and a cost center with list_cost_centers.
    On a new install these may be empty: an org admin can create them with create_org_unit
    (company, then departments, then teams) and create_cost_center. Ask the user for real names first.
-4. Create the project with create_project. It gets dev, test, stage and prod environments.
+4. Create the project with create_project. It gets the company's default environments (list_company_environments shows them);
+   pass environments to choose others. Promotion moves to the next environment the project has.
 5. Make the app compliant: read get_policy, get_service_catalog and get_config_reference (every launchpad.yaml
    field, routing between services, examples), write or fix the Dockerfile and launchpad.yaml, then call
    validate_config and check_compliance with the files until it reports compliant: true. Never guess a field:
@@ -348,7 +349,7 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
     "get_project",
     {
       title: "Get project",
-      description: "Returns one project with its dev, test, stage and prod environments.",
+      description: "Returns one project with its environments: each has a name (for example uat), a label and the level it sits on (dev, test, stage or prod).",
       inputSchema: { projectId: UUID.describe("Project id from list_projects") },
       annotations: { readOnlyHint: true },
     },
@@ -360,7 +361,8 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
     {
       title: "Create project",
       description:
-        "Creates a project for an app in a team, charged to a cost center, with dev, test, stage and prod environments. " +
+        "Creates a project for an app in a team, charged to a cost center, with the company's default environments " +
+        "(see list_company_environments) or the ones named in environments, any number and several on one level if wanted. " +
         "Works for any language or runtime. Confirm the name, team and cost center with the user first.",
       inputSchema: {
         slug: CreateProjectInput.shape.slug.describe("Lowercase letters, digits and hyphens, for example orders-api"),
@@ -368,13 +370,52 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
         teamId: UUID.describe("Id of an org unit of kind team, from list_org_units"),
         costCenter: CreateProjectInput.shape.costCenter.describe("Cost center code from list_cost_centers"),
         repoUrl: CreateProjectInput.shape.repoUrl.describe("Source repository URL (GitHub, GitLab or Bitbucket). HTTPS or an SSH remote such as git@github.com:owner/repo.git; SSH is stored as HTTPS."),
+        environments: CreateProjectInput.shape.environments.describe(
+          "Optional company environment names, for example [\"dev\", \"prod\"]. Leave out for the company defaults.",
+        ),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     },
     async (input) => fromApi(await api.post("/api/v1/projects", input)),
   );
 
-  const TIER = z.enum(["dev", "test", "stage", "prod"]);
+  server.registerTool(
+    "list_company_environments",
+    {
+      title: "List company environments",
+      description:
+        "The environments the company offers projects: name, label, level (dev, test, stage or prod) and whether new " +
+        "projects get it by default. Gates, quotas, placement and protections follow the level, so uat on the stage level " +
+        "is treated like stage. The list order is the promotion order. Tools that take an environment accept its name, or its level " +
+        "when the project has only one environment on that level.",
+      annotations: { readOnlyHint: true },
+    },
+    async () => fromApi(await api.get("/api/v1/environments")),
+  );
+
+  server.registerTool(
+    "add_environment",
+    {
+      title: "Add an environment to a project",
+      description:
+        "Adds one of the company's environments (list_company_environments) to a project. It takes its place in the company's promotion order.",
+      inputSchema: {
+        projectId: UUID.describe("Project id from list_projects"),
+        name: z.string().min(1).max(20).describe("Company environment name"),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+      },
+    },
+    async ({ projectId, name }) => fromApi(await api.post(`/api/v1/projects/${projectId}/environments`, { name })),
+  );
+
+  // An environment by its project name (uat) or its level (stage).
+  const TIER = EnvironmentRef.describe(
+    "Environment name, such as uat. A level (dev, test, stage or prod) works when the project has one environment on it",
+  );
   const PROJECT = UUID.describe("Project id from list_projects");
   const IMAGE = UUID.describe("Image id from register_image or list_images");
 
@@ -597,7 +638,7 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
     {
       title: "Wake a hibernated environment",
       description: "Restores the last deployed version of an environment that auto-teardown hibernated. Its data was kept.",
-      inputSchema: { projectId: PROJECT, tier: z.enum(["dev", "test", "stage", "prod"]) },
+      inputSchema: { projectId: PROJECT, tier: TIER },
     },
     async ({ projectId, tier }) => fromApi(await api.post(`/api/v1/projects/${projectId}/environments/${tier}/wake`, {})),
   );
@@ -611,7 +652,7 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
         "component or external host with IP and DNS names), port, protocol, traffic type, flow and drop counts, and flags " +
         "such as dropped by policy or unencrypted to the internet. Use it to write egress rules in launchpad.yaml from real " +
         "traffic, or to explain a dropped connection. available is false when the cluster does not report flows.",
-      inputSchema: { projectId: PROJECT, tier: z.enum(["dev", "test", "stage", "prod"]) },
+      inputSchema: { projectId: PROJECT, tier: TIER },
       annotations: { readOnlyHint: true },
     },
     async ({ projectId, tier }) => fromApi(await api.get(`/api/v1/projects/${projectId}/environments/${tier}/connections`)),

@@ -1,6 +1,5 @@
-import { ENVIRONMENT_TIERS } from "@launchpad/core";
 import { type FormEvent, useState } from "react";
-import { api, type CostCenter, type OrgUnit } from "../api.js";
+import { api, type CostCenter, type EnvironmentDefinition, type OrgUnit } from "../api.js";
 import { slugify, unitPath, unitsManagedBy } from "../lib/model.js";
 import { Link, navigate } from "../lib/router.js";
 import { useSession } from "../lib/session.js";
@@ -10,6 +9,12 @@ import { ErrorMessage } from "../StatusMessage.js";
 interface FormData {
   units: OrgUnit[];
   costCenters: CostCenter[];
+  environments: EnvironmentDefinition[];
+}
+
+/** The company defaults, the starting choice for a new project. */
+export function defaultChoice(defs: EnvironmentDefinition[]): string[] {
+  return defs.filter((d) => d.default).map((d) => d.name);
 }
 
 /** Picks the cost center owned closest to the team: the team itself, then its department, then the company. */
@@ -39,6 +44,18 @@ function NewProjectForm({ data }: { data: FormData }) {
   const [costCenter, setCostCenter] = useState(() => (teamId ? defaultCostCenter(data.units, data.costCenters, teamId) : ""));
   const [costCenterEdited, setCostCenterEdited] = useState(false);
   const [repoUrl, setRepoUrl] = useState("");
+  const [choice, setChoice] = useState(
+    () => new Set(defaultChoice(data.environments)),
+  );
+  const chosen = data.environments
+    .filter((d) => choice.has(d.name))
+    .map((d) => d.name);
+  const toggle = (name: string, on: boolean) => {
+    const next = new Set(choice);
+    if (on) next.add(name);
+    else next.delete(name);
+    setChoice(next);
+  };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const effectiveSlug = slugEdited ? slug : slugify(name);
@@ -67,7 +84,7 @@ function NewProjectForm({ data }: { data: FormData }) {
     setBusy(true);
     setError(undefined);
     try {
-      const project = await api.createProject({ name, slug: effectiveSlug, teamId, costCenter, repoUrl });
+      const project = await api.createProject({ name, slug: effectiveSlug, teamId, costCenter, repoUrl, environments: chosen });
       navigate(`/projects/${project.id}`);
     } catch (failure) {
       setError(describeError(failure));
@@ -140,7 +157,7 @@ function NewProjectForm({ data }: { data: FormData }) {
         </Field>
         {error && <ErrorMessage title={error} />}
         <div className="row">
-          <button type="submit" className="button button-primary" disabled={busy}>
+          <button type="submit" className="button button-primary" disabled={busy || chosen.length === 0}>
             {busy ? "Creating project" : "Create project"}
           </button>
           <Link to="/projects" className="button">
@@ -149,24 +166,44 @@ function NewProjectForm({ data }: { data: FormData }) {
         </div>
       </section>
       <aside className="panel stack-tight" aria-labelledby="env-preview">
-        <h2 id="env-preview">Environments created with it</h2>
-        <p className="hint">Images promote through these in order. Each one gets its own namespace.</p>
+        <h2 id="env-preview">Environments</h2>
+        <p className="hint">
+          Images promote down this list, through the ones you pick. Each one
+          gets its own namespace. You can add or remove one later.
+        </p>
         <table className="table compact">
           <thead>
             <tr>
-              <th>Environment</th>
-              <th>Namespace</th>
+              <th scope="col">Environment</th>
+              <th scope="col">Level</th>
+              <th scope="col">Namespace</th>
             </tr>
           </thead>
           <tbody>
-            {ENVIRONMENT_TIERS.map((tier) => (
-              <tr key={tier}>
-                <td>{tier}</td>
-                <td className="mono muted">{effectiveSlug ? `${effectiveSlug}-${tier}` : `<slug>-${tier}`}</td>
-              </tr>
-            ))}
+            {data.environments.map((d) => {
+              const on = choice.has(d.name);
+              return (
+                <tr key={d.name}>
+                  <td>
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={on}
+                        onChange={(e) => toggle(d.name, e.target.checked)}
+                      />
+                      {d.label}
+                    </label>
+                  </td>
+                  <td>{d.tier}</td>
+                  <td className="mono muted">
+                    {on ? `${effectiveSlug || "<slug>"}-${d.name}` : ""}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
+        {chosen.length === 0 && <p className="error-text">Choose at least one environment.</p>}
       </aside>
     </form>
   );
@@ -174,8 +211,8 @@ function NewProjectForm({ data }: { data: FormData }) {
 
 export function NewProjectPage() {
   const [load, reload] = useLoad(async (): Promise<FormData> => {
-    const [units, costCenters] = await Promise.all([api.orgUnits(), api.costCenters()]);
-    return { units: units.items, costCenters: costCenters.items };
+    const [units, costCenters, catalog] = await Promise.all([api.orgUnits(), api.costCenters(), api.environmentCatalog()]);
+    return { units: units.items, costCenters: costCenters.items, environments: catalog.environments };
   });
   return (
     <main className="shell-main">

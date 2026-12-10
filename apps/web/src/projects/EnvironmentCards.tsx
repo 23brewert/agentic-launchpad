@@ -1,8 +1,9 @@
+import { roleAllows, type Role } from "@launchpad/core";
 import { type FormEvent, useState } from "react";
-import { ApiError, api, type Cluster, type EnvironmentRuntime, type EnvironmentView, type ProjectDetail } from "../api.js";
+import { ApiError, api, type Cluster, type EnvironmentDefinition, type EnvironmentRuntime, type EnvironmentView, type ProjectDetail } from "../api.js";
 import { formatDateTime } from "../lib/model.js";
 import { Link } from "../lib/router.js";
-import { Badge, describeError, type Tone, useLoad } from "../lib/ui.js";
+import { Badge, describeError, Field, FormDialog, type Tone, useLoad } from "../lib/ui.js";
 import { DeployDialog } from "./DeployDialog.js";
 import { type FitView, capacityApi } from "../capacity/capacity.js";
 import { useSession } from "../lib/session.js";
@@ -22,6 +23,9 @@ export function environmentBadge(env: EnvironmentView): { label: string; tone: T
 
 function fallbackViews(project: ProjectDetail): EnvironmentView[] {
   return project.environments.map((env) => ({
+    id: env.id,
+    name: env.name,
+    label: env.label,
     tier: env.tier,
     namespace: env.namespace,
     cluster: env.clusterId ? { name: env.clusterId, baseDomain: "" } : null,
@@ -36,7 +40,7 @@ function Placement(props: { project: ProjectDetail; env: EnvironmentView; cluste
   const [refused, setRefused] = useState<{ cluster: string; fit: FitView; alternatives: string[] } | undefined>();
   const [warning, setWarning] = useState<string | undefined>();
   const [reason, setReason] = useState("");
-  const id = `place-${props.env.tier}`;
+  const id = `place-${props.env.name ?? props.env.tier}`;
 
   async function place(cluster: string | null, overrideReason?: string) {
     setBusy(true);
@@ -45,14 +49,14 @@ function Placement(props: { project: ProjectDetail; env: EnvironmentView; cluste
     try {
       if (cluster && !overrideReason) {
         // Check first, so a refusal explains itself before anything changes.
-        const check = await capacityApi.checkPlacement({ projectId: props.project.id, tier: props.env.tier, cluster });
+        const check = await capacityApi.checkPlacement({ projectId: props.project.id, tier: props.env.name ?? props.env.tier, cluster });
         if (check.fit?.result === "refuse" && check.policy.placement === "refuse") {
           setRefused({ cluster, fit: check.fit, alternatives: check.alternatives ?? [] });
           return;
         }
         if (check.fit && check.fit.result !== "fits") setWarning([...check.fit.shortfalls.map((x) => x.message), ...check.fit.warnings].join(". "));
       }
-      await api.placeEnvironment(props.project.id, props.env.tier, cluster, overrideReason);
+      await api.placeEnvironment(props.project.id, props.env.name ?? props.env.tier, cluster, overrideReason);
       setRefused(undefined);
       props.onPlaced();
     } catch (failure) {
@@ -76,7 +80,7 @@ function Placement(props: { project: ProjectDetail; env: EnvironmentView; cluste
       {warning && <span className="field-hint">Placed with a warning: {warning}</span>}
       {refused && (
         <div className="field-hint error-text" role="alert">
-          {props.env.tier} does not fit on {refused.cluster}: {refused.fit.shortfalls.map((x) => x.message).join("; ")}.
+          {props.env.label ?? props.env.tier} does not fit on {refused.cluster}: {refused.fit.shortfalls.map((x) => x.message).join("; ")}.
           {refused.alternatives.length > 0 && ` It fits on ${refused.alternatives.join(", ")}.`}
           {admin && (
             <form
@@ -155,7 +159,7 @@ function RuntimeFacts(props: { tier: string; traffic: NonNullable<EnvironmentVie
 
 /** Values a person must set before this environment deploys, such as a partner account id. */
 function InputsForm(props: { projectId: string; env: EnvironmentView; onSaved: () => void }) {
-  const [load] = useLoad(() => api.environmentInputs(props.projectId, props.env.tier), [props.projectId, props.env.tier]);
+  const [load] = useLoad(() => api.environmentInputs(props.projectId, props.env.name ?? props.env.tier), [props.projectId, props.env.name, props.env.tier]);
   const [values, setValues] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
@@ -168,7 +172,7 @@ function InputsForm(props: { projectId: string; env: EnvironmentView; onSaved: (
     setBusy(true);
     setError(undefined);
     try {
-      await api.setEnvironmentInputs(props.projectId, props.env.tier, changed);
+      await api.setEnvironmentInputs(props.projectId, props.env.name ?? props.env.tier, changed);
       setValues({});
       props.onSaved();
     } catch (failure) {
@@ -181,14 +185,14 @@ function InputsForm(props: { projectId: string; env: EnvironmentView; onSaved: (
   const items = load.state === "ready" ? load.data.items : (props.env.inputsMissing ?? []).map((i) => ({ ...i, value: null, set: false, setBy: null, setAt: null }));
   return (
     <form className="env-inputs stack-tight" onSubmit={(e) => void save(e)} aria-label={`${props.env.tier} inputs`}>
-      <span className="label">Values needed before {props.env.tier} can deploy</span>
+      <span className="label">Values needed before {props.env.label ?? props.env.tier} can deploy</span>
       {items.map((i) => (
         <div className="field" key={i.name}>
-          <label htmlFor={`input-${props.env.tier}-${i.name}`}>
+          <label htmlFor={`input-${props.env.name ?? props.env.tier}-${i.name}`}>
             <span className="mono">{i.name}</span> {missing.has(i.name) && <Badge tone="warn">Not set</Badge>}
           </label>
           <input
-            id={`input-${props.env.tier}-${i.name}`}
+            id={`input-${props.env.name ?? props.env.tier}-${i.name}`}
             className="input"
             maxLength={4096}
             placeholder={i.value ?? i.example ?? ""}
@@ -231,7 +235,14 @@ function SecretsWaiting({ env }: { env: EnvironmentView }) {
   );
 }
 
-function Card(props: { project: ProjectDetail; env: EnvironmentView; clusters: Cluster[] | undefined; onPlaced: () => void }) {
+function Card(props: {
+  project: ProjectDetail;
+  env: EnvironmentView;
+  clusters: Cluster[] | undefined;
+  onPlaced: () => void;
+  /** Offered when the person may change the project and it has more than one environment. */
+  onRemove?: () => void;
+}) {
   const { env } = props;
   const [deploying, setDeploying] = useState(false);
   const badge = environmentBadge(env);
@@ -239,7 +250,10 @@ function Card(props: { project: ProjectDetail; env: EnvironmentView; clusters: C
   return (
     <div className="env-card">
       <div className="env-card-head">
-        <span className="mono env-name">{env.tier}</span>
+        <span className="env-name">
+          {env.label ?? env.tier}
+          {env.name && env.name !== env.tier && <span className="hint"> {env.tier} level</span>}
+        </span>
         <Badge tone={badge.tone}>{badge.label}</Badge>
       </div>
       <dl className="env-facts">
@@ -290,7 +304,7 @@ function Card(props: { project: ProjectDetail; env: EnvironmentView; clusters: C
             </a>
           ))}
           {env.status.connections && (
-            <Link to={`/projects/${props.project.id}/connections/${env.tier}`} className="env-url">
+            <Link to={`/projects/${props.project.id}/connections/${env.name ?? env.tier}`} className="env-url">
               Connection map: {env.status.connections.count} connections
               {env.status.connections.dropped > 0 ? `, ${env.status.connections.dropped} with drops` : ""}
             </Link>
@@ -298,17 +312,24 @@ function Card(props: { project: ProjectDetail; env: EnvironmentView; clusters: C
           <span className="hint">Reported {formatDateTime(env.status.receivedAt)}</span>
         </>
       )}
-      {env.cluster && (
-        <div>
-          <button type="button" className="button button-small" onClick={() => setDeploying(true)}>
-            Deploy {env.tier}
-          </button>
+      {(env.cluster || props.onRemove) && (
+        <div className="row">
+          {env.cluster && (
+            <button type="button" className="button button-small" onClick={() => setDeploying(true)}>
+              Deploy {env.label ?? env.tier}
+            </button>
+          )}
+          {props.onRemove && !env.status && (
+            <button type="button" className="link-button hint" onClick={props.onRemove}>
+              Remove environment
+            </button>
+          )}
         </div>
       )}
       {deploying && env.cluster && (
         <DeployDialog
           projectId={props.project.id}
-          tier={env.tier}
+          tier={env.name ?? env.tier}
           cluster={env.cluster.name}
           onClose={() => setDeploying(false)}
           onDone={() => {
@@ -321,11 +342,96 @@ function Card(props: { project: ProjectDetail; env: EnvironmentView; clusters: C
   );
 }
 
+/** Company environments on levels the project does not use yet. */
+export function addableEnvironments(
+  catalog: EnvironmentDefinition[],
+  project: Pick<ProjectDetail, "environments">,
+): EnvironmentDefinition[] {
+  const used = new Set(project.environments.map((e) => e.name));
+  return catalog.filter((d) => !used.has(d.name));
+}
+
+function AddEnvironmentDialog(props: { project: ProjectDetail; onClose: () => void; onDone: () => void }) {
+  const [load] = useLoad(() => api.environmentCatalog(), []);
+  const options = load.state === "ready" ? addableEnvironments(load.data.environments, props.project) : [];
+  const [name, setName] = useState("");
+  const picked = name || options[0]?.name || "";
+  return (
+    <FormDialog
+      title="Add environment"
+      description="Images promote through the project's environments in the company's order. The new one takes its place in that order."
+      submitLabel="Add environment"
+      onClose={props.onClose}
+      onSubmit={async () => {
+        if (!picked)
+          throw new Error(
+            "Every environment the company offers is already in this project.",
+          );
+        await api.addProjectEnvironment(props.project.id, picked);
+        props.onDone();
+      }}
+    >
+      {load.state === "ready" && options.length === 0 ? (
+        <p className="hint">
+          Every environment the company offers is already in this project.
+        </p>
+      ) : (
+        <Field label="Environment" htmlFor="add-env">
+          <select id="add-env" value={picked} onChange={(e) => setName(e.target.value)} disabled={load.state !== "ready"}>
+            {options.map((d) => (
+              <option key={d.name} value={d.name}>
+                {d.label} ({d.tier} level)
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
+    </FormDialog>
+  );
+}
+
+function RemoveEnvironmentDialog(props: { project: ProjectDetail; env: EnvironmentView; onClose: () => void; onDone: () => void }) {
+  return (
+    <FormDialog
+      title={`Remove ${props.env.label ?? props.env.tier}`}
+      description={`Removes the environment and its placement, inputs and teardown state from ${props.project.name}. Gate history is kept. Images in it stay where they are; the next promotion goes to the following environment the project has.`}
+      submitLabel="Remove environment"
+      danger
+      onClose={props.onClose}
+      onSubmit={async () => {
+        await api.removeProjectEnvironment(props.project.id, props.env.id!);
+        props.onDone();
+      }}
+    >
+      <span />
+    </FormDialog>
+  );
+}
+
 /**
- * The four environment cards. Placement is offered to people who can list
+ * The project's environment cards. Placement is offered to people who can list
  * clusters (platform admins); everyone else sees where each one runs.
  */
-export function EnvironmentCards({ project, canPlace }: { project: ProjectDetail; canPlace: boolean }) {
+export function EnvironmentCards({
+  project,
+  canPlace,
+  onChanged,
+}: {
+  project: ProjectDetail;
+  canPlace: boolean;
+  /** Called after an environment is added or removed, so the page reloads the project. */
+  onChanged?: () => void;
+}) {
+  const session = useSession();
+  const canEdit = session.isPlatformAdmin || session.bindings.some((b) => roleAllows(b.role as Role, "project.update"));
+  const [adding, setAdding] = useState(false);
+  const [removing, setRemoving] = useState<EnvironmentView | undefined>();
+  const changed = () => {
+    setAdding(false);
+    setRemoving(undefined);
+    reload();
+    onChanged?.();
+  };
   const [load, reload] = useLoad(async () => {
     const [views, clusters] = await Promise.all([
       api.environments(project.id).then(
@@ -344,21 +450,33 @@ export function EnvironmentCards({ project, canPlace }: { project: ProjectDetail
   return (
     <section className="panel stack-tight" aria-labelledby="env-title">
       <div className="section-head">
-        <h2 id="env-title">Environments</h2>
-        <span className="hint">Images promote dev, test, stage, prod with the same digest</span>
+        <div>
+          <h2 id="env-title">Environments</h2>
+          <span className="hint">
+            Images promote {project.environments.map((e) => e.label ?? e.tier).join(", ")} in that order, with the same digest
+          </span>
+        </div>
+        {canEdit && (
+          <button type="button" className="button button-small" onClick={() => setAdding(true)}>
+            Add environment
+          </button>
+        )}
       </div>
       {load.state === "error" && <p className="hint error-text">Live status could not be loaded. {describeError(load.error)}</p>}
       <div className="env-grid">
         {(load.state === "ready" ? load.data.views : fallbackViews(project)).map((env) => (
           <Card
-            key={env.tier}
+            key={env.id ?? env.name ?? env.tier}
             project={project}
             env={env}
             clusters={load.state === "ready" ? load.data.clusters : undefined}
             onPlaced={reload}
+            onRemove={canEdit && env.id && project.environments.length > 1 ? () => setRemoving(env) : undefined}
           />
         ))}
       </div>
+      {adding && <AddEnvironmentDialog project={project} onClose={() => setAdding(false)} onDone={changed} />}
+      {removing && <RemoveEnvironmentDialog project={project} env={removing} onClose={() => setRemoving(undefined)} onDone={changed} />}
     </section>
   );
 }
