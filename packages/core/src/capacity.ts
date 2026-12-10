@@ -294,6 +294,12 @@ export interface Observation {
   severity?: AlertSeverity;
   /** Known good (a ready component): never raises an alert and counts as clear, whatever the thresholds say. */
   healthy?: boolean;
+  /**
+   * A yes-or-no fact such as a version check: once healthy it resolves at
+   * the next evaluation instead of after the usual quiet period, since it
+   * cannot flap.
+   */
+  discrete?: boolean;
   message: string;
   action?: string;
 }
@@ -439,7 +445,8 @@ export function observeAgent(
       subject: "agent-version",
       metric: ALERT_METRICS.agentVersion.key,
       value: severity ? 1 : 0,
-      ...(severity ? { severity } : {}),
+      discrete: true,
+      ...(severity ? { severity } : { healthy: true }),
       message: severity
         ? `Agent ${cluster.agentVersion} is ${status} for control plane ${controlPlaneVersion ?? LAUNCHPAD_VERSION}`
         : `Agent ${cluster.agentVersion} is supported`,
@@ -492,6 +499,7 @@ export function observeComponents(
         subject: `component-version:${comp.name}`,
         metric: ALERT_METRICS.componentVersion.key,
         value: old ? 1 : 0,
+        discrete: true,
         ...(old ? {} : { healthy: true }),
         message: old
           ? `${comp.name} ${comp.version} is older than the supported minimum ${support.minVersion}`

@@ -41,37 +41,76 @@ type Answer struct {
 }
 
 // Send posts one report. Any non-2xx answer is an error.
-func (c *Client) Send(ctx context.Context, body any) (Answer, error) {
-	var answer Answer
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return answer, err
+// Do sends one authenticated request to the control plane. body may be nil.
+// The caller closes the response body.
+func (c *Client) Do(ctx context.Context, method, path string, body any, timeout time.Duration) (*http.Response, error) {
+	var reader io.Reader
+	if body != nil {
+		payload, err := json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+		reader = bytes.NewReader(payload)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(c.BaseURL, "/")+Path(c.Cluster), bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.BaseURL, "/")+path, reader)
 	if err != nil {
-		return answer, err
+		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	req.Header.Set("User-Agent", "launchpad-cluster-agent")
 	if c.Token != nil {
 		token, err := c.Token()
 		if err != nil {
-			return answer, fmt.Errorf("reading agent token: %w", err)
+			return nil, fmt.Errorf("reading agent token: %w", err)
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	httpClient := c.HTTP
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 15 * time.Second}
+		httpClient = &http.Client{}
 	}
-	resp, err := httpClient.Do(req)
+	// A per-call timeout, so a long poll can outlast the default client timeout.
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
+	resp, err := httpClient.Do(req.WithContext(callCtx))
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	resp.Body = cancelOnClose{resp.Body, cancel}
+	return resp, nil
+}
+
+type cancelOnClose struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (c cancelOnClose) Close() error {
+	err := c.ReadCloser.Close()
+	c.cancel()
+	return err
+}
+
+// CheckStatus turns a non-2xx answer into an error with the start of its body.
+func CheckStatus(resp *http.Response) error {
+	if resp.StatusCode/100 == 2 {
+		return nil
+	}
+	msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+	return fmt.Errorf("control plane answered %s: %s", resp.Status, strings.TrimSpace(string(msg)))
+}
+
+func (c *Client) Send(ctx context.Context, body any) (Answer, error) {
+	var answer Answer
+	resp, err := c.Do(ctx, http.MethodPost, Path(c.Cluster), body, 15*time.Second)
 	if err != nil {
 		return answer, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return answer, fmt.Errorf("control plane answered %s: %s", resp.Status, strings.TrimSpace(string(msg)))
+	if err := CheckStatus(resp); err != nil {
+		return answer, err
 	}
 	// Older control planes answer without the agent block; that is not an error.
 	_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&answer)

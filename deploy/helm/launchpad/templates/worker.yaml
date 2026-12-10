@@ -43,6 +43,14 @@ spec:
               value: /etc/launchpad/verifier/verifier.json
             - name: LAUNCHPAD_GATE_POLL_SECONDS
               value: {{ .Values.worker.pollSeconds | quote }}
+            {{- with .Values.worker.agentSigner.identityRegexp }}
+            - name: LAUNCHPAD_AGENT_SIGNER_IDENTITY
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.worker.agentSigner.issuer }}
+            - name: LAUNCHPAD_AGENT_SIGNER_ISSUER
+              value: {{ . | quote }}
+            {{- end }}
             {{- include "launchpad.caEnv" . | nindent 12 }}
           resources:
             {{- toYaml .Values.worker.resources | nindent 12 }}

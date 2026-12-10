@@ -1,3 +1,4 @@
+import { compareReleaseVersions } from "@launchpad/core";
 import { useState } from "react";
 import { ApiError, api, type Cluster, costApi } from "../api.js";
 import { formatDateTime } from "../lib/model.js";
@@ -151,6 +152,11 @@ export function ClustersPage() {
                               <Badge tone="warn">Upgrade the agent</Badge>
                             </div>
                           )}
+                          {admin && version && compareReleaseVersions(c.agentVersion, version) === -1 && (
+                            <div>
+                              <Link to={`/admin/clusters/${encodeURIComponent(c.name)}?tab=agent`}>Upgrade to {version}</Link>
+                            </div>
+                          )}
                           {c.agentCompatibility === "ahead" && (
                             <div>
                               <Badge tone="warn">Newer than Launchpad</Badge>
@@ -183,6 +189,15 @@ export function ClustersPage() {
                                 <Badge tone="error">{c.components.notReady} not ready</Badge>
                               ) : (
                                 <Badge tone="ok">{c.components.installed} ready</Badge>
+                              )}
+                              {c.components.missingOperators && c.components.missingOperators.length > 0 && (
+                                <div>
+                                  <Link to={`/admin/clusters/${encodeURIComponent(c.name)}?tab=components`}>
+                                    <Badge tone="warn">
+                                      {c.components.missingOperators.length} operator{c.components.missingOperators.length === 1 ? "" : "s"} missing
+                                    </Badge>
+                                  </Link>
+                                </div>
                               )}
                               {c.components.kubernetesVersion && <div className="hint mono">{c.components.kubernetesVersion}</div>}
                             </>

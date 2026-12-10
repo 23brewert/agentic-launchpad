@@ -1,6 +1,6 @@
 import { Readable } from "node:stream";
 import { type Action, AgentPolicy, resolveEnvironment } from "@launchpad/core";
-import type { Actor, AuditRepository, AuditRow, GuardrailsRepository, OAuthRepository, RbacRepository, Repository, Resource, SettingsRepository } from "@launchpad/db";
+import type { Actor, AuditRepository, AuditRow, GuardrailsRepository, OAuthRepository, RbacRepository, Repository, Resource, SettingsRepository, DeploymentRunRepository } from "@launchpad/db";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { DeployRunner } from "../deploy/routes.js";
@@ -15,6 +15,8 @@ export interface SecurityRouteDeps {
   oauthRepo: OAuthRepository;
   policy: AgentPolicySource;
   runDeploy: DeployRunner;
+  /** Ends the deployment run that waited on a rejected approval. */
+  runs?: DeploymentRunRepository;
   authorize(request: FastifyRequest, action: Action, resource: Resource): Promise<void>;
   actorOf(request: FastifyRequest): Actor;
 }
@@ -262,6 +264,10 @@ export function registerSecurityRoutes(app: FastifyInstance, deps: SecurityRoute
     if (!row) return reply.code(404).send({ error: "not_found" });
     await authorize(request, "project.deploy", { type: "project", id: row.projectId });
     const updated = await guardrails.decide(actorOf(request), row.id, "rejected", body.data.reason ?? null);
+    const waiting = await deps.runs?.byApproval(row.id);
+    if (waiting && waiting.state === "waiting_approval") {
+      await deps.runs!.finish(waiting.id, "aborted", { error: `approval rejected${body.data.reason ? `: ${body.data.reason}` : ""}`, by: actorOf(request).id });
+    }
     return approvalView(updated);
   });
 

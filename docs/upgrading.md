@@ -126,13 +126,46 @@ Helm and rolls back on its own if the smoke test fails (see
 
 ## Upgrade the cluster agents
 
-Upgrade agents after the control plane, never before. Re-apply the agent
+Upgrade agents after the control plane, never before.
+
+### From the Clusters page
+
+Open **Admin > Clusters**, pick a cluster and its **Agent** tab, and choose
+**Upgrade to** the version Launchpad runs. Then:
+
+1. The gate worker runs `cosign verify` on the agent image and refuses it
+   unless Launchpad's own release workflows signed it (set
+   `worker.agentSigner` in the chart, or `LAUNCHPAD_AGENT_SIGNER_IDENTITY` and
+   `LAUNCHPAD_AGENT_SIGNER_ISSUER`, for your own builds). It pins the digest
+   that verified.
+2. The agent picks the upgrade up, checks the digest, that the repository is
+   the one it runs from (or listed in `LAUNCHPAD_UPGRADE_REPOSITORIES`) and
+   that the version is newer, and patches its own Deployment to that digest.
+3. Kubernetes starts the new pod before stopping the old one. The tab shows
+   the upgrade as rolled out once the agent reports the new version.
+
+Launchpad only offers its own version, so an agent never runs ahead of the
+control plane, and never downgrades. Agents pull from
+`ghcr.io/23brewert/agentic-launchpad/cluster-agent` unless you set
+`clusterAgent.imageRepository` (`LAUNCHPAD_AGENT_IMAGE_REPOSITORY`) to a
+mirror; copy the signatures with the images (`cosign copy`).
+
+The agent may patch only its own Deployment, through the
+`launchpad-cluster-agent-upgrade` Role in `deploy/cluster-agent/rbac.yaml`.
+Delete that Role, or set `LAUNCHPAD_SELF_UPGRADE=off` on the agent, to upgrade
+by hand only. Upgrades are audited as `cluster.agent_upgrade`.
+
+### By hand
+
+Agents from before this feature cannot upgrade themselves. Re-apply the agent
 manifest from **Admin > Clusters** (or bump the image tag in
-`deploy/cluster-agent/agent.yaml`) on each workload cluster:
+`deploy/cluster-agent/agent.yaml`) on each workload cluster, then re-apply
+`rbac.yaml` from the same version:
 
 ```sh
 kubectl -n launchpad-system set image deployment/cluster-agent \
   agent=ghcr.io/23brewert/agentic-launchpad/cluster-agent:0.4.0
+kubectl apply -f deploy/cluster-agent/rbac.yaml
 ```
 
 ### Version compatibility
@@ -216,6 +249,49 @@ need nothing beyond this guide.
 
 ### Unreleased
 
+- **Version alerts clear on their own.** Agent version and component version
+  alerts (such as Tetragon below its supported minimum) now resolve at the next
+  evaluation after the agent reports a supported version, instead of after ten
+  quiet minutes. Components are reported every five minutes.
+
+- **Fleet tab checks the root GitRepo.** Agents on Rancher's own cluster report
+  its Fleet GitRepos, and each cluster's **Fleet** tab warns when none watches
+  the cluster's folder in the GitOps repository, or when one points at another
+  repository (such as the code repository), another folder or another branch.
+  Re-apply `deploy/cluster-agent/rbac.yaml`, which adds `list` on
+  `gitrepos.fleet.cattle.io`.
+
+- **Deploys check for operators.** Upgraded agents report the APIs their
+  cluster serves, and a deploy that needs a missing operator (CloudNativePG,
+  the Redis operator, the MinIO operator or External Secrets) is refused with
+  `operators_missing` and the install commands, instead of committing a bundle
+  that never starts. The Components tab of each cluster lists the operators.
+  Nothing to do; clusters whose agents do not report APIs yet skip the check.
+
+- **Upgrade cluster agents from the Clusters page.** A cluster's new **Agent**
+  tab upgrades its agent to the control plane's version after the gate worker
+  verifies the image signature. Upgrade each agent by hand once more to this
+  version and re-apply `deploy/cluster-agent/rbac.yaml`, which adds the
+  `launchpad-cluster-agent-upgrade` Role (patch on its own Deployment only).
+  New chart values `clusterAgent.imageRepository` and `worker.agentSigner`.
+  See [Upgrade the cluster agents](#upgrade-the-cluster-agents).
+
+- **Deployment runs.** Every deploy is now a run with steps, from validation
+  to the services being ready, on the new **Deployments** page and the project
+  page, with abort, retry and roll back. The deploy answer adds `runId`, and
+  `unchanged` plus `note` when nothing changed. New MCP tools:
+  `list_deployments`, `get_deployment`, `abort_deployment`, `retry_deployment`
+  and `rollback_deployment`. Nothing to do; deploys made before the upgrade
+  have no run. See [deploy.md](deploy.md#deployment-runs).
+
+- **Pod logs and events.** People with the new `project.logs` permission
+  (maintainers, developers, security admins) and the agents acting for them
+  can read an environment's pod logs and events: the **Logs** button on the
+  project page and the `get_logs` MCP tool. The cluster agent reads them, so
+  upgrade the agents and re-apply `deploy/cluster-agent/rbac.yaml`, which adds
+  `get` on `pods/log` and `list` on `events`. Migration 0018 adds the
+  `agent_requests` and `deployment_runs` tables. Set `LAUNCHPAD_LOGS=off` on an agent to keep a
+  cluster's logs out of Launchpad. See [logs.md](logs.md).
 - **Redis starts in restricted namespaces.** Launchpad namespaces enforce the
   restricted Pod Security Standard, and the Redis and Sentinel pods the
   operator created did not meet it, so the StatefulSet never made a pod and

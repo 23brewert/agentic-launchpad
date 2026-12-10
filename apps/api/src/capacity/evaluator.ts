@@ -204,7 +204,7 @@ export async function evaluateAlerts(deps: EvaluatorDeps, now = new Date()): Pro
       continue;
     }
     const clearSince = current.clearSince ?? now;
-    if (now.getTime() - clearSince.getTime() >= RESOLVE_AFTER_MS || !s.threshold.enabled) {
+    if (o.discrete || now.getTime() - clearSince.getTime() >= RESOLVE_AFTER_MS || !s.threshold.enabled) {
       await deps.capacity.updateAlert(current.id, { ...base, state: "resolved", resolvedAt: now, clearSince });
       if (current.notifiedAt) outbox.push({ alert: { ...current, ...base, state: "resolved" } as AlertRow, state: "resolved", teamId: s.teamId });
     } else {

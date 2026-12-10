@@ -223,7 +223,7 @@ export interface Cluster {
     pending: { total: number } | null;
     observedAt: string | null;
   } | null;
-  components?: { kubernetesVersion: string | null; distribution: string | null; installed: number; notReady: number } | null;
+  components?: { kubernetesVersion: string | null; distribution: string | null; installed: number; notReady: number; missingOperators?: string[] | null } | null;
   alerts?: { critical: number; warning: number };
   createdBy: string;
   createdAt: string;
@@ -478,6 +478,12 @@ export interface ClusterFleet {
   configured: boolean;
   target?: { clusterName: string; workspace: string; gitRepoDir: string; clientSecretName: string | null };
   rootGitRepo?: string;
+  /** Whether a GitRepo on Fleet's manager watches this cluster's folder. */
+  watch?: {
+    state: "ok" | "not_ready" | "missing" | "wrong_repo" | "wrong_path" | "wrong_branch" | "unknown";
+    message: string;
+    gitRepo?: { cluster: string; namespace: string; name: string; repo: string; branch?: string; paths?: string[]; ready: boolean };
+  };
 }
 
 export class ApiError extends Error {
@@ -873,4 +879,139 @@ export type EnvironmentConnectionsView =
 export const connectionsApi = {
   get: (projectId: string, tier: string) =>
     request<EnvironmentConnectionsView>(`/api/v1/projects/${projectId}/environments/${tier}/connections`),
+};
+
+/** One environment's pod logs and events, read through the cluster agent. */
+export interface LogLine {
+  time?: string;
+  text: string;
+}
+export interface ContainerLogs {
+  name: string;
+  ready?: boolean;
+  restarts?: number;
+  lastTermination?: string;
+  waiting?: string;
+  lines: LogLine[];
+  truncated: boolean;
+  error?: string;
+}
+export interface PodLogs {
+  name: string;
+  phase: string;
+  service?: string;
+  node?: string;
+  startedAt?: string;
+  containers: ContainerLogs[];
+}
+export interface KubeEvent {
+  type: string;
+  reason: string;
+  message: string;
+  object: string;
+  count?: number;
+  lastSeen?: string;
+}
+export interface EnvironmentLogs {
+  environment: string;
+  tier: EnvironmentTier;
+  cluster: string;
+  namespace: string;
+  pods: PodLogs[];
+  events: KubeEvent[];
+  collectedAt: string;
+}
+export interface LogsQuery {
+  service?: string;
+  tailLines?: number;
+  sinceSeconds?: number;
+  previous?: boolean;
+}
+
+export const logsApi = {
+  get: (projectId: string, environment: string, query: LogsQuery = {}) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== "") params.set(key, String(value));
+    const qs = params.size ? `?${params}` : "";
+    return request<EnvironmentLogs>(`/api/v1/projects/${projectId}/environments/${encodeURIComponent(environment)}/logs${qs}`);
+  },
+};
+
+export type DeploymentRunState = "running" | "waiting_approval" | "rolling_out" | "succeeded" | "failed" | "aborted" | "superseded";
+export interface DeploymentStep {
+  name: string;
+  state: "pending" | "running" | "done" | "failed" | "skipped";
+  startedAt?: string;
+  finishedAt?: string;
+  message?: string;
+}
+export interface DeploymentRun {
+  id: string;
+  project: { id: string; slug: string | null; name: string | null };
+  environment: string;
+  tier: EnvironmentTier;
+  cluster: string | null;
+  namespace: string | null;
+  state: DeploymentRunState;
+  kind: "deploy" | "retry" | "rollback" | string;
+  sourceRunId: string | null;
+  steps: DeploymentStep[];
+  requestedBy: string;
+  actorType: string;
+  approvalId: string | null;
+  images: Record<string, string> | null;
+  commit: { sha: string; changed: boolean | null } | null;
+  error: string | null;
+  finishedBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+  finishedAt: string | null;
+  spec?: string | null;
+}
+
+export const deploymentsApi = {
+  list: (query: { projectId?: string; environment?: string; active?: boolean; limit?: number } = {}) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
+    return request<{ items: DeploymentRun[] }>(`/api/v1/deployments${params.size ? `?${params}` : ""}`);
+  },
+  get: (id: string) => request<DeploymentRun>(`/api/v1/deployments/${id}`),
+  abort: (id: string, body: { reason?: string; rollback?: boolean }) =>
+    request<DeploymentRun & { runId?: string; message?: string }>(`/api/v1/deployments/${id}/abort`, { method: "POST", body: JSON.stringify(body) }),
+  rollback: (id: string) => request<{ runId?: string }>(`/api/v1/deployments/${id}/rollback`, { method: "POST", body: "{}" }),
+  retry: (id: string) => request<{ runId?: string }>(`/api/v1/deployments/${id}/retry`, { method: "POST", body: "{}" }),
+};
+
+export type AgentUpgradeState = "verifying" | "waiting_for_agent" | "upgrading" | "done" | "failed" | "expired";
+export interface AgentUpgrade {
+  id: string;
+  state: AgentUpgradeState;
+  version: string;
+  image: string;
+  pinned: string | null;
+  signer: string | null;
+  error: string | null;
+  running: boolean;
+  requestedBy: string;
+  createdAt: string;
+  completedAt: string | null;
+}
+export interface AgentUpgradeStatus {
+  cluster: string;
+  agentVersion: string | null;
+  controlPlaneVersion: string;
+  compatibility: "supported" | "outdated" | "ahead" | "unknown";
+  repository: string;
+  available: { version: string; image: string } | null;
+  unavailableReason: string | null;
+  manualCommand: string;
+  upgrades: AgentUpgrade[];
+}
+
+export const agentUpgradeApi = {
+  status: (cluster: string) => request<AgentUpgradeStatus>(`/api/v1/clusters/${encodeURIComponent(cluster)}/agent/upgrade`),
+  start: (cluster: string) =>
+    request<{ upgrade: AgentUpgrade }>(`/api/v1/clusters/${encodeURIComponent(cluster)}/agent/upgrade`, { method: "POST", body: "{}" }),
+  cancel: (cluster: string, id: string) =>
+    request<{ upgrade: AgentUpgrade }>(`/api/v1/clusters/${encodeURIComponent(cluster)}/agent/upgrade/${id}/cancel`, { method: "POST", body: "{}" }),
 };

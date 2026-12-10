@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 )
 
 // DefaultCADir is where the agent manifest mounts the optional launchpad-ca
@@ -28,7 +27,9 @@ func HTTPClient(caDir string) (*http.Client, []string, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	client := &http.Client{Timeout: 15 * time.Second}
+	// No client-wide timeout: each call sets its own (Client.Do), so the
+	// long poll for work can stay open longer than a status report.
+	client := &http.Client{}
 	if len(loaded) == 0 {
 		return client, nil, nil
 	}

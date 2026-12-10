@@ -8,6 +8,7 @@ import { useSession } from "../lib/session.js";
 import { LoadError, Loading, PageHeader, useLoad } from "../lib/ui.js";
 import { EnvironmentCards } from "./EnvironmentCards.js";
 import { ReleasesPanel } from "./ReleasesPanel.js";
+import { RunsTable } from "../deployments/DeploymentRuns.js";
 import { LifecyclePanel } from "../lifecycle/LifecyclePanel.js";
 import { ProjectSpendPanel } from "../spend/ProjectSpendPanel.js";
 import { UpgradePolicyPanel } from "./UpgradePolicyPanel.js";
@@ -126,6 +127,17 @@ export function ProjectDetailPage({ id }: { id: string }) {
       <LifecyclePanel projectId={project.id} onChanged={reload} />
 
       <EnvironmentCards project={project} canPlace={session.isPlatformAdmin} onChanged={reload} />
+
+      <section className="panel flush" aria-labelledby="runs-title">
+        <div className="section-head padded">
+          <div>
+            <h2 id="runs-title">Deployments</h2>
+            <p className="hint">The latest deploys of this project with their steps. Abort, retry or roll back from here.</p>
+          </div>
+          <Link to="/deployments">All deployments</Link>
+        </div>
+        <RunsTable projectId={project.id} limit={10} emptyText="Nothing has been deployed from this project yet." />
+      </section>
 
       <ReleasesPanel projectId={project.id} environments={project.environments} />
 

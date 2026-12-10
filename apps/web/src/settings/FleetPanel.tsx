@@ -110,6 +110,13 @@ export function FleetPanel({ cluster }: { cluster: string }) {
       </form>
       <aside className="panel stack-tight">
         <h2>Root GitRepo</h2>
+        {data?.watch && data.watch.state !== "unknown" && (
+          <p className={data.watch.state === "ok" ? "ok-text" : "fleet-warning"} role="status">
+            {data.watch.state === "ok" ? "Fleet is watching. " : ""}
+            {data.watch.message}
+          </p>
+        )}
+        {data?.watch?.state === "unknown" && <p className="hint">{data.watch.message}</p>}
         {data?.configured && data.rootGitRepo && data.target ? (
           <>
             <p className="hint">

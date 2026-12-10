@@ -1,7 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
-import { connect, createClusterRepository, createGatesRepository, createRepository, createUpgradePolicyRepository } from "@launchpad/db";
-import { collectEvidence, VerifierConfig } from "@launchpad/verifier";
+import { connect, createAgentRequestRepository, createClusterRepository, createGatesRepository, createRepository, createUpgradePolicyRepository } from "@launchpad/db";
+import { collectEvidence, execFileRunner, VerifierConfig } from "@launchpad/verifier";
+import { DEFAULT_AGENT_SIGNER_IDENTITY, DEFAULT_AGENT_SIGNER_ISSUER } from "./agent-upgrade-routes.js";
+import { verifyNextAgentUpgrade } from "./agent-upgrade-verify.js";
 import { runtimeStatusSource } from "./gates/runtime.js";
 import { createGateService } from "./gates/service.js";
 import { effectiveUpgradePolicy } from "./upgrade-policy-routes.js";
@@ -9,7 +11,8 @@ import { effectiveUpgradePolicy } from "./upgrade-policy-routes.js";
 /**
  * The gate worker: drains queued image evaluations. It runs cosign, syft and
  * trivy or grype, so it ships in its own image (apps/api/worker.Dockerfile)
- * and scales out by running more replicas; the queue uses SKIP LOCKED.
+ * and scales out by running more replicas; the queue uses SKIP LOCKED. It
+ * also checks the signature of cluster agent upgrades before agents see them.
  */
 function required(name: string): string {
   const value = process.env[name];
@@ -28,6 +31,12 @@ const service = createGateService(createGatesRepository(db), {
   upgradePolicy: async (projectId) => (await effectiveUpgradePolicy(upgradePolicies, projectId)).policy,
 });
 
+const agentRequests = createAgentRequestRepository(db);
+const agentSigner = {
+  identityRegexp: env.LAUNCHPAD_AGENT_SIGNER_IDENTITY ?? DEFAULT_AGENT_SIGNER_IDENTITY,
+  issuer: env.LAUNCHPAD_AGENT_SIGNER_ISSUER ?? DEFAULT_AGENT_SIGNER_ISSUER,
+};
+
 let stopping = false;
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => {
@@ -42,6 +51,12 @@ while (!stopping) {
     log(`worker error: ${(error as Error).message}`);
     return false;
   });
-  if (!worked) await sleep(pollMs);
+  const upgraded = await verifyNextAgentUpgrade(agentRequests, execFileRunner, { cosign: config.tools.cosign, signer: agentSigner, timeoutMs: config.timeouts.verifyMs, ...(config.env ? { env: config.env } : {}) }, log).catch(
+    (error: unknown) => {
+      log(`agent upgrade check error: ${(error as Error).message}`);
+      return false;
+    },
+  );
+  if (!worked && !upgraded) await sleep(pollMs);
 }
 await close();

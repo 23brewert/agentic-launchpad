@@ -4,6 +4,7 @@ import { ApiError, api, type Cluster, type EnvironmentDefinition, type Environme
 import { formatDateTime } from "../lib/model.js";
 import { Link } from "../lib/router.js";
 import { Badge, describeError, Field, FormDialog, type Tone, useLoad } from "../lib/ui.js";
+import { LogsDialog } from "./LogsDialog.js";
 import { DeployDialog } from "./DeployDialog.js";
 import { type FitView, capacityApi } from "../capacity/capacity.js";
 import { useSession } from "../lib/session.js";
@@ -242,9 +243,11 @@ function Card(props: {
   onPlaced: () => void;
   /** Offered when the person may change the project and it has more than one environment. */
   onRemove?: () => void;
+  canReadLogs?: boolean;
 }) {
   const { env } = props;
   const [deploying, setDeploying] = useState(false);
+  const [readingLogs, setReadingLogs] = useState(false);
   const badge = environmentBadge(env);
   const urls = Object.entries(env.status?.urls ?? {});
   return (
@@ -319,12 +322,26 @@ function Card(props: {
               Deploy {env.label ?? env.tier}
             </button>
           )}
+          {env.cluster && props.canReadLogs && (
+            <button type="button" className="button button-small" onClick={() => setReadingLogs(true)}>
+              Logs
+            </button>
+          )}
           {props.onRemove && !env.status && (
             <button type="button" className="link-button hint" onClick={props.onRemove}>
               Remove environment
             </button>
           )}
         </div>
+      )}
+      {readingLogs && (
+        <LogsDialog
+          projectId={props.project.id}
+          environment={env.name ?? env.tier}
+          label={env.label ?? env.tier}
+          sources={[...(env.status?.services ?? []).map((s) => s.name), ...(env.status?.dependencies ?? []).map((d) => d.name)]}
+          onClose={() => setReadingLogs(false)}
+        />
       )}
       {deploying && env.cluster && (
         <DeployDialog
@@ -424,6 +441,7 @@ export function EnvironmentCards({
 }) {
   const session = useSession();
   const canEdit = session.isPlatformAdmin || session.bindings.some((b) => roleAllows(b.role as Role, "project.update"));
+  const canReadLogs = session.isPlatformAdmin || session.bindings.some((b) => roleAllows(b.role as Role, "project.logs"));
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<EnvironmentView | undefined>();
   const changed = () => {
@@ -472,6 +490,7 @@ export function EnvironmentCards({
             clusters={load.state === "ready" ? load.data.clusters : undefined}
             onPlaced={reload}
             onRemove={canEdit && env.id && project.environments.length > 1 ? () => setRemoving(env) : undefined}
+            canReadLogs={canReadLogs}
           />
         ))}
       </div>

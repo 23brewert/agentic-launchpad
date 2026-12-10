@@ -129,6 +129,14 @@ it. Changing a cluster's Fleet settings also takes effect on each environment's
 next deploy. The Fleet tab shows the root GitRepo to apply, with the right
 folder, workspace and credentials secret.
 
+The Fleet tab also checks it is applied. A cluster agent on Rancher's own
+cluster reports the GitRepos there, and the tab warns when none watches the
+cluster's folder in the GitOps repository, when one watches it in another
+repository (a common slip is the agentic-launchpad code repository), another
+folder or another branch, or when the GitRepo is not ready. For a central
+Rancher, run an agent on Rancher's cluster too so the check has something to
+read.
+
 ## Cluster agent
 
 `agents/cluster-agent` runs in each managed cluster (manifests in
@@ -223,8 +231,48 @@ cluster, and the latest status (phase, URLs, services, dependencies, and
    repository. Re-deploying unchanged config makes no commit. Fleet applies it.
 
 The answer lists the commit, namespace, pinned images, public URLs and the
-secrets the cluster agent will generate. Every deploy is audited as
-`environment.deploy`.
+secrets the cluster agent will generate, plus `runId`. When nothing changed
+since the last deploy it also has `unchanged: true` and a `note`: no commit was
+made, so check the cluster's Fleet tab or `get_deployment` instead of waiting
+for a rollout. Every deploy is audited as `environment.deploy`.
+
+### Deployment runs
+
+Each deploy is a run you can follow, with these steps:
+
+| Step | Done when |
+| --- | --- |
+| `validate` | launchpad.yaml parses and passes the rules. |
+| `inputs` | Required environment inputs are set. |
+| `approval` | A second person approved it, or none was needed (skipped). |
+| `images` | Every service has an image its gates admitted. |
+| `render` | Manifests rendered for the cluster. |
+| `capacity` | The placement check passed. |
+| `commit` | The bundle is committed to the GitOps repository. |
+| `sync` | The cluster agent reports the new image digests applied. |
+| `rollout` | Every service reports ready. |
+
+A run is `running`, `waiting_approval`, `rolling_out`, `succeeded`, `failed`,
+`aborted` or `superseded` (a newer deploy of the same environment replaced it).
+The cluster agent's reports move `sync` and `rollout` on; a rollout that is not
+ready after 15 minutes fails with the services that never came up.
+
+**Deployments** in the portal shows the queue across every project you can
+read, and the project page shows its own runs. With `project.deploy` you can:
+
+- **Abort** a run waiting for approval (the approval is rejected) or rolling
+  out. Aborting a rollout redeploys the environment's last successful run,
+  unless you untick that.
+- **Retry** a failed, aborted or replaced run with the same launchpad.yaml.
+- **Roll back** to any successful run: it redeploys that launchpad.yaml with
+  the exact image digests it used.
+
+API: `GET /api/v1/deployments` (`projectId`, `environment`, `active`,
+`limit`), `GET /api/v1/deployments/:id`, and `POST .../abort`
+(`{reason, rollback}`), `.../retry` and `.../rollback`. MCP tools:
+`list_deployments`, `get_deployment`, `abort_deployment`, `retry_deployment`
+and `rollback_deployment`. Aborts, retries and rollbacks are audited as
+`deployment.abort`, `deployment.retry` and `deployment.rollback`.
 
 | Variable | Meaning |
 | --- | --- |
@@ -244,6 +292,14 @@ the MinIO operator, an ingress controller, cert-manager if you want TLS, and the
 External Secrets Operator if projects read from a secret store.
 The operator namespaces default to `cnpg-system`, `redis-operator` and
 `minio-operator` and can be changed in the render context.
+
+The cluster agent reports which APIs the cluster serves. A deploy whose
+manifests need an API the cluster lacks (for example a `redis` dependency
+without the Redis operator) is refused with `operators_missing`, the operator's
+name and its Helm install commands, before anything is committed. The
+cluster's **Components** tab lists each catalog operator as installed or not,
+and the Clusters list counts the missing ones. Agents older than this check
+report no APIs, and deploys to their clusters skip it.
 
 ## Try it
 

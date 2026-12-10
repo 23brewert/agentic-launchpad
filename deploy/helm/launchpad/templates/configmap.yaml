@@ -22,6 +22,9 @@ data:
   LAUNCHPAD_COST_COLLECT_MINUTES: {{ .Values.costs.collectMinutes | quote }}
   LAUNCHPAD_COST_CURRENCY: {{ .Values.costs.currency | quote }}
   LAUNCHPAD_COST_SHARE_IDLE: {{ .Values.costs.shareIdle | quote }}
+  {{- with .Values.clusterAgent.imageRepository }}
+  LAUNCHPAD_AGENT_IMAGE_REPOSITORY: {{ . | quote }}
+  {{- end }}
   {{- with .Values.api.trustProxy }}
   LAUNCHPAD_TRUST_PROXY: {{ . | quote }}
   {{- end }}

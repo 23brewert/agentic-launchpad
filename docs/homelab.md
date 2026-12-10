@@ -165,6 +165,12 @@ on `main` (a README is enough). Launchpad writes to it; Fleet reads it.
   kubectl apply -f root-gitrepo.yaml
   ```
 
+  `spec.repo` is the **GitOps (deployments) repository** Launchpad commits to,
+  the one in `gitops.repository`, not the agentic-launchpad code repository
+  and not your app's repository. Fleet finds nothing to apply in any other
+  repository, so deploys "succeed" and nothing runs. The cluster's **Fleet**
+  tab in Launchpad warns when no GitRepo watches the right repository and path.
+
 Rancher registers its own cluster in Fleet as `local` in `fleet-local`, and
 downstream clusters in `fleet-default`. If your apps run on a downstream
 cluster instead, put the Secret and root GitRepo in `fleet-default` and leave

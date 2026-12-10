@@ -516,7 +516,10 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
         "environment, pinned by digest; the rendered manifests are committed to the GitOps repository and Fleet " +
         "applies them. Promote an image to the environment first. Confirm with the user before deploying stage or prod. " +
         "Deploys to tiers in the agent policy (prod by default) are held for a person's approval: the answer then holds an " +
-        "approval id and link instead of a commit. Refused with inputs_required when a person must first set values the spec declares under inputs.",
+        "approval id and link instead of a commit. Refused with inputs_required when a person must first set values the spec declares under inputs, " +
+        "and with operators_missing (plus Helm install commands for a cluster admin) when the cluster lacks an operator a dependency needs. " +
+        "The answer has a runId: follow it with get_deployment until the rollout succeeds or fails. unchanged true means Git " +
+        "already had these files, so Fleet has nothing new to apply.",
       inputSchema: {
         projectId: PROJECT,
         tier: TIER,
@@ -656,6 +659,111 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
       annotations: { readOnlyHint: true },
     },
     async ({ projectId, tier }) => fromApi(await api.get(`/api/v1/projects/${projectId}/environments/${tier}/connections`)),
+  );
+
+  server.registerTool(
+    "get_logs",
+    {
+      title: "Get pod logs and events",
+      description:
+        "Reads recent log lines and Kubernetes events for one environment, through the cluster agent, to troubleshoot a " +
+        "deploy: why a pod crashes, cannot reach a dependency or is not ready. Each pod lists its containers with restarts, " +
+        "the last termination reason (OOMKilled, Error) and waiting reason (CrashLoopBackOff, ImagePullBackOff). Leave out " +
+        "service to see every pod in the namespace, dependencies such as redis included. previous reads what a crashed " +
+        "container printed before it restarted. To follow logs, call again with sinceSeconds. Logs can hold secrets the app " +
+        "printed: do not repeat values that look like credentials. Every read is audited.",
+      inputSchema: {
+        projectId: PROJECT,
+        tier: TIER,
+        service: z.string().min(1).max(63).optional().describe("A service from launchpad.yaml, or a dependency name such as redis"),
+        pod: z.string().min(1).max(253).optional().describe("One pod by name"),
+        tailLines: z.number().int().min(1).max(2000).optional().describe("Lines per container, default 200"),
+        sinceSeconds: z.number().int().min(1).max(604800).optional().describe("Only lines newer than this"),
+        previous: z.boolean().optional().describe("Logs of the previous container instance"),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ projectId, tier, ...query }) => {
+      const params = new URLSearchParams();
+      for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
+      const qs = params.size ? `?${params}` : "";
+      return fromApi(await api.get(`/api/v1/projects/${projectId}/environments/${encodeURIComponent(tier)}/logs${qs}`));
+    },
+  );
+
+  const RUN = z.uuid().describe("Deployment run id, from deploy (runId) or list_deployments");
+  server.registerTool(
+    "list_deployments",
+    {
+      title: "List deployments",
+      description:
+        "Deployment runs, newest first: who asked, the environment and cluster, the state (running, waiting_approval, " +
+        "rolling_out, succeeded, failed, aborted, superseded) and each step (validate, inputs, approval, images, render, " +
+        "capacity, commit, sync, rollout) with times and messages. Leave out projectId for every project you can read; " +
+        "active only lists runs still in progress.",
+      inputSchema: {
+        projectId: PROJECT.optional(),
+        environment: z.string().min(1).max(20).optional().describe("Environment name, with projectId"),
+        active: z.boolean().optional(),
+        limit: z.number().int().min(1).max(500).optional(),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async (query) => {
+      const params = new URLSearchParams();
+      for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
+      return fromApi(await api.get(`/api/v1/deployments${params.size ? `?${params}` : ""}`));
+    },
+  );
+
+  server.registerTool(
+    "get_deployment",
+    {
+      title: "Get a deployment run",
+      description:
+        "One deployment run with its steps. After deploy, poll it until state is succeeded or failed: sync waits for Fleet " +
+        "to apply the commit, rollout for every service to run its image and be ready. A rollout that fails names the " +
+        "failing services; read get_logs for why.",
+      inputSchema: { runId: RUN },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ runId }) => fromApi(await api.get(`/api/v1/deployments/${runId}`)),
+  );
+
+  server.registerTool(
+    "abort_deployment",
+    {
+      title: "Abort a deployment",
+      description:
+        "Stops a run that waits for approval (the request is withdrawn) or is rolling out. A rollout is rolled back to the " +
+        "environment's last successful run unless rollback is false. Confirm with the user first.",
+      inputSchema: { runId: RUN, reason: z.string().max(500).optional(), rollback: z.boolean().optional() },
+      annotations: { destructiveHint: true },
+    },
+    async ({ runId, ...body }) => fromApi(await api.post(`/api/v1/deployments/${runId}/abort`, body)),
+  );
+
+  server.registerTool(
+    "rollback_deployment",
+    {
+      title: "Roll back to a deployment",
+      description:
+        "Deploys exactly what a successful run deployed: its launchpad.yaml and the images it pinned, which must still be " +
+        "admitted to the environment. Confirm with the user first; prod may need a person's approval.",
+      inputSchema: { runId: RUN.describe("A run that succeeded, to go back to") },
+      annotations: { destructiveHint: true },
+    },
+    async ({ runId }) => fromApi(await api.post(`/api/v1/deployments/${runId}/rollback`, {})),
+  );
+
+  server.registerTool(
+    "retry_deployment",
+    {
+      title: "Retry a deployment",
+      description: "Runs a failed, aborted or superseded deploy again with the same launchpad.yaml and images.",
+      inputSchema: { runId: RUN },
+    },
+    async ({ runId }) => fromApi(await api.post(`/api/v1/deployments/${runId}/retry`, {})),
   );
 
   server.registerTool(

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { CopyButton } from "../connect/CopyButton.js";
 import { formatDateTime } from "../lib/model.js";
 import { Link } from "../lib/router.js";
 import { Badge, EmptyState, LoadError, Loading, PageHeader, useLoad } from "../lib/ui.js";
@@ -7,6 +8,7 @@ import {
   type CapacityView,
   type ClusterCapacityDetail,
   type ComponentsView,
+  type OperatorStatus,
   capacityApi,
   formatAmount,
   formatBytes,
@@ -15,6 +17,7 @@ import {
 } from "./capacity.js";
 import { TrendChart } from "./TrendChart.js";
 import { FleetPanel } from "../settings/FleetPanel.js";
+import { AgentPanel } from "../settings/AgentPanel.js";
 import { PercentBadge, UsageMeter } from "./UsageMeter.js";
 
 const TABS = [
@@ -25,6 +28,7 @@ const TABS = [
   ["components", "Components"],
   ["alerts", "Alerts"],
   ["fleet", "Fleet"],
+  ["agent", "Agent"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -312,40 +316,79 @@ function Trends({ cluster }: { cluster: string }) {
   );
 }
 
-function Components({ comps }: { comps: ComponentsView | null }) {
+function Operators({ operators }: { operators: OperatorStatus[] | null | undefined }) {
+  if (!operators) return null;
+  const missing = operators.filter((o) => !o.installed);
+  return (
+    <section className={`panel stack-tight${missing.length ? " panel-attention" : ""}`} aria-labelledby="operators-title">
+      <h2 id="operators-title">Operators for the service catalog</h2>
+      <p className="hint">
+        Deploys that need a missing operator are refused with these commands, so nothing is committed that cannot start.
+        {missing.length ? "" : " Every catalog operator is installed."}
+      </p>
+      <ul className="plain-list operator-list">
+        {operators.map((o) => (
+          <li key={o.apiVersion}>
+            <div className="section-head">
+              <span>
+                <strong>{o.name}</strong> <span className="hint">for {o.usedFor}</span>
+                <div className="hint mono">{o.apiVersion}</div>
+              </span>
+              {o.installed ? <Badge tone="ok">Installed</Badge> : <Badge tone="warn">Not installed</Badge>}
+            </div>
+            {!o.installed && (
+              <figure className="code-block">
+                <figcaption>
+                  <span>Install with Helm</span>
+                  <CopyButton text={o.install} />
+                </figcaption>
+                <pre className="mono">{o.install}</pre>
+              </figure>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function Components({ comps, operators }: { comps: ComponentsView | null; operators?: OperatorStatus[] | null | undefined }) {
   if (!comps) return <EmptyState title="No component report yet">Agents from this release report platform components.</EmptyState>;
   return (
-    <section className="panel flush">
-      <p className="hint" style={{ padding: "var(--lp-space-3) var(--lp-space-4) 0" }}>
-        Kubernetes <span className="mono">{comps.kubernetesVersion}</span>
-        {comps.distribution && ` on ${comps.distribution}`}, reported {formatDateTime(comps.observedAt)}.
-      </p>
-      <div className="table-scroll">
-        <table className="table">
-          <thead>
-            <tr>
-              <th>Component</th>
-              <th>State</th>
-              <th>Version</th>
-              <th>Details</th>
-            </tr>
-          </thead>
-          <tbody>
-            {comps.components.map((c) => (
-              <tr key={c.name}>
-                <td>
-                  <span className="mono strong">{c.name}</span>
-                  {c.namespace && <div className="hint mono">{c.namespace}</div>}
-                </td>
-                <td>{!c.installed ? <Badge tone="neutral">Not installed</Badge> : c.ready ? <Badge tone="ok">Ready</Badge> : <Badge tone="error">Not ready</Badge>}</td>
-                <td className="mono">{c.version ?? <span className="muted">n/a</span>}</td>
-                <td className="hint">{c.message ?? ""}</td>
+    <div className="stack">
+      <Operators operators={operators} />
+      <section className="panel flush">
+        <p className="hint" style={{ padding: "var(--lp-space-3) var(--lp-space-4) 0" }}>
+          Kubernetes <span className="mono">{comps.kubernetesVersion}</span>
+          {comps.distribution && ` on ${comps.distribution}`}, reported {formatDateTime(comps.observedAt)}.
+        </p>
+        <div className="table-scroll">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Component</th>
+                <th>State</th>
+                <th>Version</th>
+                <th>Details</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
+            </thead>
+            <tbody>
+              {comps.components.map((c) => (
+                <tr key={c.name}>
+                  <td>
+                    <span className="mono strong">{c.name}</span>
+                    {c.namespace && <div className="hint mono">{c.namespace}</div>}
+                  </td>
+                  <td>{!c.installed ? <Badge tone="neutral">Not installed</Badge> : c.ready ? <Badge tone="ok">Ready</Badge> : <Badge tone="error">Not ready</Badge>}</td>
+                  <td className="mono">{c.version ?? <span className="muted">n/a</span>}</td>
+                  <td className="hint">{c.message ?? ""}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
   );
 }
 
@@ -371,7 +414,11 @@ export function ClusterDetailPage({ name }: { name: string }) {
           load.state === "ready" && (
             <>
               {load.data.agent.silent && <Badge tone="warn">Agent silent: data may be stale</Badge>}{" "}
-              {load.data.agent.compatibility === "outdated" && <Badge tone="warn">Upgrade the agent</Badge>}
+              {load.data.agent.compatibility === "outdated" && (
+                <button type="button" className="button button-small" onClick={() => setTab("agent")}>
+                  Upgrade the agent
+                </button>
+              )}
             </>
           )
         }
@@ -390,7 +437,8 @@ export function ClusterDetailPage({ name }: { name: string }) {
         <div role="tabpanel">
           {tab === "trends" && <Trends cluster={name} />}
           {tab === "fleet" && <FleetPanel cluster={name} />}
-          {tab === "components" && <Components comps={load.data.components} />}
+          {tab === "agent" && <AgentPanel cluster={name} onChanged={reload} />}
+          {tab === "components" && <Components comps={load.data.components} operators={load.data.operators} />}
           {tab === "alerts" &&
             (load.data.openAlerts.length ? <AlertTable items={load.data.openAlerts} onChanged={reload} /> : <EmptyState title="No open alerts on this cluster" />)}
           {(tab === "overview" || tab === "pools" || tab === "storage") &&

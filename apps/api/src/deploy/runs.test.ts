@@ -1,0 +1,189 @@
+import { createGatesRepository } from "@launchpad/db";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createTestApp, signInAsAdmin, signInAsOidcUser, type TestApp } from "../test-utils.js";
+import { MemoryGitOpsWriter } from "./gitops.js";
+
+const D1 = "sha256:" + "1".repeat(64);
+const D2 = "sha256:" + "2".repeat(64);
+const SPEC = `
+apiVersion: launchpad/v1alpha1
+kind: App
+metadata: { name: shop }
+services:
+  - name: api
+    image: ghcr.io/example/shop-api
+    port: 8080
+`;
+
+let t: TestApp;
+let cookie: string;
+let projectId: string;
+let agent: Record<string, string>;
+
+async function call(method: "GET" | "POST" | "PUT", url: string, payload?: object, headers: Record<string, string> = { cookie }) {
+  const res = await t.app.inject({ method, url, ...(payload ? { payload } : {}), headers });
+  return { status: res.statusCode, body: res.body ? res.json() : undefined };
+}
+
+async function admit(digest: string, version: string) {
+  const gates = createGatesRepository(t.conn.db);
+  const actor = { type: "system" as const, id: "test" };
+  const { image } = await gates.registerImage(actor, { projectId, ref: `ghcr.io/example/shop-api:${version}`, digest });
+  await gates.recordPromotion(actor, { imageId: image.id, projectId, fromTier: null, toTier: "dev", outcome: "admitted", blocking: [], checks: [] });
+}
+
+/** What the cluster agent reports for shop-dev. */
+async function report(digest: string, ready: boolean, failed = false) {
+  const res = await call(
+    "POST",
+    "/api/v1/clusters/rke2-dev/status",
+    {
+      cluster: "rke2-dev",
+      agentVersion: "0.1.0",
+      observedAt: new Date().toISOString(),
+      environments: [
+        {
+          namespace: "shop-dev",
+          project: "shop",
+          tier: "dev",
+          phase: ready ? "ready" : "progressing",
+          urls: {},
+          services: [
+            {
+              name: "api",
+              image: `ghcr.io/example/shop-api@${digest}`,
+              desiredReplicas: 1,
+              readyReplicas: ready ? 1 : 0,
+              ready,
+              failed,
+              ...(failed ? { message: "CrashLoopBackOff" } : {}),
+            },
+          ],
+          dependencies: [],
+        },
+      ],
+    },
+    agent,
+  );
+  expect(res.status).toBe(202);
+}
+
+const stepStates = (run: { steps: { name: string; state: string }[] }) => Object.fromEntries(run.steps.map((s) => [s.name, s.state]));
+
+beforeEach(async () => {
+  t = await createTestApp({}, { gitops: new MemoryGitOpsWriter() });
+  cookie = await signInAsAdmin(t.app);
+  const company = await call("POST", "/api/v1/org-units", { kind: "company", slug: "acme", name: "Acme" });
+  const dept = await call("POST", "/api/v1/org-units", { kind: "department", slug: "eng", name: "Eng", parentId: company.body.id });
+  const team = await call("POST", "/api/v1/org-units", { kind: "team", slug: "pay", name: "Pay", parentId: dept.body.id });
+  await call("POST", "/api/v1/cost-centers", { code: "CC-1", name: "Pay", ownerUnitId: dept.body.id });
+  projectId = (await call("POST", "/api/v1/projects", { slug: "shop", name: "Shop", teamId: team.body.id, costCenter: "CC-1", repoUrl: "https://git.example.com/acme/shop" })).body.id;
+  const token = (await call("POST", "/api/v1/clusters", { name: "rke2-dev", baseDomain: "apps.example.internal" })).body.token;
+  agent = { authorization: `Bearer ${token}` };
+  await call("PUT", `/api/v1/projects/${projectId}/environments/dev/cluster`, { cluster: "rke2-dev" });
+});
+
+afterEach(async () => {
+  await t.close();
+});
+
+describe("operator check", () => {
+  it("refuses a deploy whose operators the cluster lacks, with the install commands", async () => {
+    await admit(D1, "1.0.0");
+    const withRedis = `${SPEC}dependencies:\n  - { name: cache, kind: redis }\n`;
+    const components = (apis: string[]) =>
+      call(
+        "POST",
+        "/api/v1/clusters/rke2-dev/status",
+        {
+          cluster: "rke2-dev",
+          agentVersion: "0.1.0",
+          observedAt: new Date().toISOString(),
+          environments: [],
+          components: { observedAt: new Date().toISOString(), kubernetesVersion: "v1.35.1+rke2r1", distribution: "rke2", components: [], apis },
+        },
+        agent,
+      );
+    expect((await components(["v1", "apps/v1", "networking.k8s.io/v1", "policy/v1"])).status).toBe(202);
+    const refused = await call("POST", `/api/v1/projects/${projectId}/environments/dev/deploy`, { spec: withRedis });
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({ error: "operators_missing", cluster: "rke2-dev", missing: [{ apiVersion: "redis.redis.opstreelabs.in/v1beta2", operator: "Redis Operator (OT-Container-Kit)" }] });
+    expect(refused.body.missing[0].install).toContain("helm upgrade --install redis-operator");
+    const detail = await call("GET", "/api/v1/clusters/rke2-dev/capacity");
+    expect(detail.status).toBe(200);
+    expect(detail.body.operators.find((o: { name: string }) => o.name === "CloudNativePG").installed).toBe(false);
+
+    await components(["v1", "apps/v1", "networking.k8s.io/v1", "policy/v1", "redis.redis.opstreelabs.in/v1beta2"]);
+    expect((await call("POST", `/api/v1/projects/${projectId}/environments/dev/deploy`, { spec: withRedis })).status).toBe(201);
+  });
+});
+
+describe("deployment runs", () => {
+  it("records each step and follows the rollout from the agent's reports", async () => {
+    await admit(D1, "1.0.0");
+    const deployed = await call("POST", `/api/v1/projects/${projectId}/environments/dev/deploy`, { spec: SPEC });
+    expect(deployed.status).toBe(201);
+    const runId = deployed.body.runId;
+
+    let run = (await call("GET", `/api/v1/deployments/${runId}`)).body;
+    expect(run).toMatchObject({ state: "rolling_out", environment: "dev", cluster: "rke2-dev", namespace: "shop-dev", spec: SPEC });
+    expect(stepStates(run)).toMatchObject({ validate: "done", inputs: "done", approval: "skipped", images: "done", render: "done", capacity: "done", commit: "done", sync: "running", rollout: "pending" });
+
+    await report(D1, false, true);
+    run = (await call("GET", `/api/v1/deployments/${runId}`)).body;
+    expect(stepStates(run)).toMatchObject({ sync: "done", rollout: "running" });
+    expect(run.steps.find((s: { name: string }) => s.name === "rollout").message).toContain("CrashLoopBackOff");
+
+    await report(D1, true);
+    run = (await call("GET", `/api/v1/deployments/${runId}`)).body;
+    expect(run.state).toBe("succeeded");
+    expect(stepStates(run).rollout).toBe("done");
+
+    // Deploying again changes nothing in Git; the answer says so.
+    const again = await call("POST", `/api/v1/projects/${projectId}/environments/dev/deploy`, { spec: SPEC });
+    expect(again.body).toMatchObject({ unchanged: true, note: expect.stringContaining("Fleet tab") });
+  });
+
+  it("marks a failed deploy and lets it be retried", async () => {
+    const failed = await call("POST", `/api/v1/projects/${projectId}/environments/dev/deploy`, { spec: SPEC });
+    expect(failed.status).toBe(409);
+    const [run] = (await call("GET", `/api/v1/deployments?projectId=${projectId}`)).body.items;
+    expect(run).toMatchObject({ state: "failed", error: expect.stringContaining("no image admitted") });
+    expect(stepStates(run)).toMatchObject({ images: "failed", render: "skipped", commit: "skipped" });
+
+    await admit(D1, "1.0.0");
+    const retried = await call("POST", `/api/v1/deployments/${run.id}/retry`);
+    expect(retried.status).toBe(201);
+    const retry = (await call("GET", `/api/v1/deployments/${retried.body.runId}`)).body;
+    expect(retry).toMatchObject({ kind: "retry", sourceRunId: run.id, state: "rolling_out" });
+  });
+
+  it("aborts a rollout and rolls back to the last good run", async () => {
+    await admit(D1, "1.0.0");
+    const first = (await call("POST", `/api/v1/projects/${projectId}/environments/dev/deploy`, { spec: SPEC })).body;
+    await report(D1, true);
+    await admit(D2, "1.1.0");
+    const second = (await call("POST", `/api/v1/projects/${projectId}/environments/dev/deploy`, { spec: SPEC })).body;
+    expect(second.images.api).toContain(D2);
+
+    const active = (await call("GET", "/api/v1/deployments?active=true")).body.items;
+    expect(active.map((r: { id: string }) => r.id)).toEqual([second.runId]);
+    expect(active[0].project).toMatchObject({ slug: "shop" });
+
+    const aborted = await call("POST", `/api/v1/deployments/${second.runId}/abort`, { reason: "bad release" });
+    expect(aborted.status).toBe(201);
+    expect(aborted.body.images.api).toContain(D1);
+    const rollback = (await call("GET", `/api/v1/deployments/${aborted.body.runId}`)).body;
+    expect(rollback).toMatchObject({ kind: "rollback", sourceRunId: first.runId, state: "rolling_out" });
+    expect((await call("GET", `/api/v1/deployments/${second.runId}`)).body).toMatchObject({ state: "aborted", error: "bad release" });
+    expect((await call("POST", `/api/v1/deployments/${second.runId}/abort`, {})).status).toBe(409);
+  });
+
+  it("shows people only the runs of projects they can read", async () => {
+    await admit(D1, "1.0.0");
+    await call("POST", `/api/v1/projects/${projectId}/environments/dev/deploy`, { spec: SPEC });
+    const outsider = await signInAsOidcUser(t, { email: "outsider@example.com" });
+    const res = await t.app.inject({ method: "GET", url: "/api/v1/deployments", headers: { cookie: outsider.cookie } });
+    expect(res.json().items).toEqual([]);
+  });
+});

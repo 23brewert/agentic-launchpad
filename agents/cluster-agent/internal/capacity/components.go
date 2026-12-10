@@ -32,7 +32,32 @@ type Health struct {
 	KubernetesVersion string      `json:"kubernetesVersion"`
 	Distribution      string      `json:"distribution"`
 	Components        []Component `json:"components"`
+	// APIs are the group/versions the API server serves ("v1",
+	// "postgresql.cnpg.io/v1", ...), so the control plane can tell whether
+	// the operators a deploy needs are installed.
+	APIs []string `json:"apis,omitempty"`
+	// GitRepos are the Fleet GitRepos on this cluster, when Fleet's manager
+	// runs here (Rancher's own cluster), so the control plane can tell
+	// whether one watches the GitOps repository. Nil when none can be listed.
+	GitRepos []GitRepo `json:"gitRepos,omitempty"`
 }
+
+// GitRepo is what the control plane needs to know about a Fleet GitRepo.
+type GitRepo struct {
+	Namespace string   `json:"namespace"`
+	Name      string   `json:"name"`
+	Repo      string   `json:"repo"`
+	Branch    string   `json:"branch,omitempty"`
+	Paths     []string `json:"paths,omitempty"`
+	Ready     bool     `json:"ready"`
+	Message   string   `json:"message,omitempty"`
+}
+
+// MaxGitRepos caps the GitRepos in a report.
+const MaxGitRepos = 100
+
+// MaxAPIs caps the API list in a report.
+const MaxAPIs = 1000
 
 // Probe finds a component by workload. Candidates are tried in order; the
 // first that exists is the component.
@@ -111,6 +136,7 @@ func ParseProbeOverrides(spec string, probes []Probe) ([]Probe, error) {
 var (
 	certificateGVR    = schema.GroupVersionResource{Group: "cert-manager.io", Version: "v1", Resource: "certificates"}
 	externalSecretGVR = schema.GroupVersionResource{Group: "external-secrets.io", Version: "v1", Resource: "externalsecrets"}
+	gitRepoGVR        = schema.GroupVersionResource{Group: "fleet.cattle.io", Version: "v1alpha1", Resource: "gitrepos"}
 )
 
 // CertificateExpiryWarning is how soon an expiring certificate is reported.
@@ -167,7 +193,78 @@ func (c *Collector) Components(ctx context.Context, probes []Probe, storageProvi
 		h.Components = append(h.Components, comp)
 	}
 	h.Components = append(h.Components, c.csiDrivers(ctx, storageProvisioners)...)
+	h.APIs = c.apis()
+	h.GitRepos = c.gitRepos(ctx)
 	return h, nil
+}
+
+// gitRepos lists Fleet GitRepos in every namespace. A cluster without Fleet's
+// manager, or an agent without the list permission, reports none.
+func (c *Collector) gitRepos(ctx context.Context) []GitRepo {
+	if c.Dynamic == nil {
+		return nil
+	}
+	list, err := c.Dynamic.Resource(gitRepoGVR).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil
+	}
+	out := []GitRepo{}
+	for _, item := range list.Items {
+		g := GitRepo{Namespace: item.GetNamespace(), Name: item.GetName()}
+		g.Repo, _, _ = unstructured.NestedString(item.Object, "spec", "repo")
+		g.Branch, _, _ = unstructured.NestedString(item.Object, "spec", "branch")
+		g.Paths, _, _ = unstructured.NestedStringSlice(item.Object, "spec", "paths")
+		conditions, _, _ := unstructured.NestedSlice(item.Object, "status", "conditions")
+		for _, raw := range conditions {
+			cond, ok := raw.(map[string]any)
+			if !ok || cond["type"] != "Ready" {
+				continue
+			}
+			g.Ready = cond["status"] == "True"
+			if msg, ok := cond["message"].(string); ok && !g.Ready {
+				g.Message = truncate(msg, 512)
+			}
+		}
+		out = append(out, g)
+		if len(out) >= MaxGitRepos {
+			break
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].Namespace+"/"+out[i].Name < out[j].Namespace+"/"+out[j].Name
+	})
+	return out
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
+}
+
+// apis lists every group/version the API server serves. Discovery needs no
+// RBAC beyond what every authenticated client has.
+func (c *Collector) apis() []string {
+	groups, err := c.Client.Discovery().ServerGroups()
+	if err != nil || groups == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, g := range groups.Groups {
+		for _, v := range g.Versions {
+			seen[v.GroupVersion] = true
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for gv := range seen {
+		out = append(out, gv)
+	}
+	sort.Strings(out)
+	if len(out) > MaxAPIs {
+		out = out[:MaxAPIs]
+	}
+	return out
 }
 
 func (c *Collector) probe(ctx context.Context, p Probe) Component {

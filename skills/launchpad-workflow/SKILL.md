@@ -91,3 +91,11 @@ Call `check_compliance` with the projectId and the Dockerfile(s), `.dockerignore
 ## 9. Hand off
 
 Builds run on the developer's machine or in the org's CI, never on Launchpad. Tell the user to build, tag with a semantic version (such as `1.4.2`, or `1.5.0-main.42` for a branch build), sign and push the image, then register it on the project by version tag and digest. Images without a version tag are refused; `latest` or `main` may be extra tags but are never used. The gates check signature, provenance, SBOM, vulnerabilities and the base image before each promotion.
+
+## 10. When a deploy does not come up
+
+Call `get_environments` first: it shows each service's ready replicas and each dependency's state. If something is not ready, call `get_logs` with the projectId and the environment name. It returns each pod's containers with restarts, why the last instance ended (`OOMKilled`, `Error`) and why it waits (`CrashLoopBackOff`, `ImagePullBackOff`), the last log lines, and warning events. Leave out `service` to include dependency pods such as `redis`; set `previous` to read what a crashed container printed before it restarted. Explain the cause to the user from what you read, and do not repeat values in the logs that look like credentials.
+
+If `deploy` answers `operators_missing`, the cluster lacks an operator the app's dependencies need (for example the Redis operator for a `redis` dependency). Nothing was committed. Do not change launchpad.yaml to work around it: give the user the `install` commands from the answer for a cluster admin to run, then deploy again after the agent's next report.
+
+Each deploy answers a `runId`. Follow it with `get_deployment` until the run is `succeeded`, `failed` or `aborted`; its steps say where it stopped. When the answer says `unchanged`, nothing new was committed, so there is no rollout to wait for: check `get_environments` instead.

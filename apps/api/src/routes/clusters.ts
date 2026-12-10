@@ -7,8 +7,9 @@ import {
   LAUNCHPAD_VERSION,
   resolveEnvironment,
 } from "@launchpad/core";
-import type { Actor, CapacityRepository, ClusterRepository, GuardrailsRepository, Repository, Resource, SettingsRepository } from "@launchpad/db";
-import { ClusterStatusReport, type EnvironmentStatus } from "@launchpad/deploy";
+import type { Actor, CapacityRepository, ClusterRepository, DeploymentRunRepository, GuardrailsRepository, Repository, Resource, SettingsRepository } from "@launchpad/db";
+import { checkFleetWatch, type ReportedGitRepo } from "../deploy/fleet-watch.js";
+import { ClusterStatusReport, type EnvironmentStatus, operatorStatus } from "@launchpad/deploy";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { randomToken, sha256 } from "../auth/crypto.js";
@@ -18,6 +19,7 @@ import { agentSilent, reservationFromQuota } from "../capacity/placement.js";
 import { fleetTargetFor, rootGitRepo } from "../deploy/fleet-target.js";
 import type { GitOpsWriter } from "../deploy/gitops.js";
 import { samplesFromCapacity } from "../capacity/samples.js";
+import { observeRuns } from "../deploy/runs.js";
 
 export interface ClusterRouteDeps {
   repo: Repository;
@@ -32,6 +34,8 @@ export interface ClusterRouteDeps {
   guardrails?: GuardrailsRepository;
   /** For each cluster's Fleet target and root GitRepo. */
   gitops?: GitOpsWriter;
+  /** Deployment runs rolling out on the cluster move forward with each report. */
+  runs?: DeploymentRunRepository;
 }
 
 /** The agent's status route checks its own bearer token instead of a user session. */
@@ -87,7 +91,10 @@ export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDe
       items: items.map((c) => {
         const row = rows.get(c.name);
         const cap = row?.capacity as { totals?: Record<string, unknown>; storageClasses?: unknown[]; pending?: unknown } | undefined;
-        const comps = (row?.components as { kubernetesVersion?: string; distribution?: string; components?: { installed: boolean; ready: boolean }[] } | undefined) ?? undefined;
+        const comps =
+          (row?.components as { kubernetesVersion?: string; distribution?: string; components?: { installed: boolean; ready: boolean }[]; apis?: string[] } | undefined) ??
+          undefined;
+        const operators = operatorStatus(comps?.apis);
         const mine = open.filter((a) => a.clusterName === c.name);
         return {
           ...c,
@@ -102,6 +109,8 @@ export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDe
                       distribution: comps.distribution ?? null,
                       installed: comps.components?.filter((x) => x.installed).length ?? 0,
                       notReady: comps.components?.filter((x) => x.installed && !x.ready).length ?? 0,
+                      /** Catalog operators not installed; null until the agent reports its APIs. */
+                      missingOperators: operators ? operators.filter((o) => !o.installed).map((o) => o.name) : null,
                     }
                   : null,
                 alerts: {
@@ -138,11 +147,22 @@ export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDe
     };
     if (!deps.gitops) return { settings, configured: false };
     const target = fleetTargetFor(cluster, deps.gitops);
+    const workspace = target.workspace ?? "fleet-default";
+    // A standalone cluster runs its own Fleet manager; a central one is
+    // managed from whichever cluster runs Rancher, so look at every report.
+    const reports = new Map<string, ReportedGitRepo[] | undefined>();
+    if (capacity) {
+      for (const row of await capacity.listCapacity()) {
+        if (cluster.fleetMode === "standalone" && row.clusterName !== cluster.name) continue;
+        reports.set(row.clusterName, (row.components as { gitRepos?: ReportedGitRepo[] } | null)?.gitRepos);
+      }
+    }
     return {
       settings,
       configured: true,
-      target: { clusterName: target.clusterName, workspace: target.workspace ?? "fleet-default", gitRepoDir: target.gitRepoDir, clientSecretName: target.clientSecretName ?? null },
+      target: { clusterName: target.clusterName, workspace, gitRepoDir: target.gitRepoDir, clientSecretName: target.clientSecretName ?? null },
       rootGitRepo: rootGitRepo(cluster, deps.gitops),
+      watch: checkFleetWatch({ repo: deps.gitops.fleetRepoUrl, branch: deps.gitops.branch, path: target.gitRepoDir, workspace }, reports),
     };
   });
 
@@ -178,6 +198,7 @@ export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDe
       observedAt: new Date(parsed.data.observedAt),
       environments: parsed.data.environments,
     });
+    if (deps.runs) await observeRuns(deps.runs, cluster.name, parsed.data.environments);
     if (capacity && (parsed.data.capacity || parsed.data.components)) {
       await capacity.recordCapacity(cluster.name, {
         ...(parsed.data.capacity ? { capacity: parsed.data.capacity, samples: samplesFromCapacity(parsed.data.capacity) } : {}),

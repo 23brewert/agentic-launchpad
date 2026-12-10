@@ -113,6 +113,13 @@
       "when": 1796860886498,
       "tag": "0017_configurable_environments",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796863840351,
+      "tag": "0018_enterprise_ops",
+      "breakpoints": true
     }
   ]
 }

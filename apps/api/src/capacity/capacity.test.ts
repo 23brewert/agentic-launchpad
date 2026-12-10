@@ -219,6 +219,35 @@ describe("alerts", () => {
     expect(summary.body.items[0].alerts.critical).toBe(1);
   });
 
+  it("resolves version alerts at the next evaluation once the versions are supported", async () => {
+    const token = await registerCluster();
+    const send = (body: ReturnType<typeof report>) => call("POST", "/api/v1/clusters/rke2-dev/status", body, { authorization: `Bearer ${token}` });
+    const old = report("rke2-dev");
+    old.agentVersion = "0.9.0";
+    old.components.components.push({ name: "tetragon", namespace: "kube-system", installed: true, ready: true, version: "v1.1.1" });
+    expect((await send(old)).status).toBe(202);
+    const deps = {
+      repo: createRepository(t.conn.db),
+      clusters: createClusterRepository(t.conn.db),
+      capacity,
+      send: async () => {},
+      appUrl: "https://launchpad.example.com",
+    };
+    await evaluateAlerts(deps);
+    await evaluateAlerts(deps);
+    const open = async () =>
+      (await call("GET", "/api/v1/alerts")).body.items
+        .filter((a: { state: string }) => a.state !== "resolved")
+        .map((a: { metric: string; subject: string }) => `${a.metric}:${a.subject}`);
+    expect(await open()).toEqual(expect.arrayContaining(["agent.version:agent-version", "component.version:component-version:tetragon"]));
+
+    const fixed = report("rke2-dev");
+    fixed.components.components.push({ name: "tetragon", namespace: "kube-system", installed: true, ready: true, version: "v1.6.0" });
+    expect((await send(fixed)).status).toBe(202);
+    await evaluateAlerts(deps);
+    expect((await open()).filter((k: string) => k.includes("version"))).toEqual([]);
+  });
+
   it("rejects a cluster layer change by someone without alert.manage and loosening below a fixed company level", async () => {
     await registerCluster();
     await call("PUT", "/api/v1/alert-thresholds/company", {

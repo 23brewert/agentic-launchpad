@@ -17,7 +17,7 @@ import {
   trimFit,
 } from "@launchpad/core";
 import type { Actor, AlertRow, CapacityRepository, ClusterRepository, RbacRepository, Repository, Resource, SettingsRepository } from "@launchpad/db";
-import { parseSpec, renderEnvironment, type RenderContext } from "@launchpad/deploy";
+import { operatorStatus, parseSpec, renderEnvironment, type RenderContext } from "@launchpad/deploy";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { CHANNEL_KINDS, ChannelConfig, type ChannelKind, SECRET_KEY, type Sender } from "./channels.js";
@@ -199,6 +199,8 @@ export function registerCapacityRoutes(app: FastifyInstance, deps: CapacityRoute
       capacityObservedAt: row?.capacityObservedAt?.toISOString() ?? null,
       components: row?.components ?? null,
       componentsObservedAt: row?.componentsObservedAt?.toISOString() ?? null,
+      /** Catalog operators on the cluster; null until an agent reports its APIs. */
+      operators: operatorStatus((row?.components as { apis?: string[] } | null | undefined)?.apis) ?? null,
       thresholds: await effectiveFor(cluster.name),
       openAlerts: open.map(publicAlert),
     };

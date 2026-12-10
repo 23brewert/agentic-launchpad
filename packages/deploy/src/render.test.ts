@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import type { K8sObject, RenderContext } from "./context.js";
+import { missingApis, operatorStatus } from "./operators.js";
 import { renderFleet } from "./fleet.js";
 import { CA_BUNDLE_CONFIGMAP, GENERATED_SECRETS_CONFIGMAP, renderEnvironment, toYaml } from "./render.js";
 import { parseSpec, type LaunchpadSpec } from "./spec.js";
@@ -255,5 +256,22 @@ describe("multi-service apps", () => {
     expect(c.ports).toBeUndefined();
     expect(c.readinessProbe).toBeUndefined();
     expect(c.env.map((e: any) => e.name)).toContain("TODO_DB_URL");
+  });
+});
+
+describe("operator check", () => {
+  it("names the operators a deploy needs that the cluster lacks", () => {
+    const objects = [
+      { apiVersion: "apps/v1", kind: "Deployment" },
+      { apiVersion: "postgresql.cnpg.io/v1", kind: "Cluster" },
+      { apiVersion: "redis.redis.opstreelabs.in/v1beta2", kind: "Redis" },
+      { apiVersion: "example.com/v1", kind: "Widget" },
+    ];
+    expect(missingApis(objects, undefined)).toBeUndefined();
+    const missing = missingApis(objects, ["v1", "apps/v1", "postgresql.cnpg.io/v1"])!;
+    expect(missing.map((m) => m.apiVersion)).toEqual(["redis.redis.opstreelabs.in/v1beta2", "example.com/v1"]);
+    expect(missing[0]!.operator?.install).toContain("ot-helm/redis-operator");
+    expect(missing[1]!.operator).toBeUndefined();
+    expect(operatorStatus(["postgresql.cnpg.io/v1"])!.find((o) => o.name === "CloudNativePG")!.installed).toBe(true);
   });
 });

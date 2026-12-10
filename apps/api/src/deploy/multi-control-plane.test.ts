@@ -18,6 +18,7 @@ let t: TestApp;
 let cookie: string;
 let gitops: MemoryGitOpsWriter;
 let projectId: string;
+let homeAToken: string;
 
 async function call(method: "GET" | "POST" | "PUT", url: string, payload?: object) {
   const res = await t.app.inject({ method, url, ...(payload ? { payload } : {}), headers: { cookie } });
@@ -43,7 +44,7 @@ beforeEach(async () => {
   projectId = (await call("POST", "/api/v1/projects", { slug: "shop", name: "Shop", teamId: team.body.id, costCenter: "CC-1042", repoUrl: "https://git.example.com/acme/shop" })).body.id;
   // One cluster a central Rancher manages, and two that each run their own Rancher (both "local" there).
   await call("POST", "/api/v1/clusters", { name: "rke2-central", baseDomain: "apps.central.example.internal" });
-  await call("POST", "/api/v1/clusters", { name: "home-a", baseDomain: "apps.a.example.internal", fleet: { mode: "standalone" } });
+  homeAToken = (await call("POST", "/api/v1/clusters", { name: "home-a", baseDomain: "apps.a.example.internal", fleet: { mode: "standalone" } })).body.token;
   await call("POST", "/api/v1/clusters", { name: "home-b", baseDomain: "apps.b.example.internal", fleet: { mode: "standalone", clientSecretName: "gitops-read-b" } });
   const gates = createGatesRepository(t.conn.db);
   const system = { type: "system" as const, id: "test" };
@@ -91,5 +92,38 @@ describe("independent control planes", () => {
     expect(gitops.files.get("fleet/gitrepos/shop-dev.yaml")).toContain("- clusterName: c-m-abc123");
     expect((await call("PUT", "/api/v1/clusters/rke2-central/fleet", { mode: "sideways" })).status).toBe(400);
     expect((await call("PUT", "/api/v1/clusters/nope/fleet", { mode: "central" })).status).toBe(404);
+  });
+
+  it("warns on the Fleet tab when no GitRepo watches the cluster's folder in the GitOps repository", async () => {
+    expect((await call("GET", "/api/v1/clusters/home-a/fleet")).body.watch.state).toBe("unknown");
+    const reportGitRepos = async (repo: string, paths: string[]) => {
+      const res = await t.app.inject({
+        method: "POST",
+        url: "/api/v1/clusters/home-a/status",
+        headers: { authorization: `Bearer ${homeAToken}` },
+        payload: {
+          cluster: "home-a",
+          agentVersion: "0.1.0",
+          observedAt: new Date().toISOString(),
+          environments: [],
+          components: {
+            observedAt: new Date().toISOString(),
+            kubernetesVersion: "v1.35.1+rke2r1",
+            distribution: "rke2",
+            components: [],
+            gitRepos: [{ namespace: "fleet-local", name: "launchpad-home-a", repo, branch: "main", paths, ready: true }],
+          },
+        },
+      });
+      expect(res.statusCode).toBe(202);
+    };
+    await reportGitRepos("https://github.com/example-org/agentic-launchpad.git", ["fleet/clusters/home-a/gitrepos"]);
+    const wrong = (await call("GET", "/api/v1/clusters/home-a/fleet")).body.watch;
+    expect(wrong.state).toBe("wrong_repo");
+    expect(wrong.message).toContain("not the code repository");
+    await reportGitRepos("https://git.example.com/platform/deployments", ["fleet/clusters/home-a/gitrepos"]);
+    expect((await call("GET", "/api/v1/clusters/home-a/fleet")).body.watch.state).toBe("ok");
+    // home-b runs its own Fleet, so home-a's GitRepos say nothing about it.
+    expect((await call("GET", "/api/v1/clusters/home-b/fleet")).body.watch.state).toBe("unknown");
   });
 });
