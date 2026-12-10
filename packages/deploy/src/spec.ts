@@ -61,11 +61,22 @@ export const HealthCheck = z
         allowed: "a path starting with /",
         examples: ["/healthz"],
       }),
+    /** Defaults to path. */
+    livenessPath: z
+      .string()
+      .startsWith("/")
+      .optional()
+      .meta({
+        description:
+          "Path for the liveness probe only, which restarts the pod when it fails. Defaults to path. Set it to an endpoint that does not check dependencies when path does, so a database outage takes pods out of traffic without restarting them.",
+        allowed: "a path starting with /",
+        examples: ["/livez"],
+      }),
     /** Defaults to the service port. */
     port: Port.optional().meta({ description: "Port to probe. Defaults to the service's port." }),
   })
   .strict()
-  .meta({ description: "Startup, readiness and liveness probe. Without it, a TCP check on port." });
+  .meta({ description: "Startup, readiness and liveness probes. Without it, a TCP check on port." });
 
 export const Ingress = z
   .object({
@@ -562,7 +573,7 @@ const ALIASES: Record<string, Record<string, string>> = {
     ingress: "services[].ingress",
   },
   "services.ingress": { hostname: "host", domain: "host", prefix: "path", port: "the service's port (ingress always targets it)" },
-  "services.healthCheck": { url: "path", endpoint: "path", httpGet: "path" },
+  "services.healthCheck": { url: "path", endpoint: "path", httpGet: "path", readinessPath: "path", liveness: "livenessPath", livenessProbe: "livenessPath" },
   dependencies: { type: "kind", image: "kind and version (the platform picks the image)", size: "storage" },
 };
 

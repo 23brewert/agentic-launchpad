@@ -1,6 +1,6 @@
 import { type Action, environmentNameOf, formatImageRef, parseImageRef, resolveEnvironment } from "@launchpad/core";
 import type { Actor, CapacityRepository, ClusterRepository, DeployRepository, DeploymentRunRepository, GuardrailsRepository, LifecycleRepository, Repository, Resource, SecretStoreRepository, SettingsRepository } from "@launchpad/db";
-import { credentialEnvIssues, type EnvironmentStatus, type IngressTls, inputsFor, missingApis, RenderError, type RenderContext, parseSpec, renderEnvironment, renderFleet } from "@launchpad/deploy";
+import { credentialEnvIssues, type EnvironmentStatus, type IngressTls, ingressClassProblem, inputsFor, missingApis, type ReportedIngressClass, RenderError, type RenderContext, parseSpec, renderEnvironment, renderFleet } from "@launchpad/deploy";
 import { effectiveTls, renderTls } from "./tls.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -292,7 +292,19 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
       // The operators behind catalog dependencies and secrets must be on the
       // cluster, or Fleet applies the bundle and the pods never come up.
       if (deps.capacity) {
-        const served = ((await deps.capacity.getCapacity(cluster.name))?.components as { apis?: string[] } | null | undefined)?.apis;
+        const components = (await deps.capacity.getCapacity(cluster.name))?.components as { apis?: string[]; ingressClasses?: ReportedIngressClass[] } | null | undefined;
+        const served = components?.apis;
+        const classProblem = ingressClassProblem(cluster.ingressClassName, components?.ingressClasses, rendered.objects);
+        if (classProblem) {
+          return reply.code(409).send({
+            error: "ingress_class_missing",
+            message: `${cluster.name}: ${classProblem}. The app would deploy but never be reachable.`,
+            cluster: cluster.name,
+            ingressClass: cluster.ingressClassName,
+            available: components?.ingressClasses,
+            fix: "A platform admin sets the cluster's ingress class to one it has (Admin > Clusters > Network), then you deploy again.",
+          });
+        }
         const missing = missingApis(rendered.objects, served);
         if (missing?.length) {
           return reply.code(409).send({

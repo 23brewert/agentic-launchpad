@@ -207,6 +207,8 @@ export interface ClusterNetwork {
   ingressNamespaces: string[] | null;
   /** Prometheus or other scraper namespaces let in to every pod; null means none. */
   monitoringNamespaces: string[] | null;
+  /** IngressClass environments render; null uses the cluster's default. Left out keeps it. */
+  ingressClassName?: string | null;
 }
 
 /** A cluster's own HTTPS setting; null uses the install default. */

@@ -109,3 +109,27 @@ export function operatorStatus(served: readonly string[] | undefined): (Operator
   const have = new Set(served);
   return OPERATORS.filter((op) => !op.optional).map((op) => ({ ...op, installed: have.has(op.apiVersion) }));
 }
+
+export interface ReportedIngressClass {
+  name: string;
+  controller: string;
+  default?: boolean;
+}
+
+/**
+ * Why an environment's ingresses would never be served: the class the cluster
+ * renders has no IngressClass, or no class is set and none is the default.
+ * Undefined when there is no ingress, or the agent has not reported classes.
+ */
+export function ingressClassProblem(
+  className: string | null | undefined,
+  classes: readonly ReportedIngressClass[] | undefined,
+  objects: readonly Pick<K8sObject, "kind">[],
+): string | undefined {
+  if (!classes || classes.length === 0 || !objects.some((o) => o.kind === "Ingress")) return undefined;
+  const list = classes.map((c) => `${c.name} (${c.controller}${c.default ? ", default" : ""})`).join(", ");
+  if (className) {
+    return classes.some((c) => c.name === className) ? undefined : `the cluster has no IngressClass "${className}"; it has ${list}`;
+  }
+  return classes.some((c) => c.default) ? undefined : `no ingress class is set for the cluster and none of its IngressClasses is the default; it has ${list}`;
+}

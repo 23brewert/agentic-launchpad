@@ -13,6 +13,8 @@ export type Cluster = Omit<ClusterRow, "tokenHash">;
 export interface ClusterNetworkSettings {
   ingressNamespaces: string[] | null;
   monitoringNamespaces: string[] | null;
+  /** The IngressClass environments render; left out keeps the current one, null uses the cluster's default class. */
+  ingressClassName?: string | null;
 }
 export interface ClusterFleetSettings {
   mode: ClusterRow["fleetMode"];
@@ -116,7 +118,11 @@ export function createClusterRepository(db: Database) {
       return db.transaction(async (tx) => {
         const [row] = await tx
           .update(clusters)
-          .set({ ingressNamespaces: network.ingressNamespaces, monitoringNamespaces: network.monitoringNamespaces })
+          .set({
+            ingressNamespaces: network.ingressNamespaces,
+            monitoringNamespaces: network.monitoringNamespaces,
+            ...(network.ingressClassName !== undefined ? { ingressClassName: network.ingressClassName } : {}),
+          })
           .where(eq(clusters.name, name))
           .returning();
         if (!row) throw new DomainError("not_found", `cluster ${name} not found`);

@@ -48,7 +48,7 @@ The containers the app runs, at least one.
 | `args` | list of strings | no |  |  | Overrides the image's arguments. | `[--port, 8080]` |
 | `replicas` | whole number, or one per level | no |  | a whole number from 0 to 50; or per level, a map with any of dev, test, stage, prod as keys | Running copies. Defaults to 1 in dev and test and 2 in stage and prod. | `2`, `{ dev: 1, prod: 3 }` |
 | `resources` | object | no | each field's default |  | CPU and memory for each replica. Requests equal limits. |  |
-| `healthCheck` | object | no |  |  | Startup, readiness and liveness probe. Without it, a TCP check on port. |  |
+| `healthCheck` | object | no |  |  | Startup, readiness and liveness probes. Without it, a TCP check on port. |  |
 | `env` | map of name to string | no | `{}` | names: letters, digits and underscores, not starting with a digit | Plain settings, NAME: value. Never credentials: names that look like one (PASSWORD, TOKEN, API_KEY...) are refused. `LAUNCHPAD_<SERVICE>_URL` and `LAUNCHPAD_<SERVICE>_PUBLIC_URL` are set by the platform. | `{ LOG_LEVEL: info }` |
 | `secretEnv` | map of name to string | no | `{}` | names: letters, digits and underscores, not starting with a digit; values: `<secret>` or `<secret>.<property>`, naming an entry under secrets | Variables filled from secrets: `<secret>` for a single value, `<secret>.<property>` for a field. | `{ STRIPE_KEY: stripe.api_key }` |
 | `inputEnv` | map of name to string | no | `{}` | names: letters, digits and underscores, not starting with a digit; values: 1 to 30 lowercase letters, digits and hyphens; starts with a letter, ends with a letter or digit | Variables filled from inputs a person sets per environment, by input name. | `{ PARTNER_ID: partner-id }` |
@@ -69,11 +69,12 @@ CPU and memory for each replica. Requests equal limits.
 
 ### `services[].healthCheck`
 
-Startup, readiness and liveness probe. Without it, a TCP check on port.
+Startup, readiness and liveness probes. Without it, a TCP check on port.
 
 | Field | Type | Required | Default | Allowed values | Meaning | Example |
 | --- | --- | --- | --- | --- | --- | --- |
 | `path` | string | no | `/healthz` | a path starting with / | HTTP path that answers 2xx when the service is ready. Kubernetes calls the pod directly on the container port, not through the ingress, so use the app's own path and never let it depend on a catalog service being up. | `/healthz` |
+| `livenessPath` | string | no |  | a path starting with / | Path for the liveness probe only, which restarts the pod when it fails. Defaults to path. Set it to an endpoint that does not check dependencies when path does, so a database outage takes pods out of traffic without restarting them. | `/livez` |
 | `port` | whole number | no |  | a whole number from 1 to 65535 | Port to probe. Defaults to the service's port. |  |
 
 ### `services[].ingress`

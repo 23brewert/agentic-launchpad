@@ -70,6 +70,12 @@ const NetworkSettings = z
   .object({
     ingressNamespaces: z.array(NAMESPACE).min(1).max(5).nullable().default(null),
     monitoringNamespaces: z.array(NAMESPACE).max(5).nullable().default(null),
+    /** The IngressClass environments render. Left out keeps the current one; null uses the cluster's default class. */
+    ingressClassName: z
+      .string()
+      .regex(/^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$/, { message: "use an IngressClass name such as traefik" })
+      .nullable()
+      .optional(),
   })
   .strict();
 
@@ -209,10 +215,11 @@ export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDe
     const parsed = NetworkSettings.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "invalid_request", issues: parsed.error.issues });
     await authorize(request, "cluster.manage", { type: "global" });
-    const { ingressNamespaces, monitoringNamespaces } = parsed.data;
+    const { ingressNamespaces, monitoringNamespaces, ingressClassName } = parsed.data;
     const cluster = await clusters.setNetwork(actorOf(request), request.params.name, {
       ingressNamespaces: ingressNamespaces ? [...new Set(ingressNamespaces)] : null,
       monitoringNamespaces: monitoringNamespaces?.length ? [...new Set(monitoringNamespaces)] : null,
+      ...(ingressClassName !== undefined ? { ingressClassName } : {}),
     });
     return { cluster };
   });

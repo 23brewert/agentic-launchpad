@@ -306,6 +306,10 @@ function serviceObjects(
       : svc.healthCheck
         ? { httpGet: { path: svc.healthCheck.path, port: probePort } }
         : { tcpSocket: { port: probePort } };
+  // A separate liveness path keeps a dependency outage from restarting pods
+  // that only need to stop taking traffic.
+  const liveness =
+    probe && svc.healthCheck?.livenessPath && probePort !== undefined ? { httpGet: { path: svc.healthCheck.livenessPath, port: probePort } } : probe;
 
   const objects: K8sObject[] = [
     {
@@ -358,7 +362,7 @@ function serviceObjects(
                 ...(probe
                   ? {
                       readinessProbe: { ...probe, periodSeconds: 5, failureThreshold: 3 },
-                      livenessProbe: { ...probe, periodSeconds: 10, failureThreshold: 6 },
+                      livenessProbe: { ...liveness, periodSeconds: 10, failureThreshold: 6 },
                       startupProbe: { ...probe, periodSeconds: 2, failureThreshold: 60 },
                     }
                   : {}),

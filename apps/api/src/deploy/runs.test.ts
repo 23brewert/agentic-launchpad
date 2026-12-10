@@ -120,6 +120,35 @@ describe("operator check", () => {
   });
 });
 
+describe("ingress class check", () => {
+  it("refuses an exposed app on a cluster without the class it renders, until an admin picks one it has", async () => {
+    await admit(D1, "1.0.0");
+    const exposed = `${SPEC}    ingress: { path: / }\n`;
+    const status = {
+      cluster: "rke2-dev",
+      agentVersion: "0.1.0",
+      observedAt: new Date().toISOString(),
+      environments: [],
+      components: {
+        observedAt: new Date().toISOString(),
+        kubernetesVersion: "v1.35.1+rke2r1",
+        distribution: "rke2",
+        components: [],
+        apis: ["v1", "apps/v1", "networking.k8s.io/v1", "policy/v1"],
+        ingressClasses: [{ name: "nginx", controller: "k8s.io/ingress-nginx" }],
+      },
+    };
+    expect((await call("POST", "/api/v1/clusters/rke2-dev/status", status, agent)).status).toBe(202);
+    expect((await call("PUT", "/api/v1/clusters/rke2-dev/network", { ingressClassName: "traefik" })).status).toBe(200);
+    const refused = await call("POST", `/api/v1/projects/${projectId}/environments/dev/deploy`, { spec: exposed });
+    expect(refused).toMatchObject({ status: 409, body: { error: "ingress_class_missing", ingressClass: "traefik", available: [{ name: "nginx" }] } });
+    expect((await call("PUT", "/api/v1/clusters/rke2-dev/network", { ingressClassName: "nginx" })).body.cluster.ingressClassName).toBe("nginx");
+    expect((await call("POST", `/api/v1/projects/${projectId}/environments/dev/deploy`, { spec: exposed })).status).toBe(201);
+    // Leaving the class out of a later save keeps it.
+    expect((await call("PUT", "/api/v1/clusters/rke2-dev/network", { ingressNamespaces: ["traefik"] })).body.cluster.ingressClassName).toBe("nginx");
+  });
+});
+
 describe("cluster network settings", () => {
   it("lets each environment's policies in from the cluster's ingress and monitoring namespaces", async () => {
     await admit(D1, "1.0.0");

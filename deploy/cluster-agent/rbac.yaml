@@ -39,7 +39,7 @@ rules:
     resources: [replicasets]
     verbs: [list]
   - apiGroups: [networking.k8s.io]
-    resources: [ingresses]
+    resources: [ingresses, ingressclasses]
     verbs: [list]
   - apiGroups: [postgresql.cnpg.io]
     resources: [clusters]

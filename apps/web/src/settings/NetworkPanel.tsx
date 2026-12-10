@@ -21,6 +21,7 @@ export function NetworkPanel({ cluster }: { cluster: string }) {
   const [load, reload] = useLoad(() => api.clusters().then((r) => r.items.find((c) => c.name === cluster)), [cluster]);
   const [ingress, setIngress] = useState("");
   const [monitoring, setMonitoring] = useState("");
+  const [ingressClass, setIngressClass] = useState("");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ tone: "ok" | "error"; text: string } | undefined>();
 
@@ -28,6 +29,7 @@ export function NetworkPanel({ cluster }: { cluster: string }) {
     if (load.state !== "ready" || !load.data) return;
     setIngress((load.data.ingressNamespaces ?? ["kube-system"]).join(", "));
     setMonitoring((load.data.monitoringNamespaces ?? []).join(", "));
+    setIngressClass(load.data.ingressClassName ?? "");
   }, [load]);
 
   if (load.state === "loading") return <Loading what="network settings" />;
@@ -39,12 +41,17 @@ export function NetworkPanel({ cluster }: { cluster: string }) {
     const monitoringNamespaces = parseNamespaces(monitoring);
     const bad = invalidNamespace([...ingressNamespaces, ...monitoringNamespaces]);
     if (bad) return setStatus({ tone: "error", text: `${bad} is not a namespace name: lowercase letters, digits and dashes.` });
+    const className = ingressClass.trim();
+    if (className && !/^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$/.test(className)) {
+      return setStatus({ tone: "error", text: `${className} is not an IngressClass name, such as traefik or nginx.` });
+    }
     setBusy(true);
     setStatus(undefined);
     try {
       await api.saveClusterNetwork(cluster, {
         ingressNamespaces: ingressNamespaces.length ? ingressNamespaces : null,
         monitoringNamespaces: monitoringNamespaces.length ? monitoringNamespaces : null,
+        ingressClassName: className || null,
       });
       setStatus({ tone: "ok", text: "Saved. Each environment on this cluster picks it up on its next deploy." });
       reload();
@@ -63,6 +70,13 @@ export function NetworkPanel({ cluster }: { cluster: string }) {
           Every environment denies traffic by default. These namespaces are let in on each environment&apos;s next deploy.
         </p>
       </div>
+      <Field
+        label="Ingress class"
+        htmlFor="net-class"
+        hint="The IngressClass every environment's ingresses use, as in kubectl get ingressclass, for example traefik or nginx. Empty uses the cluster's default class. Deploys are refused when the cluster has no such class."
+      >
+        <input id="net-class" className="mono" disabled={!admin} value={ingressClass} onChange={(e) => setIngressClass(e.target.value)} />
+      </Field>
       <Field
         label="Ingress controller namespaces"
         htmlFor="net-ingress"

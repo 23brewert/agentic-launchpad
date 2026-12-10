@@ -298,6 +298,11 @@ export const ClusterComponents = z.object({
     )
     .max(100)
     .optional(),
+  /** IngressClasses and their controllers, so a deploy can check the class it renders. */
+  ingressClasses: z
+    .array(z.object({ name: z.string().max(253), controller: z.string().max(253), default: z.boolean().optional() }))
+    .max(50)
+    .optional(),
 });
 export type ClusterComponents = z.infer<typeof ClusterComponents>;
 
