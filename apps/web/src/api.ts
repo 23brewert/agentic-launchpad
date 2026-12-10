@@ -209,12 +209,26 @@ export interface ClusterNetwork {
   monitoringNamespaces: string[] | null;
 }
 
+/** A cluster's own HTTPS setting; null uses the install default. */
+export type ClusterTls = { mode: "off" } | { mode: "on"; issuer: string; issuerKind: "ClusterIssuer" | "Issuer"; redirect: boolean };
+
+/** The HTTPS setting a cluster's environments get on their next deploy, and where it comes from. */
+export interface EffectiveTls {
+  enabled: boolean;
+  source: "cluster" | "install" | "none";
+  issuer?: string;
+  issuerKind?: "ClusterIssuer" | "Issuer";
+  redirect?: boolean;
+}
+
 export interface Cluster {
   name: string;
   baseDomain: string;
   ingressClassName: string | null;
   ingressNamespaces?: string[] | null;
   monitoringNamespaces?: string[] | null;
+  tls?: ClusterTls | null;
+  effectiveTls?: EffectiveTls;
   agentVersion: string | null;
   /** Whether the agent's version is supported by this control plane (docs/upgrading.md). */
   agentCompatibility?: "supported" | "outdated" | "ahead" | "unknown";
@@ -612,6 +626,8 @@ export const api = {
     request<{ cluster: Cluster }>(`/api/v1/clusters/${encodeURIComponent(name)}/fleet`, { method: "PUT", body: JSON.stringify(settings) }),
   saveClusterNetwork: (name: string, network: ClusterNetwork) =>
     request<{ cluster: Cluster }>(`/api/v1/clusters/${encodeURIComponent(name)}/network`, { method: "PUT", body: JSON.stringify(network) }),
+  saveClusterTls: (name: string, tls: ClusterTls | null) =>
+    request<{ cluster: Cluster }>(`/api/v1/clusters/${encodeURIComponent(name)}/tls`, { method: "PUT", body: JSON.stringify(tls) }),
   createCluster: (input: {
     name: string;
     baseDomain: string;

@@ -21,6 +21,8 @@ export interface Operator {
   usedFor: string;
   /** Shell commands that install it with Helm. */
   install: string;
+  /** Needed only for an optional feature, so the Clusters page does not list it as missing everywhere. */
+  optional?: boolean;
 }
 
 /** The operators behind the service catalog and secrets, by the API they serve. */
@@ -61,6 +63,17 @@ export const OPERATORS: Operator[] = [
       "helm upgrade --install external-secrets external-secrets/external-secrets -n external-secrets --create-namespace",
     ].join("\n"),
   },
+  {
+    name: "Traefik CRDs",
+    apiVersion: "traefik.io/v1alpha1",
+    usedFor: "the HTTP to HTTPS redirect on a cluster whose ingress class is Traefik",
+    install: [
+      "# RKE2's bundled Traefik installs them. For a Traefik you installed with Helm:",
+      "helm repo add traefik https://traefik.github.io/charts",
+      "helm upgrade --install traefik-crds traefik/traefik-crds -n traefik --create-namespace",
+    ].join("\n"),
+    optional: true,
+  },
 ];
 
 export interface MissingApi {
@@ -94,5 +107,5 @@ export function missingApis(objects: readonly Pick<K8sObject, "apiVersion" | "ki
 export function operatorStatus(served: readonly string[] | undefined): (Operator & { installed: boolean })[] | undefined {
   if (!served || served.length === 0) return undefined;
   const have = new Set(served);
-  return OPERATORS.map((op) => ({ ...op, installed: have.has(op.apiVersion) }));
+  return OPERATORS.filter((op) => !op.optional).map((op) => ({ ...op, installed: have.has(op.apiVersion) }));
 }

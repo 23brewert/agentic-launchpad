@@ -140,6 +140,35 @@ describe("cluster network settings", () => {
   });
 });
 
+describe("cluster HTTPS settings", () => {
+  it("renders the cluster's issuer on every ingress, or plain HTTP when turned off", async () => {
+    await admit(D1, "1.0.0");
+    const exposed = `${SPEC}    ingress: { path: / }\n`;
+    const listed = async () => (await call("GET", "/api/v1/clusters")).body.items.find((c: { name: string }) => c.name === "rke2-dev");
+    expect((await listed()).effectiveTls).toEqual({ enabled: false, source: "none" });
+
+    expect((await call("PUT", "/api/v1/clusters/rke2-dev/tls", { mode: "on", issuer: "Vault Issuer" })).status).toBe(400);
+    const saved = await call("PUT", "/api/v1/clusters/rke2-dev/tls", { mode: "on", issuer: "vault-issuer" });
+    expect(saved).toMatchObject({ status: 200, body: { cluster: { tls: { mode: "on", issuer: "vault-issuer", issuerKind: "ClusterIssuer", redirect: true } } } });
+    expect((await listed()).effectiveTls).toEqual({ enabled: true, source: "cluster", issuer: "vault-issuer", issuerKind: "ClusterIssuer", redirect: true });
+
+    const deployed = await call("POST", `/api/v1/projects/${projectId}/environments/dev/deploy`, { spec: exposed });
+    expect(deployed.status).toBe(201);
+    expect(deployed.body.urls.api).toMatch(/^https:\/\//);
+    const bundle = () => [...gitops.files.entries()].filter(([path]) => path.startsWith("projects/shop/dev")).map(([, content]) => content).join("\n");
+    expect(bundle()).toContain("cert-manager.io/cluster-issuer: vault-issuer");
+    expect(bundle()).toContain("secretName: api-tls");
+
+    expect((await call("PUT", "/api/v1/clusters/rke2-dev/tls", { mode: "off" })).status).toBe(200);
+    expect((await call("POST", `/api/v1/projects/${projectId}/environments/dev/deploy`, { spec: exposed })).body.urls.api).toMatch(/^http:\/\//);
+    expect(bundle()).not.toContain("cert-manager.io");
+
+    expect((await call("PUT", "/api/v1/clusters/rke2-dev/tls", null)).body.cluster.tls).toBeNull();
+    const audit = await call("GET", "/api/v1/audit?action=cluster.tls.update");
+    expect(JSON.stringify(audit.body)).toContain("cluster.tls.update");
+  });
+});
+
 describe("deployment runs", () => {
   it("records each step and follows the rollout from the agent's reports", async () => {
     await admit(D1, "1.0.0");

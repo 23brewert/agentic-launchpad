@@ -5,6 +5,7 @@ import {
   DEFAULT_QUOTAS,
   environmentName,
   RenderError,
+  type IngressTls,
   type K8sObject,
   type RenderContext,
 } from "./context.js";
@@ -54,11 +55,28 @@ export function internalUrl(name: string): string {
   return `http://${name}`;
 }
 
+/** The TLS setting in effect: ctx.tls, else the legacy tlsClusterIssuer. */
+export function ingressTls(ctx: RenderContext): IngressTls | undefined {
+  if (ctx.tls?.issuer) return ctx.tls;
+  return ctx.tlsClusterIssuer ? { issuer: ctx.tlsClusterIssuer, issuerKind: "ClusterIssuer", redirect: false } : undefined;
+}
+
+/** Which redirect mechanism the ingress class supports. */
+export function redirectStyle(ingressClassName: string | undefined): "traefik" | "nginx" | undefined {
+  const name = (ingressClassName ?? "").toLowerCase();
+  if (name.includes("traefik")) return "traefik";
+  if (name.includes("nginx")) return "nginx";
+  return undefined;
+}
+
+/** Name of the Traefik Middleware that redirects plain HTTP in each environment namespace. */
+export const HTTPS_REDIRECT_MIDDLEWARE = "launchpad-https-redirect";
+
 /** Public URL of a service with an ingress, as the platform serves it in this environment. */
 export function publicUrl(svc: Service, ctx: RenderContext): string | undefined {
   if (!svc.ingress) return undefined;
   const path = svc.ingress.path === "/" ? "" : svc.ingress.path.replace(/\/+$/, "");
-  return `${ctx.tlsClusterIssuer ? "https" : "http"}://${hostFor(svc, ctx)}${path}`;
+  return `${ingressTls(ctx) ? "https" : "http"}://${hostFor(svc, ctx)}${path}`;
 }
 
 /**
@@ -400,6 +418,14 @@ function serviceObjects(
 
   if (svc.ingress) {
     const host = hostFor(svc, ctx);
+    const tls = ingressTls(ctx);
+    const annotations: Record<string, string> = {};
+    if (tls) {
+      annotations[tls.issuerKind === "Issuer" ? "cert-manager.io/issuer" : "cert-manager.io/cluster-issuer"] = tls.issuer;
+      const style = tls.redirect ? redirectStyle(ctx.ingressClassName) : undefined;
+      if (style === "traefik") annotations["traefik.ingress.kubernetes.io/router.middlewares"] = `${ns}-${HTTPS_REDIRECT_MIDDLEWARE}@kubernetescrd`;
+      if (style === "nginx") annotations["nginx.ingress.kubernetes.io/force-ssl-redirect"] = "true";
+    }
     objects.push({
       apiVersion: "networking.k8s.io/v1",
       kind: "Ingress",
@@ -407,11 +433,11 @@ function serviceObjects(
         name: svc.name,
         namespace: ns,
         labels,
-        ...(ctx.tlsClusterIssuer ? { annotations: { "cert-manager.io/cluster-issuer": ctx.tlsClusterIssuer } } : {}),
+        ...(Object.keys(annotations).length ? { annotations } : {}),
       },
       spec: {
         ...(ctx.ingressClassName ? { ingressClassName: ctx.ingressClassName } : {}),
-        ...(ctx.tlsClusterIssuer ? { tls: [{ hosts: [host], secretName: `${svc.name}-tls` }] } : {}),
+        ...(tls ? { tls: [{ hosts: [host], secretName: `${svc.name}-tls` }] } : {}),
         rules: [
           {
             host,
@@ -461,11 +487,21 @@ export function renderEnvironment(spec: LaunchpadSpec, ctx: RenderContext): Rend
   objects.push(...catalog.objects);
   objects.push(...secretObjects(spec, ctx, ns));
 
+  const tls = ingressTls(ctx);
+  if (tls?.redirect && redirectStyle(ctx.ingressClassName) === "traefik" && spec.services.some((svc) => svc.ingress)) {
+    objects.push({
+      apiVersion: "traefik.io/v1alpha1",
+      kind: "Middleware",
+      metadata: { name: HTTPS_REDIRECT_MIDDLEWARE, namespace: ns, labels: commonLabels(ctx) },
+      spec: { redirectScheme: { scheme: "https", permanent: true } },
+    });
+  }
+
   const urls: Record<string, string> = {};
   for (const svc of spec.services) {
     objects.push(...serviceObjects(svc, ctx, ns, catalog.connections, spec));
     if (svc.ingress) {
-      urls[svc.name] = `${ctx.tlsClusterIssuer ? "https" : "http"}://${hostFor(svc, ctx)}${svc.ingress.path}`;
+      urls[svc.name] = `${ingressTls(ctx) ? "https" : "http"}://${hostFor(svc, ctx)}${svc.ingress.path}`;
     }
   }
   return { namespace: ns, objects, generatedSecrets: catalog.secrets, urls };

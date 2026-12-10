@@ -9,7 +9,8 @@ import {
 } from "@launchpad/core";
 import type { Actor, CapacityRepository, ClusterRepository, DeploymentRunRepository, GuardrailsRepository, Repository, Resource, SettingsRepository } from "@launchpad/db";
 import { checkFleetWatch, type ReportedGitRepo } from "../deploy/fleet-watch.js";
-import { ClusterStatusReport, type EnvironmentStatus, operatorStatus } from "@launchpad/deploy";
+import { ClusterStatusReport, type EnvironmentStatus, type IngressTls, operatorStatus } from "@launchpad/deploy";
+import { effectiveTls } from "../deploy/tls.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { randomToken, sha256 } from "../auth/crypto.js";
@@ -36,6 +37,8 @@ export interface ClusterRouteDeps {
   gitops?: GitOpsWriter;
   /** Deployment runs rolling out on the cluster move forward with each report. */
   runs?: DeploymentRunRepository;
+  /** Install-wide HTTPS default, shown for clusters without their own setting. */
+  tls?: IngressTls;
 }
 
 /** The agent's status route checks its own bearer token instead of a user session. */
@@ -56,6 +59,7 @@ const CreateClusterInput = z
     ingressClassName: z.string().min(1).max(63).optional(),
     fleet: z.lazy(() => FleetSettings).optional(),
     network: z.lazy(() => NetworkSettings).optional(),
+    tls: z.lazy(() => TlsSettings).optional(),
   })
   .strict();
 
@@ -68,6 +72,21 @@ const NetworkSettings = z
     monitoringNamespaces: z.array(NAMESPACE).max(5).nullable().default(null),
   })
   .strict();
+
+/** HTTPS for the cluster's environment ingresses; null uses the install default. */
+const TlsSettings = z
+  .discriminatedUnion("mode", [
+    z.object({ mode: z.literal("off") }).strict(),
+    z
+      .object({
+        mode: z.literal("on"),
+        issuer: z.string().regex(/^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$/, { message: "use the cert-manager issuer's name, such as vault-issuer" }),
+        issuerKind: z.enum(["ClusterIssuer", "Issuer"]).default("ClusterIssuer"),
+        redirect: z.boolean().default(true),
+      })
+      .strict(),
+  ])
+  .nullable();
 
 const K8S_NAME = z.string().regex(/^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$/, { message: "use a Kubernetes object name" });
 
@@ -111,6 +130,7 @@ export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDe
           ...c,
           agentCompatibility: agentCompatibility(c.agentVersion),
           agentSilent: agentSilent(c),
+          effectiveTls: effectiveTls(c.tls, deps.tls),
           ...(capacity
             ? {
                 capacity: cap ? { totals: cap.totals ?? {}, storageClasses: cap.storageClasses ?? [], pending: cap.pending ?? null, observedAt: row?.capacityObservedAt ?? null } : null,
@@ -195,6 +215,14 @@ export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDe
       monitoringNamespaces: monitoringNamespaces?.length ? [...new Set(monitoringNamespaces)] : null,
     });
     return { cluster };
+  });
+
+  app.put<{ Params: { name: string } }>("/api/v1/clusters/:name/tls", async (request, reply) => {
+    const parsed = TlsSettings.safeParse(request.body ?? null);
+    if (!parsed.success) return reply.code(400).send({ error: "invalid_request", issues: parsed.error.issues });
+    await authorize(request, "cluster.manage", { type: "global" });
+    const cluster = await clusters.setTls(actorOf(request), request.params.name, parsed.data);
+    return { cluster: { ...cluster, effectiveTls: effectiveTls(cluster.tls, deps.tls) } };
   });
 
   app.post<{ Params: { name: string } }>("/api/v1/clusters/:name/token", async (request) => {

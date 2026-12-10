@@ -51,6 +51,20 @@ export const DEFAULT_OPERATOR_NAMESPACES: Record<CatalogKind, string> = {
 };
 
 /** Everything the renderer needs besides the spec. The platform fills this in. */
+/** How an environment's ingresses get certificates. */
+export interface IngressTls {
+  /** Name of the cert-manager issuer. */
+  issuer: string;
+  /** ClusterIssuer (default) serves every namespace; an Issuer must exist in each environment's namespace. */
+  issuerKind?: "ClusterIssuer" | "Issuer";
+  /**
+   * Redirect plain HTTP to HTTPS. Rendered for Traefik (a redirectScheme
+   * Middleware) and ingress-nginx (force-ssl-redirect), picked by the ingress
+   * class name; other controllers keep their own default.
+   */
+  redirect?: boolean;
+}
+
 export interface RenderContext {
   /** Project slug, a DNS label. */
   project: string;
@@ -73,8 +87,10 @@ export interface RenderContext {
   /** Base domain for ingress hosts on the target cluster, for example apps.example.internal. */
   baseDomain: string;
   ingressClassName?: string;
-  /** cert-manager ClusterIssuer for ingress TLS. TLS is skipped when unset. */
+  /** cert-manager ClusterIssuer for ingress TLS. TLS is skipped when unset. tls wins over it. */
   tlsClusterIssuer?: string;
+  /** HTTPS for ingresses: the cert-manager issuer, its kind, and whether plain HTTP redirects. Wins over tlsClusterIssuer. */
+  tls?: IngressTls;
   /** Namespace of the ingress controller, allowed through the network policy. */
   ingressControllerNamespace?: string;
   /** Namespaces of the ingress controllers; wins over ingressControllerNamespace. Default kube-system. */

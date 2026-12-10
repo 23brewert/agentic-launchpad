@@ -50,7 +50,7 @@ import type { GitOpsWriter } from "./deploy/gitops.js";
 import { registerDeployRoutes } from "./deploy/routes.js";
 import { registerLifecycleRoutes } from "./lifecycle/routes.js";
 import { registerSecretRoutes } from "./secrets/routes.js";
-import type { RenderContext } from "@launchpad/deploy";
+import type { IngressTls, RenderContext } from "@launchpad/deploy";
 import { describeEnvironment, environmentCatalog, registerEnvironmentRoutes } from "./environments-routes.js";
 import { effectiveBranding, registerSettingsRoutes } from "./settings-routes.js";
 import { catalogImageSource, registerCatalogImageRoutes } from "./catalog-images.js";
@@ -72,8 +72,10 @@ export interface AppOptions {
   gitops?: GitOpsWriter;
   /** Allowed catalog images by kind and version, from LAUNCHPAD_CATALOG_IMAGES. */
   catalogImages?: RenderContext["catalogImages"];
-  /** cert-manager ClusterIssuer for environment ingresses (LAUNCHPAD_TLS_CLUSTER_ISSUER). */
+  /** cert-manager ClusterIssuer for environment ingresses. Superseded by tls; kept for embedders. */
   tlsClusterIssuer?: string;
+  /** Install-wide HTTPS default for clusters without their own setting (LAUNCHPAD_TLS_*). */
+  tls?: IngressTls;
   /** Signers the gate worker trusts (LAUNCHPAD_SIGNING_TRUST), shown in get_policy. */
   signingTrust?: SigningTrust[];
   settings: SettingsRepository;
@@ -152,6 +154,8 @@ function parse<T extends z.ZodTypeAny>(schema: T, body: unknown, reply: FastifyR
  */
 export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   const { repo, rbac } = options;
+  const installTls: IngressTls | undefined =
+    options.tls ?? (options.tlsClusterIssuer ? { issuer: options.tlsClusterIssuer, issuerKind: "ClusterIssuer", redirect: false } : undefined);
 
   /** Checks the signed-in user's roles; denials are audited and return 403. */
   async function authorize(request: FastifyRequest, action: Action, resource: Resource): Promise<void> {
@@ -351,6 +355,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     ...guardrailDeps,
     ...(options.gitops ? { gitops: options.gitops } : {}),
     ...(options.runs ? { runs: options.runs } : {}),
+    ...(installTls ? { tls: installTls } : {}),
   });
   if (options.agentRequests) {
     registerLogsRoutes(app, {
@@ -394,7 +399,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     deploys: options.deploys,
     ...(options.gitops ? { gitops: options.gitops } : {}),
     catalogImages: () => catalogImages.effective(),
-    ...(options.tlsClusterIssuer ? { tlsClusterIssuer: options.tlsClusterIssuer } : {}),
+    ...(installTls ? { tls: installTls } : {}),
     ...(options.lifecycle ? { lifecycle: options.lifecycle } : {}),
     ...(options.secretStores ? { secretStores: options.secretStores } : {}),
     ...(options.secretsNamespace ? { secretsNamespace: options.secretsNamespace } : {}),

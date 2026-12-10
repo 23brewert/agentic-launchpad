@@ -1,7 +1,9 @@
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { Database } from "./client.js";
 import { type Actor, DomainError } from "./repository.js";
-import { auditEvents, clusters, environmentStatus, environments } from "./schema.js";
+import { type ClusterTlsSettings, auditEvents, clusters, environmentStatus, environments } from "./schema.js";
+
+export type { ClusterTlsSettings };
 
 export type ClusterRow = typeof clusters.$inferSelect;
 /** A cluster as shown to people: never includes the token hash. */
@@ -64,10 +66,11 @@ export function createClusterRepository(db: Database) {
         tokenHash: string;
         fleet?: Partial<ClusterFleetSettings>;
         network?: Partial<ClusterNetworkSettings>;
+        tls?: ClusterTlsSettings | null;
       },
     ): Promise<Cluster> {
       if (!CLUSTER_NAME.test(input.name)) throw new DomainError("invalid", "cluster names are DNS labels");
-      const { fleet, network, ...rest } = input;
+      const { fleet, network, tls, ...rest } = input;
       try {
         return await db.transaction(async (tx) => {
           const [row] = await tx
@@ -81,6 +84,7 @@ export function createClusterRepository(db: Database) {
               fleetClientSecretName: fleet?.clientSecretName ?? null,
               ingressNamespaces: network?.ingressNamespaces ?? null,
               monitoringNamespaces: network?.monitoringNamespaces ?? null,
+              tls: tls ?? null,
               createdBy: actor.id,
             })
             .returning();
@@ -117,6 +121,16 @@ export function createClusterRepository(db: Database) {
           .returning();
         if (!row) throw new DomainError("not_found", `cluster ${name} not found`);
         await audit(tx as unknown as Database, actor, "cluster.network.update", name, { ...network });
+        return publicView(row);
+      });
+    },
+
+    /** HTTPS for the cluster's environment ingresses; null uses the install default. Takes effect on each environment's next deploy. */
+    async setTls(actor: Actor, name: string, tls: ClusterTlsSettings | null): Promise<Cluster> {
+      return db.transaction(async (tx) => {
+        const [row] = await tx.update(clusters).set({ tls }).where(eq(clusters.name, name)).returning();
+        if (!row) throw new DomainError("not_found", `cluster ${name} not found`);
+        await audit(tx as unknown as Database, actor, "cluster.tls.update", name, { tls });
         return publicView(row);
       });
     },

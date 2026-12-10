@@ -1,6 +1,7 @@
 import { type Action, environmentNameOf, formatImageRef, parseImageRef, resolveEnvironment } from "@launchpad/core";
 import type { Actor, CapacityRepository, ClusterRepository, DeployRepository, DeploymentRunRepository, GuardrailsRepository, LifecycleRepository, Repository, Resource, SecretStoreRepository, SettingsRepository } from "@launchpad/db";
-import { credentialEnvIssues, type EnvironmentStatus, inputsFor, missingApis, RenderError, type RenderContext, parseSpec, renderEnvironment, renderFleet } from "@launchpad/deploy";
+import { credentialEnvIssues, type EnvironmentStatus, type IngressTls, inputsFor, missingApis, RenderError, type RenderContext, parseSpec, renderEnvironment, renderFleet } from "@launchpad/deploy";
+import { effectiveTls, renderTls } from "./tls.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { GitOpsError, type GitOpsWriter } from "./gitops.js";
@@ -17,7 +18,8 @@ export interface DeployRouteDeps {
   gitops?: GitOpsWriter;
   /** Allowed catalog images: chart values with the portal's on top. */
   catalogImages?: () => Promise<RenderContext["catalogImages"]>;
-  tlsClusterIssuer?: string;
+  /** Install-wide HTTPS default; a cluster's own setting wins. */
+  tls?: IngressTls;
   /** Records what was deployed, so auto-teardown can hibernate and wake it. */
   lifecycle?: LifecycleRepository;
   /** Secret stores the spec's secrets can name. Without it, a spec that declares secrets fails to render. */
@@ -258,6 +260,7 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
         });
       }
 
+      const tls = renderTls(effectiveTls(cluster.tls, deps.tls));
       const ctx: RenderContext = {
         project: project.slug,
         tier: tier.data,
@@ -269,7 +272,7 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
         ...(cluster.ingressNamespaces?.length ? { ingressControllerNamespaces: cluster.ingressNamespaces } : {}),
         ...(cluster.monitoringNamespaces?.length ? { monitoringNamespaces: cluster.monitoringNamespaces } : {}),
         ...(deps.catalogImages ? { catalogImages: await deps.catalogImages() } : {}),
-        ...(deps.tlsClusterIssuer ? { tlsClusterIssuer: deps.tlsClusterIssuer } : {}),
+        ...(tls ? { tls } : {}),
         ...(spec.secrets.length && deps.secretStores
           ? { secretStores: await resolvedStoresFor(deps.secretStores, project, tier.data, deps.secretsNamespace, envName) }
           : {}),

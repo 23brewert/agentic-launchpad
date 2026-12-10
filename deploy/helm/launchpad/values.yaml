@@ -129,9 +129,16 @@ gitops:
 catalogImages: {}
 
 tls:
-  # cert-manager ClusterIssuer that environment ingresses use for certificates,
-  # on every cluster. Empty serves environments over plain HTTP.
+  # Default cert-manager issuer that environment ingresses use for certificates,
+  # on every cluster without its own setting (Admin > Clusters > Network).
+  # Empty serves those environments over plain HTTP.
   clusterIssuer: ""
+  # ClusterIssuer serves every namespace. Issuer needs an issuer of that name in
+  # each environment's namespace.
+  issuerKind: ClusterIssuer
+  # Redirect plain HTTP to HTTPS. Rendered for Traefik and ingress-nginx ingress
+  # classes; other controllers keep their own behavior.
+  redirect: false
 
 gates:
   # Evidence older than this is collected again before a promotion.

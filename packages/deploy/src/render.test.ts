@@ -203,6 +203,35 @@ describe("renderEnvironment", () => {
     expect(prod.urls).toEqual({ web: "http://web-shop.apps.example.internal/" });
   });
 
+  it("asks cert-manager for a certificate and redirects plain HTTP per ingress controller", () => {
+    const legacy = renderEnvironment(spec, ctx({ tlsClusterIssuer: "corp-ca" }));
+    const legacyIngress = find(legacy.objects, "Ingress", "web")[0]! as any;
+    expect(legacyIngress.metadata.annotations).toEqual({ "cert-manager.io/cluster-issuer": "corp-ca" });
+    expect(legacyIngress.spec.tls).toEqual([{ hosts: ["web-shop-dev.apps.example.internal"], secretName: "web-tls" }]);
+    expect(find(legacy.objects, "Middleware")).toHaveLength(0);
+
+    const traefik = renderEnvironment(spec, ctx({ ingressClassName: "traefik", tlsClusterIssuer: "ignored", tls: { issuer: "vault-issuer", redirect: true } }));
+    const ingress = find(traefik.objects, "Ingress", "web")[0]! as any;
+    expect(ingress.metadata.annotations).toEqual({
+      "cert-manager.io/cluster-issuer": "vault-issuer",
+      "traefik.ingress.kubernetes.io/router.middlewares": "shop-dev-launchpad-https-redirect@kubernetescrd",
+    });
+    const middleware = find(traefik.objects, "Middleware", "launchpad-https-redirect")[0]! as any;
+    expect(middleware.metadata.namespace).toBe("shop-dev");
+    expect(middleware.spec).toEqual({ redirectScheme: { scheme: "https", permanent: true } });
+    expect(traefik.urls.web).toMatch(/^https:/);
+
+    const nginx = renderEnvironment(spec, ctx({ ingressClassName: "nginx", tls: { issuer: "team-ca", issuerKind: "Issuer", redirect: true } }));
+    expect((find(nginx.objects, "Ingress", "web")[0]! as any).metadata.annotations).toEqual({
+      "cert-manager.io/issuer": "team-ca",
+      "nginx.ingress.kubernetes.io/force-ssl-redirect": "true",
+    });
+    expect(find(nginx.objects, "Middleware")).toHaveLength(0);
+
+    const other = renderEnvironment(spec, ctx({ ingressClassName: "haproxy", tls: { issuer: "corp-ca", redirect: true } }));
+    expect(Object.keys((find(other.objects, "Ingress", "web")[0]! as any).metadata.annotations)).toEqual(["cert-manager.io/cluster-issuer"]);
+  });
+
   it("is deterministic and serializes to valid YAML", () => {
     const a = toYaml(renderEnvironment(spec, ctx()).objects);
     const b = toYaml(renderEnvironment(spec, ctx()).objects);
