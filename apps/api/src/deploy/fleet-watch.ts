@@ -7,6 +7,8 @@ export interface ReportedGitRepo {
   paths?: string[];
   ready: boolean;
   message?: string;
+  /** The commit Fleet last fetched. */
+  commit?: string;
 }
 
 export interface ExpectedWatch {
@@ -103,4 +105,50 @@ export function checkFleetWatch(expected: ExpectedWatch, reports: Map<string, Re
     state: "missing",
     message: `No reported GitRepo watches ${expected.path} in ${expected.repo}, so Fleet never applies this cluster's environments. Apply the root GitRepo below in ${expected.workspace}.`,
   };
+}
+
+/** Whether Fleet has picked up an environment's last deploy. */
+export interface EnvironmentSync {
+  state: "synced" | "pending" | "error" | "missing" | "unknown" | "not_deployed";
+  gitRepo: string;
+  message: string;
+  commit?: string;
+}
+
+/**
+ * Fleet's view of one environment's GitRepo against the last deploy's commit.
+ * gitRepos is undefined when the cluster does not run Fleet's manager (central
+ * Rancher) or its agent predates the report.
+ */
+export function environmentSync(
+  gitRepoName: string,
+  gitRepos: readonly ReportedGitRepo[] | undefined,
+  lastRun: { state: string; commitSha: string | null } | undefined,
+): EnvironmentSync {
+  const base = { gitRepo: gitRepoName };
+  if (!lastRun?.commitSha) return { ...base, state: "not_deployed", message: "Nothing has been committed for this environment yet." };
+  const commit = lastRun.commitSha;
+  if (lastRun.state === "succeeded") return { ...base, state: "synced", commit, message: "Fleet applied the last deploy and it rolled out." };
+  if (!gitRepos) {
+    return {
+      ...base,
+      state: "unknown",
+      commit,
+      message: "This cluster's agent cannot see Fleet's GitRepos (Fleet runs in a central Rancher, or the agent is older). Check the GitRepo in Rancher, or wait for the rollout.",
+    };
+  }
+  const repo = gitRepos.find((g) => g.name === gitRepoName);
+  if (!repo) {
+    return {
+      ...base,
+      state: "missing",
+      commit,
+      message: `No GitRepo ${gitRepoName} on the cluster yet. Fleet's bootstrap GitRepo creates it from the deployments repository; if this lasts more than a few minutes, the cluster's Fleet tab shows whether that bootstrap GitRepo exists and watches the right folder.`,
+    };
+  }
+  if (!repo.ready) return { ...base, state: "error", commit, message: `Fleet reports the GitRepo not ready: ${repo.message ?? "no reason given"}` };
+  if (repo.commit && repo.commit !== commit) {
+    return { ...base, state: "pending", commit, message: `Fleet is at commit ${repo.commit.slice(0, 7)}; the last deploy is ${commit.slice(0, 7)}. Fleet polls the repository, usually within a minute.` };
+  }
+  return { ...base, state: "synced", commit, message: "Fleet fetched the last deploy; the rollout is in progress." };
 }

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import type { K8sObject, RenderContext } from "./context.js";
-import { missingApis, operatorStatus } from "./operators.js";
+import { ingressClassProblem, missingApis, operatorStatus } from "./operators.js";
 import { renderFleet } from "./fleet.js";
 import { CA_BUNDLE_CONFIGMAP, GENERATED_SECRETS_CONFIGMAP, renderEnvironment, toYaml } from "./render.js";
 import { parseSpec, type LaunchpadSpec } from "./spec.js";
@@ -115,6 +115,7 @@ describe("renderEnvironment", () => {
     expect(pod.automountServiceAccountToken).toBe(false);
     expect(c.securityContext).toMatchObject({ readOnlyRootFilesystem: true, allowPrivilegeEscalation: false });
     expect(c.readinessProbe.httpGet).toEqual({ path: "/ready", port: 9000 });
+    expect(c.livenessProbe.httpGet).toEqual({ path: "/ready", port: 9000 });
     expect(c.env.map((e: any) => e.name)).toEqual([
       "ORDERS_DB_URL",
       "API_CACHE_HOST",
@@ -203,6 +204,46 @@ describe("renderEnvironment", () => {
     expect(prod.urls).toEqual({ web: "http://web-shop.apps.example.internal/" });
   });
 
+  it("asks cert-manager for a certificate and redirects plain HTTP per ingress controller", () => {
+    const legacy = renderEnvironment(spec, ctx({ tlsClusterIssuer: "corp-ca" }));
+    const legacyIngress = find(legacy.objects, "Ingress", "web")[0]! as any;
+    expect(legacyIngress.metadata.annotations).toEqual({ "cert-manager.io/cluster-issuer": "corp-ca" });
+    expect(legacyIngress.spec.tls).toEqual([{ hosts: ["web-shop-dev.apps.example.internal"], secretName: "web-tls" }]);
+    expect(find(legacy.objects, "Middleware")).toHaveLength(0);
+
+    const traefik = renderEnvironment(spec, ctx({ ingressClassName: "traefik", tlsClusterIssuer: "ignored", tls: { issuer: "vault-issuer", redirect: true } }));
+    const ingress = find(traefik.objects, "Ingress", "web")[0]! as any;
+    expect(ingress.metadata.annotations).toEqual({
+      "cert-manager.io/cluster-issuer": "vault-issuer",
+      "traefik.ingress.kubernetes.io/router.middlewares": "shop-dev-launchpad-https-redirect@kubernetescrd",
+    });
+    const middleware = find(traefik.objects, "Middleware", "launchpad-https-redirect")[0]! as any;
+    expect(middleware.metadata.namespace).toBe("shop-dev");
+    expect(middleware.spec).toEqual({ redirectScheme: { scheme: "https", permanent: true } });
+    expect(traefik.urls.web).toMatch(/^https:/);
+
+    const nginx = renderEnvironment(spec, ctx({ ingressClassName: "nginx", tls: { issuer: "team-ca", issuerKind: "Issuer", redirect: true } }));
+    expect((find(nginx.objects, "Ingress", "web")[0]! as any).metadata.annotations).toEqual({
+      "cert-manager.io/issuer": "team-ca",
+      "nginx.ingress.kubernetes.io/force-ssl-redirect": "true",
+    });
+    expect(find(nginx.objects, "Middleware")).toHaveLength(0);
+
+    const other = renderEnvironment(spec, ctx({ ingressClassName: "haproxy", tls: { issuer: "corp-ca", redirect: true } }));
+    expect(Object.keys((find(other.objects, "Ingress", "web")[0]! as any).metadata.annotations)).toEqual(["cert-manager.io/cluster-issuer"]);
+  });
+
+  it("probes liveness on its own path when one is set", () => {
+    const own = parseSpec(
+      "apiVersion: launchpad/v1alpha1\nkind: App\nmetadata: { name: shop }\nservices:\n  - name: api\n    image: ghcr.io/example/shop-api\n    port: 9000\n    healthCheck: { path: /ready, livenessPath: /livez }\n",
+    );
+    if (!own.ok) throw new Error(JSON.stringify(own.issues));
+    const c = (find(renderEnvironment(own.spec, ctx()).objects, "Deployment", "api")[0]! as any).spec.template.spec.containers[0];
+    expect(c.readinessProbe.httpGet.path).toBe("/ready");
+    expect(c.startupProbe.httpGet.path).toBe("/ready");
+    expect(c.livenessProbe.httpGet).toEqual({ path: "/livez", port: 9000 });
+  });
+
   it("is deterministic and serializes to valid YAML", () => {
     const a = toYaml(renderEnvironment(spec, ctx()).objects);
     const b = toYaml(renderEnvironment(spec, ctx()).objects);
@@ -288,5 +329,17 @@ describe("operator check", () => {
     expect(missing[0]!.operator?.install).toContain("ot-helm/redis-operator");
     expect(missing[1]!.operator).toBeUndefined();
     expect(operatorStatus(["postgresql.cnpg.io/v1"])!.find((o) => o.name === "CloudNativePG")!.installed).toBe(true);
+    expect(operatorStatus(["traefik.io/v1alpha1"])!.some((o) => o.name === "Traefik CRDs")).toBe(false);
+  });
+
+  it("refuses an ingress class the cluster does not have", () => {
+    const ingress = [{ kind: "Ingress" }];
+    const classes = [{ name: "nginx", controller: "k8s.io/ingress-nginx", default: true }];
+    expect(ingressClassProblem("traefik", undefined, ingress)).toBeUndefined();
+    expect(ingressClassProblem("traefik", classes, [{ kind: "Deployment" }])).toBeUndefined();
+    expect(ingressClassProblem("traefik", classes, ingress)).toBe('the cluster has no IngressClass "traefik"; it has nginx (k8s.io/ingress-nginx, default)');
+    expect(ingressClassProblem("nginx", classes, ingress)).toBeUndefined();
+    expect(ingressClassProblem(null, classes, ingress)).toBeUndefined();
+    expect(ingressClassProblem(null, [{ name: "nginx", controller: "k8s.io/ingress-nginx" }], ingress)).toMatch(/none of its IngressClasses is the default/);
   });
 });

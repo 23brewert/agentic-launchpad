@@ -48,6 +48,10 @@ type Connection struct {
 	DNSQueries  []string   `json:"dnsQueries,omitempty"`
 	FirstSeenAt time.Time  `json:"firstSeenAt"`
 	LastSeenAt  time.Time  `json:"lastSeenAt"`
+	// LastDroppedAt and LastAllowedAt tell a policy that has since been
+	// fixed (allowed after the last drop) from one still denying traffic.
+	LastDroppedAt *time.Time `json:"lastDroppedAt,omitempty"`
+	LastAllowedAt *time.Time `json:"lastAllowedAt,omitempty"`
 }
 
 // Connections is the connections block of an environment in the status report.
@@ -84,6 +88,8 @@ type edge struct {
 	httpProto   string
 	queries     []string
 	first, last time.Time
+	lastDropped time.Time
+	lastAllowed time.Time
 }
 
 // Aggregator keeps hourly counts per connection. It is safe for concurrent use.
@@ -279,6 +285,13 @@ func (a *Aggregator) Add(f *Flow) {
 		e.first = at
 	}
 	b := e.bucket(hour)
+	if f.Verdict == VerdictDropped {
+		if at.After(e.lastDropped) {
+			e.lastDropped = at
+		}
+	} else if at.After(e.lastAllowed) {
+		e.lastAllowed = at
+	}
 	switch {
 	case f.Verdict == VerdictDropped:
 		b.dropped++
@@ -375,6 +388,14 @@ func (a *Aggregator) Snapshot(now time.Time, namespaces []string) map[string]*Co
 		}
 		c.From, c.To, c.Protocol, c.Port, c.L7 = e.from, e.to, e.protocol, e.port, e.l7
 		c.FirstSeenAt, c.LastSeenAt = e.first, e.last
+		if c.Dropped > 0 && !e.lastDropped.IsZero() {
+			d := e.lastDropped
+			c.LastDroppedAt = &d
+		}
+		if !e.lastAllowed.IsZero() && e.lastAllowed.Unix()/3600 > cutoff {
+			al := e.lastAllowed
+			c.LastAllowedAt = &al
+		}
 		if e.l7 == "http" {
 			c.HTTP = &HTTPStats{Requests: req, Errors4xx: e4, Errors5xx: e5, Methods: limit(e.methods, maxMethods), Protocol: e.httpProto}
 			c.Flows += req

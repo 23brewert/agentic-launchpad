@@ -19,7 +19,8 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint src",
-    "test": "vitest run"
+    "test": "vitest run",
+    "docs:reference": "UPDATE_REFERENCE=1 vitest run src/reference.test.ts"
   },
   "dependencies": {
     "@launchpad/core": "workspace:*",

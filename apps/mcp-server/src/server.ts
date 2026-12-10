@@ -136,10 +136,11 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
     {
       title: "Get launchpad.yaml reference",
       description:
-        "Returns the full launchpad.yaml reference: every field with defaults, how services call each other " +
-        "(http://<name>, LAUNCHPAD_<NAME>_URL), how ingress hosts and paths route, common app shapes (front end + API, " +
-        "workers), what is not supported, a JSON Schema and worked examples. Read it before writing launchpad.yaml " +
-        "instead of guessing fields.",
+        "Returns the full launchpad.yaml reference, generated from the schema validate_config uses: every field at every " +
+        "depth with its type, whether it is required, its default, allowed values and an example; what the platform sets " +
+        "instead of the file (HTTPS and certificates, hostnames, namespaces, ingress class); how services call each other " +
+        "(http://<name>, LAUNCHPAD_<NAME>_URL); how ingress hosts and paths route; common app shapes; a JSON Schema and " +
+        "worked examples. Read it before writing launchpad.yaml instead of guessing fields.",
       inputSchema: {
         part: z
           .enum(["all", "reference", "examples", "schema"])
@@ -254,9 +255,10 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
     {
       title: "Get org policy",
       description:
-        "Returns the platform's build and runtime rules, the org's allowed base images (with how they match), the signers " +
-        "images and attestations must be signed by (signing.trusted), and (with projectId) the quality, security and " +
-        "reliability thresholds per environment. Read this before writing a Dockerfile or a CI pipeline.",
+        "Returns the platform's build and runtime rules, how each cluster serves environments (routing: base domain, " +
+        "ingress class, whether it serves HTTPS and redirects HTTP), the org's allowed base images (with how they match), " +
+        "the signers images and attestations must be signed by (signing.trusted), and (with projectId) the quality, " +
+        "security and reliability thresholds per environment. Read this before writing a Dockerfile or a CI pipeline.",
       inputSchema: { projectId: UUID.optional().describe("Project id, to include its gate thresholds") },
       annotations: { readOnlyHint: true },
     },

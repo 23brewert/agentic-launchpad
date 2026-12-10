@@ -1474,6 +1474,17 @@ select.input {
   font-size: var(--lp-text-small);
 }
 
+.env-problems {
+  margin: 0;
+  padding: var(--lp-space-2) 0 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--lp-space-1);
+  font-size: var(--lp-text-small);
+  overflow-wrap: anywhere;
+}
+
 .env-list li {
   display: flex;
   justify-content: space-between;

@@ -8,6 +8,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -259,6 +260,10 @@ func (f fakeProm) Vector(_ context.Context, query string) ([]Sample, error) { re
 func TestComponents(t *testing.T) {
 	replicas := int32(1)
 	client := fake.NewSimpleClientset(
+		&networkingv1.IngressClass{
+			ObjectMeta: metav1.ObjectMeta{Name: "traefik", Annotations: map[string]string{"ingressclass.kubernetes.io/is-default-class": "true"}},
+			Spec:       networkingv1.IngressClassSpec{Controller: "traefik.io/ingress-controller"},
+		},
 		&appsv1.Deployment{
 			ObjectMeta: metav1.ObjectMeta{Name: "cert-manager", Namespace: "cert-manager"},
 			Spec:       appsv1.DeploymentSpec{Replicas: &replicas, Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Image: "quay.io/jetstack/cert-manager-controller:v1.19.2@sha256:abc"}}}}},
@@ -295,7 +300,7 @@ func TestComponents(t *testing.T) {
 		"apiVersion": "fleet.cattle.io/v1alpha1", "kind": "GitRepo",
 		"metadata": map[string]any{"name": "launchpad-environments", "namespace": "fleet-local"},
 		"spec":     map[string]any{"repo": "https://github.com/example-org/deployments.git", "branch": "main", "paths": []any{"fleet/gitrepos"}},
-		"status":   map[string]any{"conditions": []any{map[string]any{"type": "Ready", "status": "False", "message": "authentication required"}}},
+		"status":   map[string]any{"commit": "abc1234", "conditions": []any{map[string]any{"type": "Ready", "status": "False", "message": "authentication required"}}},
 	}}
 	c := &Collector{Client: client, Dynamic: dyn(expiring, root), Now: func() time.Time { return time.Unix(0, 0) }}
 	probes, err := ParseProbeOverrides("opencost=monitoring/opencost", DefaultProbes)
@@ -331,8 +336,11 @@ func TestComponents(t *testing.T) {
 	if _, ok := by["csi:rancher.io/local-path"]; ok {
 		t.Error("local-path is not a CSI driver")
 	}
-	if len(h.GitRepos) != 1 || h.GitRepos[0].Repo != "https://github.com/example-org/deployments.git" || h.GitRepos[0].Paths[0] != "fleet/gitrepos" || h.GitRepos[0].Ready || h.GitRepos[0].Message != "authentication required" {
+	if len(h.GitRepos) != 1 || h.GitRepos[0].Repo != "https://github.com/example-org/deployments.git" || h.GitRepos[0].Paths[0] != "fleet/gitrepos" || h.GitRepos[0].Ready || h.GitRepos[0].Message != "authentication required" || h.GitRepos[0].Commit != "abc1234" {
 		t.Errorf("gitRepos = %+v", h.GitRepos)
+	}
+	if len(h.IngressClasses) != 1 || h.IngressClasses[0] != (IngressClass{Name: "traefik", Controller: "traefik.io/ingress-controller", Default: true}) {
+		t.Errorf("ingressClasses = %+v", h.IngressClasses)
 	}
 	if strings.Join(h.APIs, ",") != "apps/v1,postgresql.cnpg.io/v1,v1" {
 		t.Errorf("apis = %v", h.APIs)

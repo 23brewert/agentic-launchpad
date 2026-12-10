@@ -11,11 +11,14 @@ output, so a deploy is a reviewable Git diff.
 The agent (or a person) writes it next to the app. It is language agnostic:
 every service is a container image and a port. See
 [`packages/deploy/examples/shop.launchpad.yaml`](../packages/deploy/examples/shop.launchpad.yaml).
+Every field, with its type, default, allowed values and an example, is in
+[launchpad-yaml.md](launchpad-yaml.md), generated from the schema; the summary
+below is the short version.
 
 | Field | Meaning |
 | --- | --- |
 | `services[].image` | Image repository. The platform pins the digest that passed the gates for each environment; tags are never deployed. |
-| `services[].port`, `healthCheck` | Container port and HTTP health path (probes fall back to a TCP check). Leave `port` out for a background worker: it gets no Service, ingress or probes. |
+| `services[].port`, `healthCheck` | Container port and HTTP health path (probes fall back to a TCP check). `healthCheck.livenessPath` gives the liveness probe its own path, so a dependency outage takes pods out of traffic without restarting them. Leave `port` out for a background worker: it gets no Service, ingress or probes. |
 | `services[].replicas`, `dependencies[].replicas`, `storage` | A number, or a map by tier such as `{ dev: 1, prod: 3 }`. |
 | `services[].ingress` | Expose the service at `<host>-<project>-<tier>.<cluster base domain>` (no tier in prod); `host` defaults to the service name. See [Routing between services](#routing-between-services). |
 | `services[].uses` | Catalog dependencies to inject as env vars. |
@@ -51,6 +54,7 @@ Scheduled jobs, TCP or UDP exposure and path rewrites are not supported yet.
 - A namespace `<project>-<tier>` enforcing the restricted Pod Security Standard, labelled with project, tier, team and cost center for usage and cost reports.
 - A ResourceQuota (per-tier defaults, overridable by org admins) and a LimitRange with container defaults. LoadBalancer and NodePort services are blocked.
 - Network policies: deny all, then allow traffic inside the namespace, DNS, the ingress controller to exposed services, catalog operators to their instances, Kubernetes API access for PostgreSQL and MinIO pods, the declared egress, and the cluster's monitoring namespaces to every pod when set. Set the ingress controller and monitoring namespaces on the cluster's **Network** tab (`PUT /api/v1/clusters/:name/network` with `ingressNamespaces` and `monitoringNamespaces`). The ingress default is `kube-system`, where RKE2's bundled Traefik runs; a Traefik or ingress-nginx you installed yourself usually runs in its own namespace, and requests from it time out until you add that namespace.
+- HTTPS on every Ingress when the cluster has an issuer: the cluster's own setting on its **Network** tab (`PUT /api/v1/clusters/:name/tls` with `{ mode: "on", issuer, issuerKind, redirect }`, `{ mode: "off" }`, or `null` for the install default), else the chart's `tls.clusterIssuer`. The Ingress gets the cert-manager annotation and a `<service>-tls` secret; with `redirect`, a Traefik class also gets a `launchpad-https-redirect` Middleware and ingress-nginx gets `force-ssl-redirect`. launchpad.yaml has no TLS field.
 - For declared secrets: a ClusterSecretStore per store, usable only from this namespace, and an ExternalSecret per secret whose keys sit under the store's prefix for the project and tier.
 - Per service: a ServiceAccount without a token, a Deployment (non-root, read-only root filesystem, all capabilities dropped, image pinned by digest), a Service, an Ingress when asked, and a PodDisruptionBudget when it runs more than one replica.
 
@@ -231,7 +235,13 @@ cluster, and the latest status (phase, URLs, services, dependencies, and
    repository. Re-deploying unchanged config makes no commit. Fleet applies it.
 
 The answer lists the commit, namespace, pinned images, public URLs and the
-secrets the cluster agent will generate, plus `runId`. When nothing changed
+secrets the cluster agent will generate, plus `runId` and `applied: pending`:
+Fleet applies the commit on its next poll. `get_environments` then shows
+`gitops.state` for each environment (`synced`, `pending`, `error`, `missing`,
+`unknown` when Fleet runs on a central Rancher the agent cannot see, or
+`not_deployed`) and, for a service or dependency that is not ready,
+`podProblem`: why its pods are not ready, such as an image pull, a crash loop
+or a failing health check. When nothing changed
 since the last deploy it also has `unchanged: true` and a `note`: no commit was
 made, so check the cluster's Fleet tab or `get_deployment` instead of waiting
 for a rollout. Every deploy is audited as `environment.deploy`.
@@ -300,6 +310,13 @@ name and its Helm install commands, before anything is committed. The
 cluster's **Components** tab lists each catalog operator as installed or not,
 and the Clusters list counts the missing ones. Agents older than this check
 report no APIs, and deploys to their clusters skip it.
+
+The agent also reports the cluster's IngressClasses. A deploy with an exposed
+service is refused with `ingress_class_missing` when the cluster's ingress
+class (its **Network** tab) is not one of them, or when no class is set and
+none is the default: such an app would deploy and never be reachable.
+[first-cluster.md](first-cluster.md) lists every step a cluster needs, with a
+check for each.
 
 ## Try it
 

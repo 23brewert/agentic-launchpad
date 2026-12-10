@@ -40,6 +40,17 @@ type Health struct {
 	// runs here (Rancher's own cluster), so the control plane can tell
 	// whether one watches the GitOps repository. Nil when none can be listed.
 	GitRepos []GitRepo `json:"gitRepos,omitempty"`
+	// IngressClasses are the cluster's IngressClasses, so a deploy can tell
+	// whether the class it renders has a controller. Nil when they cannot be
+	// listed (an agent whose RBAC predates the list).
+	IngressClasses []IngressClass `json:"ingressClasses,omitempty"`
+}
+
+// IngressClass is one IngressClass and the controller that serves it.
+type IngressClass struct {
+	Name       string `json:"name"`
+	Controller string `json:"controller"`
+	Default    bool   `json:"default,omitempty"`
 }
 
 // GitRepo is what the control plane needs to know about a Fleet GitRepo.
@@ -51,6 +62,8 @@ type GitRepo struct {
 	Paths     []string `json:"paths,omitempty"`
 	Ready     bool     `json:"ready"`
 	Message   string   `json:"message,omitempty"`
+	// Commit is the Git commit Fleet last fetched for the GitRepo.
+	Commit string `json:"commit,omitempty"`
 }
 
 // MaxGitRepos caps the GitRepos in a report.
@@ -195,6 +208,7 @@ func (c *Collector) Components(ctx context.Context, probes []Probe, storageProvi
 	h.Components = append(h.Components, c.csiDrivers(ctx, storageProvisioners)...)
 	h.APIs = c.apis()
 	h.GitRepos = c.gitRepos(ctx)
+	h.IngressClasses = c.ingressClasses(ctx)
 	return h, nil
 }
 
@@ -214,6 +228,7 @@ func (c *Collector) gitRepos(ctx context.Context) []GitRepo {
 		g.Repo, _, _ = unstructured.NestedString(item.Object, "spec", "repo")
 		g.Branch, _, _ = unstructured.NestedString(item.Object, "spec", "branch")
 		g.Paths, _, _ = unstructured.NestedStringSlice(item.Object, "spec", "paths")
+		g.Commit, _, _ = unstructured.NestedString(item.Object, "status", "commit")
 		conditions, _, _ := unstructured.NestedSlice(item.Object, "status", "conditions")
 		for _, raw := range conditions {
 			cond, ok := raw.(map[string]any)
@@ -233,6 +248,24 @@ func (c *Collector) gitRepos(ctx context.Context) []GitRepo {
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].Namespace+"/"+out[i].Name < out[j].Namespace+"/"+out[j].Name
 	})
+	return out
+}
+
+// ingressClasses lists IngressClasses; nil when the agent may not list them.
+func (c *Collector) ingressClasses(ctx context.Context) []IngressClass {
+	list, err := c.Client.NetworkingV1().IngressClasses().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil
+	}
+	out := []IngressClass{}
+	for _, ic := range list.Items {
+		out = append(out, IngressClass{
+			Name:       ic.Name,
+			Controller: ic.Spec.Controller,
+			Default:    ic.Annotations["ingressclass.kubernetes.io/is-default-class"] == "true",
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
 

@@ -21,6 +21,14 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
+/**
+ * A cluster's HTTPS setting for environment ingresses. off serves plain HTTP
+ * even when the install has a default issuer; on names a cert-manager issuer.
+ */
+export type ClusterTlsSettings =
+  | { mode: "off" }
+  | { mode: "on"; issuer: string; issuerKind: "ClusterIssuer" | "Issuer"; redirect: boolean };
+
 export const orgUnitKind = pgEnum("org_unit_kind", ["company", "department", "team"]);
 export const environmentTier = pgEnum("environment_tier", ["dev", "test", "stage", "prod"]);
 export const actorType = pgEnum("actor_type", ["user", "agent", "service", "system", "anonymous"]);
@@ -308,6 +316,8 @@ export const clusters = pgTable("clusters", {
   ingressNamespaces: jsonb("ingress_namespaces").$type<string[]>(),
   /** Namespaces of Prometheus or other scrapers, let in to every pod for metrics. Null: none. */
   monitoringNamespaces: jsonb("monitoring_namespaces").$type<string[]>(),
+  /** HTTPS for environment ingresses on this cluster. Null: the install default (LAUNCHPAD_TLS_CLUSTER_ISSUER). */
+  tls: jsonb("tls").$type<ClusterTlsSettings>(),
   createdBy: text("created_by").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });

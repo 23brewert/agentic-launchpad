@@ -46,6 +46,56 @@ Prefer the identity-based methods (Kubernetes auth, workload identity, IRSA, OID
 
 Launchpad stores only non-secret settings: server URLs, the method, and the names of the Secret and ServiceAccount. Set `LAUNCHPAD_ESO_NAMESPACE` (Helm: `externalSecrets.namespace`) if the operator runs somewhere other than `external-secrets`.
 
+## Example: HashiCorp Vault in the cluster
+
+A Vault (or OpenBao) running in the cluster, here in namespace `vault`, with
+Kubernetes auth so no static credential exists anywhere.
+
+1. Create the ServiceAccount External Secrets signs in as:
+
+   ```sh
+   kubectl -n external-secrets create serviceaccount launchpad-vault
+   ```
+
+2. In Vault (`kubectl -n vault exec -it vault-0 -- sh`, then `vault login`):
+
+   ```sh
+   vault secrets enable -path=secret kv-v2          # skip if it exists
+   vault auth enable kubernetes                      # skip if it exists
+   vault write auth/kubernetes/config \
+     kubernetes_host="https://$KUBERNETES_SERVICE_HOST:$KUBERNETES_SERVICE_PORT"
+
+   vault policy write launchpad - <<'POLICY'
+   path "secret/data/*"     { capabilities = ["read"] }
+   path "secret/metadata/*" { capabilities = ["read", "list"] }
+   POLICY
+
+   vault write auth/kubernetes/role/launchpad \
+     bound_service_account_names=launchpad-vault \
+     bound_service_account_namespaces=external-secrets \
+     audience=vault policies=launchpad ttl=1h
+   ```
+
+3. In the portal, **Admin > Secret stores > Connect store**: provider
+   HashiCorp Vault, server `http://vault.vault.svc:8200` (`https://` when the
+   listener has TLS; a private CA must be trusted), KV mount `secret`, version
+   `v2`, sign-in **Kubernetes auth** with role `launchpad`, auth mount
+   `kubernetes`, audience `vault` and ServiceAccount `launchpad-vault`. Keep
+   the default key prefix `{project}/{tier}/` and tick the environments it
+   serves.
+
+4. Put a value where a project reads it. For project `shop` in `dev`, key
+   `stripe` with two fields:
+
+   ```sh
+   vault kv put secret/shop/dev/stripe api_key=... webhook_secret=...
+   ```
+
+The policy reads all of `secret/`; Launchpad keeps each environment to its own
+prefix with a per-environment store that only its namespace may use. To have
+Vault enforce the split as well, create one role and policy per project with
+paths such as `secret/data/shop/*`, and one store per project.
+
 ## Scope, environments and key prefixes
 
 - **Scope.** A store serves the whole organization, one department or team (and everything below it), or one project. Managing a store needs `secret_store.manage` at its scope: platform admins and security admins everywhere, org unit admins in their units.

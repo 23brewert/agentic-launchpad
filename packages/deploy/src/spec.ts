@@ -16,55 +16,108 @@ const Name = z
   .max(30)
   .regex(/^[a-z]([-a-z0-9]*[a-z0-9])?$/, {
     message: "use lowercase letters, digits and hyphens; start with a letter and end with a letter or digit",
-  });
+  })
+  .meta({ allowed: "1 to 30 lowercase letters, digits and hyphens; starts with a letter, ends with a letter or digit" });
 
-const Quantity = z.string().regex(/^[0-9]+(\.[0-9]+)?(m|Ki|Mi|Gi|Ti|k|M|G|T)?$/, {
-  message: 'use a Kubernetes quantity such as "250m", "1", "512Mi" or "10Gi"',
-});
+const Quantity = z
+  .string()
+  .regex(/^[0-9]+(\.[0-9]+)?(m|Ki|Mi|Gi|Ti|k|M|G|T)?$/, {
+    message: 'use a Kubernetes quantity such as "250m", "1", "512Mi" or "10Gi"',
+  })
+  .meta({ allowed: "a Kubernetes quantity: a number with an optional suffix m, k, M, G, T, Ki, Mi, Gi or Ti, such as 250m, 1, 512Mi or 10Gi" });
 
 /** A value that is either the same in every environment or set per tier. */
 function perTier<T extends z.ZodType>(schema: T) {
-  return z.union([schema, z.partialRecord(EnvironmentTier, schema)]);
+  return z.union([schema, z.partialRecord(EnvironmentTier, schema)]).meta({ perTier: true });
 }
 
-const EnvVarName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, {
-  message: "environment variable names use letters, digits and underscores, and do not start with a digit",
-});
+const EnvVarName = z
+  .string()
+  .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, {
+    message: "environment variable names use letters, digits and underscores, and do not start with a digit",
+  })
+  .meta({ allowed: "letters, digits and underscores, not starting with a digit" });
+
+const Port = z.number().int().min(1).max(65535).meta({ allowed: "a whole number from 1 to 65535" });
 
 export const Resources = z
   .object({
-    cpu: Quantity.default("250m"),
-    memory: Quantity.default("256Mi"),
+    cpu: Quantity.default("250m").meta({ description: "CPU the container requests and is limited to, in cores (250m is a quarter core).", examples: ["250m", "1"] }),
+    memory: Quantity.default("256Mi").meta({ description: "Memory the container requests and is limited to.", examples: ["256Mi", "1Gi"] }),
   })
-  .strict();
+  .strict()
+  .meta({ description: "CPU and memory for each replica. Requests equal limits." });
 export type Resources = z.infer<typeof Resources>;
 
 export const HealthCheck = z
   .object({
-    path: z.string().startsWith("/").default("/healthz"),
+    path: z
+      .string()
+      .startsWith("/")
+      .default("/healthz")
+      .meta({
+        description:
+          "HTTP path that answers 2xx when the service is ready. Kubernetes calls the pod directly on the container port, not through the ingress, so use the app's own path and never let it depend on a catalog service being up.",
+        allowed: "a path starting with /",
+        examples: ["/healthz"],
+      }),
+    /** Defaults to path. */
+    livenessPath: z
+      .string()
+      .startsWith("/")
+      .optional()
+      .meta({
+        description:
+          "Path for the liveness probe only, which restarts the pod when it fails. Defaults to path. Set it to an endpoint that does not check dependencies when path does, so a database outage takes pods out of traffic without restarting them.",
+        allowed: "a path starting with /",
+        examples: ["/livez"],
+      }),
     /** Defaults to the service port. */
-    port: z.number().int().min(1).max(65535).optional(),
+    port: Port.optional().meta({ description: "Port to probe. Defaults to the service's port." }),
   })
-  .strict();
+  .strict()
+  .meta({ description: "Startup, readiness and liveness probes. Without it, a TCP check on port." });
 
 export const Ingress = z
   .object({
-    path: z.string().startsWith("/").default("/"),
+    path: z
+      .string()
+      .startsWith("/")
+      .default("/")
+      .meta({
+        description: "Path prefix this service serves. Passed to the app unchanged (no rewrite); the longest matching prefix wins.",
+        allowed: "a path starting with /",
+        examples: ["/", "/api"],
+      }),
     /**
      * Host label for this service. The platform appends the project, tier and
      * the cluster's base domain, so agents never pick a full hostname.
      */
-    host: Name.optional(),
+    host: Name.optional().meta({
+      description:
+        "Host label. The public host is <host>-<project>-<tier>.<base-domain> (no tier in prod). Defaults to the service name, so services that should share one origin need the same host.",
+      examples: ["app"],
+    }),
   })
-  .strict();
+  .strict()
+  .meta({
+    description:
+      "Expose the service over HTTP(S) on the cluster's ingress. HTTPS, certificates and redirects are set by the platform per cluster; there is no TLS field here.",
+  });
 
 /** Build context and Dockerfile of a service, relative to the repository root. */
 export const Build = z
   .object({
-    context: z.string().min(1).max(200).default("."),
-    dockerfile: z.string().min(1).max(200).optional(),
+    context: z.string().min(1).max(200).default(".").meta({ description: "Build context directory, relative to the repository root.", examples: [".", "backend"] }),
+    dockerfile: z
+      .string()
+      .min(1)
+      .max(200)
+      .optional()
+      .meta({ description: "Dockerfile path, relative to the repository root. Defaults to <context>/Dockerfile.", examples: ["backend/Dockerfile"] }),
   })
-  .strict();
+  .strict()
+  .meta({ description: "Where the image is built from. The platform never builds; check_compliance pairs the service with this Dockerfile and CI templates read it." });
 
 /** A key in the org's secret manager, relative to the store's prefix for the project and tier. */
 const RemoteKey = z
@@ -74,14 +127,21 @@ const RemoteKey = z
   .regex(/^[A-Za-z0-9_.\-/]+$/, { message: "use letters, digits and - _ . /" })
   .refine((v) => !v.startsWith("/") && !v.split("/").includes(".."), {
     message: "keys are relative to the store's prefix: no leading / and no ..",
-  });
+  })
+  .meta({ allowed: "letters, digits and - _ . /, up to 200 characters; no leading / and no .." });
 
 /** Kubernetes Secret data keys. */
-const PropertyName = z.string().regex(/^[-._a-zA-Z0-9]{1,253}$/, { message: "use letters, digits and - _ ." });
+const PropertyName = z
+  .string()
+  .regex(/^[-._a-zA-Z0-9]{1,253}$/, { message: "use letters, digits and - _ ." })
+  .meta({ allowed: "letters, digits and - _ ." });
 
-const SecretUse = z.string().regex(/^[a-z]([-a-z0-9]*[a-z0-9])?(\.[-._a-zA-Z0-9]+)?$/, {
-  message: 'use "<secret>" or "<secret>.<property>"',
-});
+const SecretUse = z
+  .string()
+  .regex(/^[a-z]([-a-z0-9]*[a-z0-9])?(\.[-._a-zA-Z0-9]+)?$/, {
+    message: 'use "<secret>" or "<secret>.<property>"',
+  })
+  .meta({ allowed: "<secret> or <secret>.<property>, naming an entry under secrets" });
 
 /**
  * A secret the app reads from one of the org's secret stores. The platform
@@ -96,27 +156,37 @@ const SecretUse = z.string().regex(/^[a-z]([-a-z0-9]*[a-z0-9])?(\.[-._a-zA-Z0-9]
  */
 export const InputRef = z
   .object({
-    name: Name,
-    description: z.string().min(1).max(500),
+    name: Name.meta({ description: "Input name; services read it with inputEnv.", examples: ["partner-id"] }),
+    description: z.string().min(1).max(500).meta({ description: "What the person should enter, shown next to the field.", allowed: "1 to 500 characters" }),
     /** Tiers that need it; all tiers when left out. */
-    tiers: z.array(EnvironmentTier).min(1).optional(),
+    tiers: z.array(EnvironmentTier).min(1).optional().meta({ description: "Environment levels that need it. All when left out." }),
     /** An example value shown to the person filling it in. */
-    example: z.string().max(200).optional(),
+    example: z.string().max(200).optional().meta({ description: "Example value shown to the person filling it in." }),
   })
-  .strict();
+  .strict()
+  .meta({ description: "A plain setting a person sets per environment before it deploys. Never a credential." });
 export type InputRef = z.infer<typeof InputRef>;
 
 export const SecretRef = z
   .object({
-    name: Name,
+    name: Name.meta({ description: "Secret name in this file; services read it with secretEnv.", examples: ["stripe"] }),
     /** A store an admin connected; list_secret_stores shows the ones this project may use. */
-    store: Name,
+    store: Name.meta({ description: "A secret store an admin connected. list_secret_stores shows the ones this project may use.", examples: ["corp-vault"] }),
     /** Key in the store, under the store's prefix for this project and tier. */
-    key: perTier(RemoteKey),
+    key: perTier(RemoteKey).meta({
+      description: "Key in the store, under the store's prefix for the project and environment (by default <project>/<tier>/).",
+      examples: ["stripe", { dev: "stripe-test", prod: "stripe" }],
+    }),
     /** Fields of a structured secret (JSON or key/value). Omit for a single value. */
-    properties: z.array(PropertyName).min(1).max(50).optional(),
+    properties: z
+      .array(PropertyName)
+      .min(1)
+      .max(50)
+      .optional()
+      .meta({ description: "Fields of a structured secret (JSON or key/value), 1 to 50. Leave out for a single value.", examples: [["api_key", "webhook_secret"]] }),
   })
-  .strict();
+  .strict()
+  .meta({ description: "A secret synced from one of the org's secret stores. The value never appears in this file, in Git or in Launchpad." });
 export type SecretRef = z.infer<typeof SecretRef>;
 
 /** Env var names that look like credentials, which must come from secrets rather than plain env. */
@@ -124,33 +194,63 @@ const CREDENTIAL_NAME = /(^|_)(PASSWORD|PASSWD|PASSPHRASE|SECRET|SECRET_KEY|TOKE
 
 export const Service = z
   .object({
-    name: Name,
+    name: Name.meta({
+      description: "Unique in the app, across services and dependencies. Other services reach it at http://<name> on port 80.",
+      examples: ["web", "api"],
+    }),
     /**
      * Image repository, for example ghcr.io/acme/shop-web. The platform pins
      * the digest that passed the gates for each environment at deploy time; a
      * digest written here is used only when the platform has none.
      */
-    image: z.string().min(1),
+    image: z
+      .string()
+      .min(1)
+      .meta({
+        description:
+          "Image repository. The platform deploys the digest that passed the gates for each environment, never a tag. A digest written here is used only when the platform has none.",
+        allowed: "an image repository such as ghcr.io/acme/shop-web",
+        examples: ["ghcr.io/acme/shop-web"],
+      }),
     /**
      * Port the container listens on. Other services reach it at
      * http://<name> (port 80). Leave it out for a background worker that
      * serves nothing: it then gets no Service, no ingress and no probes.
      */
-    port: z.number().int().min(1).max(65535).optional(),
-    command: z.array(z.string()).optional(),
-    args: z.array(z.string()).optional(),
-    replicas: perTier(z.number().int().min(0).max(50)).optional(),
+    port: Port.optional().meta({
+      description:
+        "Port the container listens on. Leave it out for a background worker: it then gets no Service, ingress or probes. The container runs as a non-root user, so use a port above 1023.",
+      examples: [8080],
+    }),
+    command: z.array(z.string()).optional().meta({ description: "Overrides the image's entrypoint.", examples: [["node", "dist/server.js"]] }),
+    args: z.array(z.string()).optional().meta({ description: "Overrides the image's arguments.", examples: [["--port", "8080"]] }),
+    replicas: perTier(z.number().int().min(0).max(50).meta({ allowed: "a whole number from 0 to 50" }))
+      .optional()
+      .meta({ description: "Running copies. Defaults to 1 in dev and test and 2 in stage and prod.", examples: [2, { dev: 1, prod: 3 }] }),
     resources: Resources.prefault({}),
     healthCheck: HealthCheck.optional(),
     /** Plain, non-secret settings. Secrets come from the platform, never from this file. */
-    env: z.record(EnvVarName, z.string()).default({}),
+    env: z
+      .record(EnvVarName, z.string())
+      .default({})
+      .meta({
+        description:
+          "Plain settings, NAME: value. Never credentials: names that look like one (PASSWORD, TOKEN, API_KEY...) are refused. LAUNCHPAD_<SERVICE>_URL and LAUNCHPAD_<SERVICE>_PUBLIC_URL are set by the platform.",
+        examples: [{ LOG_LEVEL: "info" }],
+      }),
     /**
      * Env vars filled from declared secrets: "<secret>" for a single-value
      * secret, "<secret>.<property>" for a field of one with properties.
      */
-    secretEnv: z.record(EnvVarName, SecretUse).default({}),
+    secretEnv: z
+      .record(EnvVarName, SecretUse)
+      .default({})
+      .meta({ description: "Variables filled from secrets: <secret> for a single value, <secret>.<property> for a field.", examples: [{ STRIPE_KEY: "stripe.api_key" }] }),
     /** Env vars filled from inputs that a person sets per environment, by input name. */
-    inputEnv: z.record(EnvVarName, Name).default({}),
+    inputEnv: z
+      .record(EnvVarName, Name)
+      .default({})
+      .meta({ description: "Variables filled from inputs a person sets per environment, by input name.", examples: [{ PARTNER_ID: "partner-id" }] }),
     ingress: Ingress.optional(),
     /**
      * Where the image is built from, relative to the repository root. The
@@ -159,63 +259,91 @@ export const Service = z
      */
     build: Build.optional(),
     /** Catalog dependencies this service connects to, by dependency name. */
-    uses: z.array(Name).default([]),
+    uses: z
+      .array(Name)
+      .default([])
+      .meta({ description: "Dependencies this service connects to, by name. Their connection variables are injected.", examples: [["orders-db"]] }),
     /** Writable scratch space mounted at /tmp, because the root filesystem is read only. */
-    tmpSize: Quantity.default("64Mi"),
+    tmpSize: Quantity.default("64Mi").meta({ description: "Size of the writable /tmp. The root filesystem is read only.", examples: ["64Mi", "512Mi"] }),
     /**
      * Trust the organization's private CA as well as the public roots. Mounts
      * the ConfigMap launchpad-ca-bundle (key ca.crt) at /etc/launchpad/ca and
      * sets NODE_EXTRA_CA_CERTS and SSL_CERT_DIR. The ConfigMap is optional, so
      * the pod still starts in a namespace that does not have it yet.
      */
-    trustCA: z.boolean().default(false),
+    trustCA: z.boolean().default(false).meta({
+      description: "Also trust the org's private CA: mounts it at /etc/launchpad/ca and sets NODE_EXTRA_CA_CERTS and SSL_CERT_DIR.",
+    }),
   })
-  .strict();
+  .strict()
+  .meta({ description: "A container the app runs." });
 export type Service = z.infer<typeof Service>;
 
 export const CATALOG_KINDS = ["postgres", "redis", "bucket"] as const;
-export const CatalogKind = z.enum(CATALOG_KINDS);
+export const CatalogKind = z.enum(CATALOG_KINDS).meta({
+  description: "postgres (CloudNativePG), redis (Redis Operator) or bucket (MinIO). get_service_catalog shows which ones this org can run.",
+});
 export type CatalogKind = z.infer<typeof CatalogKind>;
 
 export const Dependency = z
   .object({
-    name: Name,
+    name: Name.meta({
+      description: "Unique in the app. Prefix of the injected variables: orders-db gives ORDERS_DB_URL. Buckets need at least 3 characters.",
+      examples: ["orders-db"],
+    }),
     kind: CatalogKind,
     /** Major version, for example "18" for PostgreSQL. The platform's allowlist decides the image. */
-    version: z.string().regex(/^[0-9]+(\.[0-9]+)*$/).optional(),
-    storage: perTier(Quantity).optional(),
+    version: z
+      .string()
+      .regex(/^[0-9]+(\.[0-9]+)*$/)
+      .optional()
+      .meta({ description: "Major version, quoted. The org's allowed catalog images decide the exact image.", allowed: "digits and dots, such as \"18\"", examples: ["18"] }),
+    storage: perTier(Quantity).optional().meta({ description: "Volume size.", examples: ["1Gi", { dev: "1Gi", prod: "50Gi" }] }),
     /**
      * Instances. Defaults to 1 in dev and test and to a replicated set in
      * stage and prod; org admins can change those defaults.
      */
-    replicas: perTier(z.number().int().min(1).max(9)).optional(),
+    replicas: perTier(z.number().int().min(1).max(9).meta({ allowed: "a whole number from 1 to 9" }))
+      .optional()
+      .meta({ description: "Instances. Defaults to 1 in dev and test and a replicated set in stage and prod; org admins can change the defaults." }),
   })
-  .strict();
+  .strict()
+  .meta({ description: "A managed service from the catalog, run by an operator in the environment's namespace." });
 export type Dependency = z.infer<typeof Dependency>;
 
 export const EgressRule = z
   .object({
-    cidr: z.string().regex(/^[0-9a-fA-F:.]+\/[0-9]{1,3}$/, { message: "use CIDR notation such as 203.0.113.0/24" }),
-    ports: z.array(z.number().int().min(1).max(65535)).min(1),
+    cidr: z
+      .string()
+      .regex(/^[0-9a-fA-F:.]+\/[0-9]{1,3}$/, { message: "use CIDR notation such as 203.0.113.0/24" })
+      .meta({ description: "External network the app calls.", allowed: "IPv4 or IPv6 CIDR", examples: ["203.0.113.0/24"] }),
+    ports: z.array(Port).min(1).meta({ description: "TCP ports on that network.", examples: [[443]] }),
   })
-  .strict();
+  .strict()
+  .meta({ description: "An external network the app may call." });
 
 export const LaunchpadSpec = z
   .object({
-    apiVersion: z.literal(SPEC_API_VERSION),
-    kind: z.literal("App"),
-    metadata: z.object({ name: Name }).strict(),
-    services: z.array(Service).min(1),
-    dependencies: z.array(Dependency).default([]),
+    apiVersion: z.literal(SPEC_API_VERSION).meta({ description: "Version of this file format." }),
+    kind: z.literal("App").meta({ description: "Always App." }),
+    metadata: z
+      .object({ name: Name.meta({ description: "App name. Hosts, namespaces and GitOps paths use it.", examples: ["shop"] }) })
+      .strict()
+      .meta({ description: "About the app." }),
+    services: z.array(Service).min(1).meta({ description: "The containers the app runs, at least one." }),
+    dependencies: z.array(Dependency).default([]).meta({ description: "Managed PostgreSQL, Redis and buckets from the service catalog." }),
     /**
      * Outbound traffic is denied by default (zero trust). List the external
      * networks the app must reach. Catalog services and DNS are always allowed.
      */
-    egress: z.array(EgressRule).default([]),
+    egress: z
+      .array(EgressRule)
+      .default([])
+      .meta({ description: "External networks the app may call. All other outbound traffic is denied; DNS, catalog services and other services in the app are always allowed." }),
     /** Secrets synced from the org's secret stores; services read them through secretEnv. */
-    secrets: z.array(SecretRef).default([]),
+    secrets: z.array(SecretRef).default([]).meta({ description: "Secrets synced from the org's secret stores." }),
     /** Settings a person provides per environment before it deploys; services read them through inputEnv. */
-    inputs: z.array(InputRef).default([]),
+    inputs: z.array(InputRef).default([]).meta({ description: "Plain settings a person provides per environment before it deploys." }),
   })
   .strict()
   .superRefine((spec, ctx) => {
@@ -445,8 +573,39 @@ const ALIASES: Record<string, Record<string, string>> = {
     ingress: "services[].ingress",
   },
   "services.ingress": { hostname: "host", domain: "host", prefix: "path", port: "the service's port (ingress always targets it)" },
-  "services.healthCheck": { url: "path", endpoint: "path", httpGet: "path" },
+  "services.healthCheck": { url: "path", endpoint: "path", httpGet: "path", readinessPath: "path", liveness: "livenessPath", livenessProbe: "livenessPath" },
   dependencies: { type: "kind", image: "kind and version (the platform picks the image)", size: "storage" },
+};
+
+const TLS_BY_PLATFORM =
+  "remove it: HTTPS is set by the platform for each cluster (a cert-manager issuer, and optionally an HTTP to HTTPS redirect), so every exposed service gets a certificate without a field here. get_policy routing shows whether a cluster serves HTTPS.";
+
+/** Keys agents try that the platform sets instead. Unknown on purpose, not unsupported. */
+const PLATFORM_MANAGED: Record<string, Record<string, string>> = {
+  "": {
+    tls: TLS_BY_PLATFORM,
+    https: TLS_BY_PLATFORM,
+    namespace: "remove it: each environment gets its own namespace, <project>-<environment>.",
+  },
+  services: {
+    tls: TLS_BY_PLATFORM,
+    https: TLS_BY_PLATFORM,
+    namespace: "remove it: each environment gets its own namespace, <project>-<environment>.",
+    securityContext: "remove it: every container runs as a non-root user with a read-only root filesystem (get_policy runtime).",
+    serviceAccount: "remove it: the platform gives each service an account without Kubernetes API access.",
+    serviceAccountName: "remove it: the platform gives each service an account without Kubernetes API access.",
+  },
+  "services.ingress": {
+    tls: TLS_BY_PLATFORM,
+    https: TLS_BY_PLATFORM,
+    certificate: TLS_BY_PLATFORM,
+    issuer: TLS_BY_PLATFORM,
+    clusterIssuer: TLS_BY_PLATFORM,
+    redirect: TLS_BY_PLATFORM,
+    className: "remove it: the cluster sets the ingress class (get_policy routing).",
+    ingressClassName: "remove it: the cluster sets the ingress class (get_policy routing).",
+    annotations: "remove it: ingress annotations are set by the platform.",
+  },
 };
 
 function shapeOf(path: readonly PropertyKey[]): string {
@@ -503,6 +662,8 @@ function explainIssue(issue: z.core.$ZodIssue, input: unknown): SpecIssue[] {
   if (issue.code === "unrecognized_keys") {
     const allowed = FIELDS[shape];
     return issue.keys.map((key) => {
+      const managed = PLATFORM_MANAGED[shape]?.[key];
+      if (managed) return { path: formatPath([...issue.path, key]), message: `"${key}" is set by the platform, not in launchpad.yaml`, fix: managed };
       const suggestion = suggestField(shape, key);
       return {
         path: formatPath([...issue.path, key]),

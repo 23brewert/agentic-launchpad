@@ -29,6 +29,20 @@ describe("policy and compliance API", () => {
     expect(catalog.services.map((s) => s.kind)).toEqual(["postgres", "redis", "bucket"]);
   });
 
+  it("tells agents which clusters serve HTTPS", async () => {
+    t = await createTestApp({}, { tls: { issuer: "corp-ca", issuerKind: "ClusterIssuer", redirect: true } });
+    const cookie = await signInAsAdmin(t.app);
+    const post = (url: string, payload: object, method: "POST" | "PUT" = "POST") => t!.app.inject({ method, url, headers: { cookie }, payload });
+    await post("/api/v1/clusters", { name: "rke2-dev", baseDomain: "apps.example.internal", ingressClassName: "traefik" });
+    await post("/api/v1/clusters", { name: "rke2-lab", baseDomain: "lab.example.internal" });
+    await post("/api/v1/clusters/rke2-lab/tls", { mode: "off" }, "PUT");
+    const policy = (await t.app.inject({ method: "GET", url: "/api/v1/policy", headers: { cookie } })).json();
+    expect(policy.routing.clusters).toEqual([
+      { name: "rke2-dev", baseDomain: "apps.example.internal", ingressClass: "traefik", https: true, redirect: true },
+      { name: "rke2-lab", baseDomain: "lab.example.internal", ingressClass: null, https: false, redirect: false },
+    ]);
+  });
+
   it("checks files against the allowlist and validates launchpad.yaml", async () => {
     t = await createTestApp();
     const cookie = await signInAsAdmin(t.app);

@@ -120,6 +120,35 @@ describe("operator check", () => {
   });
 });
 
+describe("ingress class check", () => {
+  it("refuses an exposed app on a cluster without the class it renders, until an admin picks one it has", async () => {
+    await admit(D1, "1.0.0");
+    const exposed = `${SPEC}    ingress: { path: / }\n`;
+    const status = {
+      cluster: "rke2-dev",
+      agentVersion: "0.1.0",
+      observedAt: new Date().toISOString(),
+      environments: [],
+      components: {
+        observedAt: new Date().toISOString(),
+        kubernetesVersion: "v1.35.1+rke2r1",
+        distribution: "rke2",
+        components: [],
+        apis: ["v1", "apps/v1", "networking.k8s.io/v1", "policy/v1"],
+        ingressClasses: [{ name: "nginx", controller: "k8s.io/ingress-nginx" }],
+      },
+    };
+    expect((await call("POST", "/api/v1/clusters/rke2-dev/status", status, agent)).status).toBe(202);
+    expect((await call("PUT", "/api/v1/clusters/rke2-dev/network", { ingressClassName: "traefik" })).status).toBe(200);
+    const refused = await call("POST", `/api/v1/projects/${projectId}/environments/dev/deploy`, { spec: exposed });
+    expect(refused).toMatchObject({ status: 409, body: { error: "ingress_class_missing", ingressClass: "traefik", available: [{ name: "nginx" }] } });
+    expect((await call("PUT", "/api/v1/clusters/rke2-dev/network", { ingressClassName: "nginx" })).body.cluster.ingressClassName).toBe("nginx");
+    expect((await call("POST", `/api/v1/projects/${projectId}/environments/dev/deploy`, { spec: exposed })).status).toBe(201);
+    // Leaving the class out of a later save keeps it.
+    expect((await call("PUT", "/api/v1/clusters/rke2-dev/network", { ingressNamespaces: ["traefik"] })).body.cluster.ingressClassName).toBe("nginx");
+  });
+});
+
 describe("cluster network settings", () => {
   it("lets each environment's policies in from the cluster's ingress and monitoring namespaces", async () => {
     await admit(D1, "1.0.0");
@@ -140,6 +169,35 @@ describe("cluster network settings", () => {
   });
 });
 
+describe("cluster HTTPS settings", () => {
+  it("renders the cluster's issuer on every ingress, or plain HTTP when turned off", async () => {
+    await admit(D1, "1.0.0");
+    const exposed = `${SPEC}    ingress: { path: / }\n`;
+    const listed = async () => (await call("GET", "/api/v1/clusters")).body.items.find((c: { name: string }) => c.name === "rke2-dev");
+    expect((await listed()).effectiveTls).toEqual({ enabled: false, source: "none" });
+
+    expect((await call("PUT", "/api/v1/clusters/rke2-dev/tls", { mode: "on", issuer: "Vault Issuer" })).status).toBe(400);
+    const saved = await call("PUT", "/api/v1/clusters/rke2-dev/tls", { mode: "on", issuer: "vault-issuer" });
+    expect(saved).toMatchObject({ status: 200, body: { cluster: { tls: { mode: "on", issuer: "vault-issuer", issuerKind: "ClusterIssuer", redirect: true } } } });
+    expect((await listed()).effectiveTls).toEqual({ enabled: true, source: "cluster", issuer: "vault-issuer", issuerKind: "ClusterIssuer", redirect: true });
+
+    const deployed = await call("POST", `/api/v1/projects/${projectId}/environments/dev/deploy`, { spec: exposed });
+    expect(deployed.status).toBe(201);
+    expect(deployed.body.urls.api).toMatch(/^https:\/\//);
+    const bundle = () => [...gitops.files.entries()].filter(([path]) => path.startsWith("projects/shop/dev")).map(([, content]) => content).join("\n");
+    expect(bundle()).toContain("cert-manager.io/cluster-issuer: vault-issuer");
+    expect(bundle()).toContain("secretName: api-tls");
+
+    expect((await call("PUT", "/api/v1/clusters/rke2-dev/tls", { mode: "off" })).status).toBe(200);
+    expect((await call("POST", `/api/v1/projects/${projectId}/environments/dev/deploy`, { spec: exposed })).body.urls.api).toMatch(/^http:\/\//);
+    expect(bundle()).not.toContain("cert-manager.io");
+
+    expect((await call("PUT", "/api/v1/clusters/rke2-dev/tls")).body.cluster.tls).toBeNull();
+    const audit = await call("GET", "/api/v1/audit?action=cluster.tls.update");
+    expect(JSON.stringify(audit.body)).toContain("cluster.tls.update");
+  });
+});
+
 describe("deployment runs", () => {
   it("records each step and follows the rollout from the agent's reports", async () => {
     await admit(D1, "1.0.0");
@@ -150,6 +208,9 @@ describe("deployment runs", () => {
     let run = (await call("GET", `/api/v1/deployments/${runId}`)).body;
     expect(run).toMatchObject({ state: "rolling_out", environment: "dev", cluster: "rke2-dev", namespace: "shop-dev", spec: SPEC });
     expect(stepStates(run)).toMatchObject({ validate: "done", inputs: "done", approval: "skipped", images: "done", render: "done", capacity: "done", commit: "done", sync: "running", rollout: "pending" });
+    expect(deployed.body.applied).toBe("pending");
+    const envs = async () => (await call("GET", `/api/v1/projects/${projectId}/environments`)).body.items.find((e: { name: string }) => e.name === "dev");
+    expect((await envs()).gitops).toMatchObject({ gitRepo: "shop-dev", state: "unknown", commit: deployed.body.commit.sha });
 
     await report(D1, false, true);
     run = (await call("GET", `/api/v1/deployments/${runId}`)).body;
@@ -160,6 +221,7 @@ describe("deployment runs", () => {
     run = (await call("GET", `/api/v1/deployments/${runId}`)).body;
     expect(run.state).toBe("succeeded");
     expect(stepStates(run).rollout).toBe("done");
+    expect((await envs()).gitops.state).toBe("synced");
 
     // Deploying again changes nothing in Git; the answer says so.
     const again = await call("POST", `/api/v1/projects/${projectId}/environments/dev/deploy`, { spec: SPEC });

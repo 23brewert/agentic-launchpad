@@ -1,6 +1,7 @@
 import { type Action, environmentNameOf, formatImageRef, parseImageRef, resolveEnvironment } from "@launchpad/core";
 import type { Actor, CapacityRepository, ClusterRepository, DeployRepository, DeploymentRunRepository, GuardrailsRepository, LifecycleRepository, Repository, Resource, SecretStoreRepository, SettingsRepository } from "@launchpad/db";
-import { credentialEnvIssues, type EnvironmentStatus, inputsFor, missingApis, RenderError, type RenderContext, parseSpec, renderEnvironment, renderFleet } from "@launchpad/deploy";
+import { credentialEnvIssues, type EnvironmentStatus, type IngressTls, ingressClassProblem, inputsFor, missingApis, type ReportedIngressClass, RenderError, type RenderContext, parseSpec, renderEnvironment, renderFleet } from "@launchpad/deploy";
+import { effectiveTls, renderTls } from "./tls.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { GitOpsError, type GitOpsWriter } from "./gitops.js";
@@ -17,7 +18,8 @@ export interface DeployRouteDeps {
   gitops?: GitOpsWriter;
   /** Allowed catalog images: chart values with the portal's on top. */
   catalogImages?: () => Promise<RenderContext["catalogImages"]>;
-  tlsClusterIssuer?: string;
+  /** Install-wide HTTPS default; a cluster's own setting wins. */
+  tls?: IngressTls;
   /** Records what was deployed, so auto-teardown can hibernate and wake it. */
   lifecycle?: LifecycleRepository;
   /** Secret stores the spec's secrets can name. Without it, a spec that declares secrets fails to render. */
@@ -258,6 +260,7 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
         });
       }
 
+      const tls = renderTls(effectiveTls(cluster.tls, deps.tls));
       const ctx: RenderContext = {
         project: project.slug,
         tier: tier.data,
@@ -269,7 +272,7 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
         ...(cluster.ingressNamespaces?.length ? { ingressControllerNamespaces: cluster.ingressNamespaces } : {}),
         ...(cluster.monitoringNamespaces?.length ? { monitoringNamespaces: cluster.monitoringNamespaces } : {}),
         ...(deps.catalogImages ? { catalogImages: await deps.catalogImages() } : {}),
-        ...(deps.tlsClusterIssuer ? { tlsClusterIssuer: deps.tlsClusterIssuer } : {}),
+        ...(tls ? { tls } : {}),
         ...(spec.secrets.length && deps.secretStores
           ? { secretStores: await resolvedStoresFor(deps.secretStores, project, tier.data, deps.secretsNamespace, envName) }
           : {}),
@@ -289,7 +292,19 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
       // The operators behind catalog dependencies and secrets must be on the
       // cluster, or Fleet applies the bundle and the pods never come up.
       if (deps.capacity) {
-        const served = ((await deps.capacity.getCapacity(cluster.name))?.components as { apis?: string[] } | null | undefined)?.apis;
+        const components = (await deps.capacity.getCapacity(cluster.name))?.components as { apis?: string[]; ingressClasses?: ReportedIngressClass[] } | null | undefined;
+        const served = components?.apis;
+        const classProblem = ingressClassProblem(cluster.ingressClassName, components?.ingressClasses, rendered.objects);
+        if (classProblem) {
+          return reply.code(409).send({
+            error: "ingress_class_missing",
+            message: `${cluster.name}: ${classProblem}. The app would deploy but never be reachable.`,
+            cluster: cluster.name,
+            ingressClass: cluster.ingressClassName,
+            available: components?.ingressClasses,
+            fix: "A platform admin sets the cluster's ingress class to one it has (Admin > Clusters > Network), then you deploy again.",
+          });
+        }
         const missing = missingApis(rendered.objects, served);
         if (missing?.length) {
           return reply.code(409).send({
@@ -380,6 +395,9 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
         images,
         urls: rendered.urls,
         files: Object.keys(fleet.files),
+        applied: "pending",
+        appliedMessage:
+          "Committed to the GitOps repository. Fleet applies it on its next poll; get_environments shows gitops.state (synced, pending, error or missing) and the rollout.",
         generatedSecrets: rendered.generatedSecrets.map((s) => s.name),
         externalSecrets: spec.secrets.map((s) => s.name),
         ...(capacityFit ? { capacity: capacityFit } : {}),

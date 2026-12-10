@@ -66,3 +66,27 @@ describe("buildConnectionMap", () => {
     expect(m.edges[0]!.flags.map((f) => f.code)).toEqual(["http_errors"]);
   });
 });
+
+describe("drops that stopped", () => {
+  const traefik = { kind: "workload" as const, namespace: "traefik", name: "traefik" };
+  it("does not flag a connection allowed after its last drop", () => {
+    const m = buildConnectionMap(
+      [
+        conn({ from: traefik, to: web, port: 8080, dropped: 4, lastDroppedAt: "2026-12-08T08:00:00Z", lastAllowedAt: "2026-12-08T09:30:00Z" }),
+        conn({ from: api, to: web, port: 9090, flows: 0, dropped: 2, lastDroppedAt: "2026-12-08T09:00:00Z" }),
+      ],
+      ns,
+    );
+    const fixed = m.edges.find((e) => e.port === 8080)!;
+    expect(fixed.dropsResolved).toBe(true);
+    expect(fixed.flags).toEqual([]);
+    expect(m.edges.find((e) => e.port === 9090)!.flags.map((f) => f.code)).toEqual(["denied"]);
+    expect(m.summary.dropped).toBe(1);
+  });
+
+  it("keeps flagging when drops came after the last allowed flow", () => {
+    const m = buildConnectionMap([conn({ from: traefik, to: web, port: 8080, dropped: 1, lastDroppedAt: "2026-12-08T09:30:00Z", lastAllowedAt: "2026-12-08T09:00:00Z" })], ns);
+    expect(m.edges[0]!.dropsResolved).toBeUndefined();
+    expect(m.edges[0]!.flags.map((f) => f.code)).toEqual(["denied"]);
+  });
+});

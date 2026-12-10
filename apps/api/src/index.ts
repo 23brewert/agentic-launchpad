@@ -27,7 +27,7 @@ import { OidcProvider } from "./auth/oidc.js";
 import { ensureLocalAdmin } from "./auth/plugin.js";
 import { startCostCollector } from "./costs/collector.js";
 import { startLifecycleSweeper, webhookNotifier } from "./lifecycle/service.js";
-import { createSender, fileSecretReader } from "./capacity/channels.js";
+import { createSender, fileSecretKeyCheck, fileSecretReader } from "./capacity/channels.js";
 import { startAlertEvaluator } from "./capacity/evaluator.js";
 
 function required(name: string): string {
@@ -85,7 +85,8 @@ const costShareIdle = env.LAUNCHPAD_COST_SHARE_IDLE === "true";
 const clusters = createClusterRepository(db);
 const capacity = createCapacityRepository(db);
 // Channel URLs and passwords are files in a mounted Secret, never stored in the database.
-const alertSender = createSender(fileSecretReader(env.LAUNCHPAD_CHANNEL_SECRETS_DIR ?? "/etc/launchpad/channels"));
+const channelSecretsDir = env.LAUNCHPAD_CHANNEL_SECRETS_DIR ?? "/etc/launchpad/channels";
+const alertSender = createSender(fileSecretReader(channelSecretsDir));
 
 // Example org, projects and group bindings for an empty install. Skipped once a company exists.
 if (env.LAUNCHPAD_DEMO_DATA === "true" && (await seedDemoData(repo, rbac, settings, gates))) {
@@ -99,6 +100,7 @@ const app = await buildApp({
   clusters,
   capacity,
   alertSender,
+  channelSecretKeyExists: fileSecretKeyCheck(channelSecretsDir),
   audit: createAuditRepository(db),
   agentRequests: createAgentRequestRepository(db),
   ...(env.LAUNCHPAD_AGENT_IMAGE_REPOSITORY ? { agentImageRepository: env.LAUNCHPAD_AGENT_IMAGE_REPOSITORY } : {}),

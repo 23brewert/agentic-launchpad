@@ -249,6 +249,53 @@ need nothing beyond this guide.
 
 ### Unreleased
 
+- **Connection map tells fixed policies apart.** Cluster agents now report when
+  each connection was last dropped and last allowed. Drops that stopped after a
+  policy change are shown as stopped instead of denied. Upgrade the agents to
+  get this; older agents keep the previous behavior.
+- **HTTPS per cluster, with a redirect.** Each cluster's **Network** tab now
+  sets HTTPS for its environments: the install default, a cert-manager issuer
+  of its own (ClusterIssuer or Issuer), or plain HTTP, and whether plain HTTP
+  redirects to HTTPS (Traefik and ingress-nginx). New chart values
+  `tls.issuerKind` (default `ClusterIssuer`) and `tls.redirect` (default
+  `false`) go with `tls.clusterIssuer` (env `LAUNCHPAD_TLS_ISSUER_KIND` and
+  `LAUNCHPAD_TLS_REDIRECT`). Nothing changes until you set them; redeploy each
+  environment afterwards. On a Traefik class, the redirect renders a Traefik
+  `Middleware`, so the cluster needs Traefik's CRDs (RKE2's bundled Traefik
+  has them). Migration 0020 adds `clusters.tls`.
+
+- **Ingress class check.** A deploy with an exposed service is now refused
+  with `ingress_class_missing` when the cluster's agent reports IngressClasses
+  and none matches the cluster's class (or none is the default when the class
+  is empty). Set the class on the cluster's **Network** tab. Agents need the
+  new `ingressclasses` list permission in `deploy/cluster-agent/rbac.yaml` to
+  report classes; until you re-apply it the check is skipped.
+
+- **Pod problems and Fleet sync in get_environments.** Agents from this
+  release report `podProblem` on services and dependencies that are not ready
+  (unschedulable, image pull, crash loop, failing health check) and the commit
+  each Fleet GitRepo fetched. `get_environments` adds `gitops.state` (`synced`,
+  `pending`, `error`, `missing`, `unknown` or `not_deployed`) and the deploy
+  answer adds `applied: pending`. Upgrade the agents to get them.
+
+- **Notification channels check their secret key on save.** Creating or
+  editing a channel whose secret key is not in the mounted channel secrets
+  (`secrets.channels.name`) is refused with `secret_key_missing`, and delivery
+  errors no longer repeat the key. If a channel's key field holds a secret
+  value instead of a key name, put the value in the Secret, rotate it if it was
+  real, and recreate the channel with the key name.
+
+- **launchpad.yaml reference generated from the schema.** `get_config_reference`
+  and the new [launchpad-yaml.md](launchpad-yaml.md) list every field with its
+  type, default, allowed values and an example, plus what the platform sets
+  instead (HTTPS, hosts, namespaces, ingress class). `validate_config` answers
+  keys such as `tls` with that explanation. New optional field
+  `services[].healthCheck.livenessPath`. `get_policy` adds `routing.clusters`.
+
+- **Helm values reference.** [helm-values.md](helm-values.md) lists every chart
+  value with its default and meaning, generated from `values.yaml`, and
+  [first-cluster.md](first-cluster.md) is a checklist for each workload cluster.
+
 - **Ingress controller and monitoring namespaces per cluster.** Environments
   used to let in only an ingress controller in `kube-system`, so a Traefik or
   ingress-nginx in its own namespace timed out, and Prometheus could not

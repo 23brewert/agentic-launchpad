@@ -2,14 +2,16 @@ import {
   type Action,
   agentCompatibility,
   buildConnectionMap,
+  dropsResolved,
   DEFAULT_ENVIRONMENT_CATALOG,
   EnvironmentTier,
   LAUNCHPAD_VERSION,
   resolveEnvironment,
 } from "@launchpad/core";
 import type { Actor, CapacityRepository, ClusterRepository, DeploymentRunRepository, GuardrailsRepository, Repository, Resource, SettingsRepository } from "@launchpad/db";
-import { checkFleetWatch, type ReportedGitRepo } from "../deploy/fleet-watch.js";
-import { ClusterStatusReport, type EnvironmentStatus, operatorStatus } from "@launchpad/deploy";
+import { checkFleetWatch, environmentSync, type ReportedGitRepo } from "../deploy/fleet-watch.js";
+import { ClusterStatusReport, type EnvironmentStatus, type IngressTls, operatorStatus } from "@launchpad/deploy";
+import { effectiveTls } from "../deploy/tls.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { randomToken, sha256 } from "../auth/crypto.js";
@@ -36,6 +38,8 @@ export interface ClusterRouteDeps {
   gitops?: GitOpsWriter;
   /** Deployment runs rolling out on the cluster move forward with each report. */
   runs?: DeploymentRunRepository;
+  /** Install-wide HTTPS default, shown for clusters without their own setting. */
+  tls?: IngressTls;
 }
 
 /** The agent's status route checks its own bearer token instead of a user session. */
@@ -56,6 +60,7 @@ const CreateClusterInput = z
     ingressClassName: z.string().min(1).max(63).optional(),
     fleet: z.lazy(() => FleetSettings).optional(),
     network: z.lazy(() => NetworkSettings).optional(),
+    tls: z.lazy(() => TlsSettings).optional(),
   })
   .strict();
 
@@ -66,8 +71,29 @@ const NetworkSettings = z
   .object({
     ingressNamespaces: z.array(NAMESPACE).min(1).max(5).nullable().default(null),
     monitoringNamespaces: z.array(NAMESPACE).max(5).nullable().default(null),
+    /** The IngressClass environments render. Left out keeps the current one; null uses the cluster's default class. */
+    ingressClassName: z
+      .string()
+      .regex(/^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$/, { message: "use an IngressClass name such as traefik" })
+      .nullable()
+      .optional(),
   })
   .strict();
+
+/** HTTPS for the cluster's environment ingresses; null uses the install default. */
+const TlsSettings = z
+  .discriminatedUnion("mode", [
+    z.object({ mode: z.literal("off") }).strict(),
+    z
+      .object({
+        mode: z.literal("on"),
+        issuer: z.string().regex(/^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$/, { message: "use the cert-manager issuer's name, such as vault-issuer" }),
+        issuerKind: z.enum(["ClusterIssuer", "Issuer"]).default("ClusterIssuer"),
+        redirect: z.boolean().default(true),
+      })
+      .strict(),
+  ])
+  .nullable();
 
 const K8S_NAME = z.string().regex(/^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$/, { message: "use a Kubernetes object name" });
 
@@ -111,6 +137,7 @@ export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDe
           ...c,
           agentCompatibility: agentCompatibility(c.agentVersion),
           agentSilent: agentSilent(c),
+          effectiveTls: effectiveTls(c.tls, deps.tls),
           ...(capacity
             ? {
                 capacity: cap ? { totals: cap.totals ?? {}, storageClasses: cap.storageClasses ?? [], pending: cap.pending ?? null, observedAt: row?.capacityObservedAt ?? null } : null,
@@ -189,12 +216,21 @@ export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDe
     const parsed = NetworkSettings.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "invalid_request", issues: parsed.error.issues });
     await authorize(request, "cluster.manage", { type: "global" });
-    const { ingressNamespaces, monitoringNamespaces } = parsed.data;
+    const { ingressNamespaces, monitoringNamespaces, ingressClassName } = parsed.data;
     const cluster = await clusters.setNetwork(actorOf(request), request.params.name, {
       ingressNamespaces: ingressNamespaces ? [...new Set(ingressNamespaces)] : null,
       monitoringNamespaces: monitoringNamespaces?.length ? [...new Set(monitoringNamespaces)] : null,
+      ...(ingressClassName !== undefined ? { ingressClassName } : {}),
     });
     return { cluster };
+  });
+
+  app.put<{ Params: { name: string } }>("/api/v1/clusters/:name/tls", async (request, reply) => {
+    const parsed = TlsSettings.safeParse(request.body ?? null);
+    if (!parsed.success) return reply.code(400).send({ error: "invalid_request", issues: parsed.error.issues });
+    await authorize(request, "cluster.manage", { type: "global" });
+    const cluster = await clusters.setTls(actorOf(request), request.params.name, parsed.data);
+    return { cluster: { ...cluster, effectiveTls: effectiveTls(cluster.tls, deps.tls) } };
   });
 
   app.post<{ Params: { name: string } }>("/api/v1/clusters/:name/token", async (request) => {
@@ -288,6 +324,9 @@ export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDe
           const inputs = deps.guardrails ? await deps.guardrails.listInputs(env.id) : [];
           const secrets = report?.secrets ?? [];
           const named = describeEnvironment(env, catalog);
+          const lastRun = deps.runs ? (await deps.runs.list({ environmentId: env.id, limit: 1 }))[0] : undefined;
+          const components = cluster && capacity ? ((await capacity.getCapacity(cluster.name))?.components as { gitRepos?: ReportedGitRepo[] } | undefined) : undefined;
+          const gitops = cluster ? environmentSync(`${project.slug}-${named.name}`, components?.gitRepos, lastRun) : undefined;
           return {
             id: env.id,
             name: named.name,
@@ -299,6 +338,8 @@ export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDe
             inputsMissing: inputs.filter((i) => i.value === null).map((i) => ({ name: i.name, description: i.description, example: i.example })),
             namespace: env.namespace,
             cluster: cluster ? { name: cluster.name, baseDomain: cluster.baseDomain } : null,
+            // Whether Fleet has picked up the last deploy: synced, pending, error, missing, unknown or not_deployed.
+            ...(gitops ? { gitops } : {}),
             status:
               row && report
                 ? {
@@ -316,7 +357,7 @@ export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDe
                       connections: {
                         live: report.connections.live,
                         count: report.connections.items.length,
-                        dropped: report.connections.items.filter((c) => c.dropped > 0).length,
+                        dropped: report.connections.items.filter((c) => c.dropped > 0 && !dropsResolved(c)).length,
                       },
                     }),
                   }

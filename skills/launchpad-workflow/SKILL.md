@@ -98,4 +98,8 @@ Call `get_environments` first: it shows each service's ready replicas and each d
 
 If `deploy` answers `operators_missing`, the cluster lacks an operator the app's dependencies need (for example the Redis operator for a `redis` dependency). Nothing was committed. Do not change launchpad.yaml to work around it: give the user the `install` commands from the answer for a cluster admin to run, then deploy again after the agent's next report.
 
+If `deploy` answers `ingress_class_missing`, the cluster's ingress class has no controller, so the app would never be reachable. Nothing was committed. Tell the user which classes the cluster has (`available`); a platform admin sets the right one on the cluster's Network tab.
+
+After a deploy, `get_environments` shows `gitops.state`: `synced` means Fleet applied the commit, `pending` that it has not fetched it yet (wait a minute), `missing` that no GitRepo for the environment exists on the cluster (Fleet's root GitRepo is not watching the deployments repository: a platform admin fixes it from the cluster's Fleet tab), and `error` carries Fleet's message. A service or dependency that is not ready carries `podProblem` with the reason.
+
 Each deploy answers a `runId`. Follow it with `get_deployment` until the run is `succeeded`, `failed` or `aborted`; its steps say where it stopped. When the answer says `unchanged`, nothing new was committed, so there is no rollout to wait for: check `get_environments` instead.

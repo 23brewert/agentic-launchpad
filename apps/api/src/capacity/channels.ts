@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { NotificationChannelRow } from "@launchpad/db";
 import nodemailer from "nodemailer";
@@ -75,11 +75,41 @@ export interface SecretReader {
   (key: string): Promise<string>;
 }
 
+/**
+ * Tells whether the channel-secrets Secret holds a key. Errors never repeat
+ * the key: a person may have typed the secret value itself into that field.
+ */
+export interface SecretKeyCheck {
+  (key: string): Promise<boolean>;
+}
+
+const MISSING_KEY =
+  "the channel's secret key is not in the channel secrets mounted into the API (chart value secrets.channels.name, at LAUNCHPAD_CHANNEL_SECRETS_DIR). " +
+  "The field takes the name of a key in that Kubernetes Secret, such as smtp-password, not the secret value itself.";
+
 /** Reads channel secrets from a mounted directory, one file per key. */
 export function fileSecretReader(dir: string): SecretReader {
   return async (key: string) => {
     SECRET_KEY.parse(key);
-    return (await readFile(join(dir, key), "utf8")).trim();
+    try {
+      return (await readFile(join(dir, key), "utf8")).trim();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new Error(MISSING_KEY);
+      throw new Error("the channel's secret could not be read from the mounted channel secrets");
+    }
+  };
+}
+
+/** Whether a key exists in the mounted channel-secrets directory. */
+export function fileSecretKeyCheck(dir: string): SecretKeyCheck {
+  return async (key: string) => {
+    if (!SECRET_KEY.safeParse(key).success) return false;
+    try {
+      await access(join(dir, key));
+      return true;
+    } catch {
+      return false;
+    }
   };
 }
 

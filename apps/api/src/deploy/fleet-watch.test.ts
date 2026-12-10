@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkFleetWatch, type ReportedGitRepo, sameRepo } from "./fleet-watch.js";
+import { checkFleetWatch, environmentSync, type ReportedGitRepo, sameRepo } from "./fleet-watch.js";
 
 const expected = { repo: "https://github.com/example-org/deployments.git", branch: "main", path: "fleet/gitrepos", workspace: "fleet-local" };
 const repo = (over: Partial<ReportedGitRepo>): ReportedGitRepo => ({
@@ -35,5 +35,19 @@ describe("Fleet watch check", () => {
     expect(checkFleetWatch(expected, on([])).state).toBe("missing");
     expect(checkFleetWatch(expected, on(undefined)).state).toBe("unknown");
     expect(checkFleetWatch(expected, new Map()).state).toBe("unknown");
+  });
+});
+
+describe("environment sync", () => {
+  const gitRepo = { namespace: "fleet-local", name: "shop-dev", repo: "https://github.com/example-org/deployments", ready: true };
+  const run = { state: "rolling_out", commitSha: "b".repeat(40) };
+  it("compares Fleet's GitRepo with the last deploy", () => {
+    expect(environmentSync("shop-dev", [gitRepo], undefined).state).toBe("not_deployed");
+    expect(environmentSync("shop-dev", undefined, run).state).toBe("unknown");
+    expect(environmentSync("shop-dev", [], run)).toMatchObject({ state: "missing", message: expect.stringMatching(/bootstrap GitRepo/) });
+    expect(environmentSync("shop-dev", [{ ...gitRepo, ready: false, message: "auth failed" }], run)).toMatchObject({ state: "error", message: expect.stringContaining("auth failed") });
+    expect(environmentSync("shop-dev", [{ ...gitRepo, commit: "a".repeat(40) }], run).state).toBe("pending");
+    expect(environmentSync("shop-dev", [{ ...gitRepo, commit: "b".repeat(40) }], run).state).toBe("synced");
+    expect(environmentSync("shop-dev", undefined, { ...run, state: "succeeded" }).state).toBe("synced");
   });
 });

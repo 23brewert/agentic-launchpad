@@ -20,7 +20,7 @@ import type { Actor, AlertRow, CapacityRepository, ClusterRepository, RbacReposi
 import { operatorStatus, parseSpec, renderEnvironment, type RenderContext } from "@launchpad/deploy";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { CHANNEL_KINDS, ChannelConfig, type ChannelKind, SECRET_KEY, type Sender } from "./channels.js";
+import { CHANNEL_KINDS, ChannelConfig, type ChannelKind, SECRET_KEY, type SecretKeyCheck, type Sender } from "./channels.js";
 import {
   CAPACITY_POLICY_KEY,
   agentSilent,
@@ -38,6 +38,8 @@ export interface CapacityRouteDeps {
   capacity: CapacityRepository;
   settings: SettingsRepository;
   send: Sender;
+  /** Checks that a channel's secret keys exist in the mounted Secret before saving. Left out, saves are not checked. */
+  secretKeyExists?: SecretKeyCheck;
   authorize(request: FastifyRequest, action: Action, resource: Resource): Promise<void>;
   can(request: FastifyRequest, action: Action, resource: Resource): Promise<boolean>;
   actorOf(request: FastifyRequest): Actor;
@@ -414,6 +416,30 @@ export function registerCapacityRoutes(app: FastifyInstance, deps: CapacityRoute
 
   // ---------------------------------------------------------- channels
 
+  /**
+   * Refuses a channel whose secret keys are not in the mounted Secret, so a
+   * typo, or a secret value typed where its key name goes, fails on save
+   * instead of on every delivery. The answer never repeats the key.
+   */
+  async function missingSecretKeys(secretKey: string | null | undefined, config: unknown) {
+    if (!deps.secretKeyExists) return undefined;
+    const signing = (config as { signingSecretKey?: string } | undefined)?.signingSecretKey;
+    const fields = [
+      ...(secretKey ? [{ field: "secretKey", key: secretKey }] : []),
+      ...(signing ? [{ field: "config.signingSecretKey", key: signing }] : []),
+    ];
+    const missing: string[] = [];
+    for (const f of fields) if (!(await deps.secretKeyExists(f.key))) missing.push(f.field);
+    if (!missing.length) return undefined;
+    return {
+      error: "secret_key_missing",
+      fields: missing,
+      message:
+        "These fields name a key that is not in the channel secrets mounted into the API. They take the name of a key in that Kubernetes Secret, such as smtp-password, not the secret value itself",
+      fix: "kubectl -n <launchpad namespace> create secret generic launchpad-channels --from-literal=<key name>=<value> (add more --from-literal for other channels), set the chart value secrets.channels.name: launchpad-channels, upgrade, then save the channel with that key name.",
+    };
+  }
+
   app.get("/api/v1/notification-channels", async (request) => {
     const all = await capacity.listChannels();
     const visible = [];
@@ -427,6 +453,8 @@ export function registerCapacityRoutes(app: FastifyInstance, deps: CapacityRoute
     await authorize(request, "alert.manage", scopeResource(input));
     const problem = checkChannelConfig(input.kind, input.config, input.secretKey);
     if (problem) return reply.code(400).send({ error: "invalid_request", message: problem });
+    const missing = await missingSecretKeys(input.secretKey, input.config);
+    if (missing) return reply.code(400).send(missing);
     const config = ChannelConfig[input.kind].parse(input.config) as Record<string, unknown>;
     return reply.code(201).send(await capacity.createChannel(actorOf(request), { ...input, config }));
   });
@@ -441,6 +469,8 @@ export function registerCapacityRoutes(app: FastifyInstance, deps: CapacityRoute
     const secretKey = input.secretKey === undefined ? channel.secretKey : input.secretKey;
     const problem = checkChannelConfig(channel.kind as ChannelKind, config, secretKey);
     if (problem) return reply.code(400).send({ error: "invalid_request", message: problem });
+    const missing = await missingSecretKeys(secretKey, config);
+    if (missing) return reply.code(400).send(missing);
     return capacity.updateChannel(actorOf(request), channel.id, {
       ...input,
       ...(input.config ? { config: ChannelConfig[channel.kind as ChannelKind].parse(input.config) as Record<string, unknown> } : {}),

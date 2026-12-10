@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import type { RenderContext } from "@launchpad/deploy";
+import type { IngressTls, RenderContext } from "@launchpad/deploy";
 import { z } from "zod";
 import { GitHubAppTokenSource } from "./github-app.js";
 import { GitHubGitOpsWriter, type GitOpsWriter } from "./gitops.js";
@@ -60,12 +60,23 @@ const CatalogImages = z.partialRecord(
   z.record(z.string(), z.string().min(1)),
 );
 
-/** Reads LAUNCHPAD_TLS_CLUSTER_ISSUER: the cert-manager ClusterIssuer environment ingresses use, on every cluster. */
-export function tlsFromEnv(env: Env): { tlsClusterIssuer?: string } {
+const K8S_RESOURCE_NAME = /^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/;
+
+/**
+ * The install-wide HTTPS default for environment ingresses, used on clusters
+ * without their own setting: LAUNCHPAD_TLS_CLUSTER_ISSUER names the
+ * cert-manager issuer, LAUNCHPAD_TLS_ISSUER_KIND is ClusterIssuer (default) or
+ * Issuer, and LAUNCHPAD_TLS_REDIRECT=true redirects plain HTTP to HTTPS.
+ */
+export function tlsFromEnv(env: Env): { tls?: IngressTls } {
   const issuer = env.LAUNCHPAD_TLS_CLUSTER_ISSUER?.trim();
   if (!issuer) return {};
-  if (!/^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/.test(issuer)) throw new Error("LAUNCHPAD_TLS_CLUSTER_ISSUER must be a Kubernetes resource name");
-  return { tlsClusterIssuer: issuer };
+  if (!K8S_RESOURCE_NAME.test(issuer)) throw new Error("LAUNCHPAD_TLS_CLUSTER_ISSUER must be a Kubernetes resource name");
+  const kind = env.LAUNCHPAD_TLS_ISSUER_KIND?.trim() || "ClusterIssuer";
+  if (kind !== "ClusterIssuer" && kind !== "Issuer") throw new Error("LAUNCHPAD_TLS_ISSUER_KIND must be ClusterIssuer or Issuer");
+  const redirect = (env.LAUNCHPAD_TLS_REDIRECT ?? "").trim().toLowerCase();
+  if (redirect && redirect !== "true" && redirect !== "false") throw new Error("LAUNCHPAD_TLS_REDIRECT must be true or false");
+  return { tls: { issuer, issuerKind: kind, redirect: redirect === "true" } };
 }
 
 /** A signer the gate worker trusts, as agents see it in get_policy. */

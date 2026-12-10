@@ -9,7 +9,8 @@
     "sync": "node scripts/sync-docs.mjs",
     "dev": "node scripts/sync-docs.mjs && astro dev",
     "build": "node scripts/sync-docs.mjs && astro build",
-    "test": "node --test scripts/sync-docs.test.mjs"
+    "test": "node --test scripts/sync-docs.test.mjs scripts/helm-values.test.mjs",
+    "values": "node scripts/helm-values.mjs"
   },
   "dependencies": {
     "@astrojs/starlight": "0.43.2",

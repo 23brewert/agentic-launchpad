@@ -1,7 +1,9 @@
 import type { SigningTrust } from "./deploy/config.js";
 import { type ComplianceInput, POLICY_RULES, catalogForAgents, checkCompliance } from "@launchpad/compliance";
 import { CATALOG_KINDS, catalogImageIssues, configReference, parseSpec, type RenderContext, SPEC_API_VERSION, resolvedRoutes, specWarnings, withResolvedHosts } from "@launchpad/deploy";
-import { type GatesRepository, toBaseImageRule } from "@launchpad/db";
+import { type ClusterRepository, type GatesRepository, toBaseImageRule } from "@launchpad/db";
+import type { IngressTls } from "@launchpad/deploy";
+import { effectiveTls, renderTls } from "./deploy/tls.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 
@@ -42,16 +44,40 @@ export function registerComplianceRoutes(
     catalogImages?: () => Promise<RenderContext["catalogImages"]>;
     /** Signers the gate worker trusts. */
     signingTrust?: SigningTrust[];
+    /** Clusters, for how each one serves environments (routing.clusters). */
+    clusters?: ClusterRepository;
+    /** Install-wide HTTPS default. */
+    tls?: IngressTls;
   },
 ) {
   async function baseImageRules() {
     return options.gates ? (await options.gates.listBaseImageRules()).map(toBaseImageRule) : [];
   }
 
+  /** How each cluster serves environments, so an agent knows whether URLs will be https without guessing. */
+  async function routing() {
+    const clusters = options.clusters ? await options.clusters.listClusters() : [];
+    return {
+      note:
+        "HTTPS, hostnames and the ingress class are set by the platform for each cluster, never in launchpad.yaml. On a cluster with https: true every exposed service gets a cert-manager certificate; redirect: true also sends plain HTTP to HTTPS.",
+      clusters: clusters.map((c) => {
+        const tls = renderTls(effectiveTls(c.tls, options.tls));
+        return {
+          name: c.name,
+          baseDomain: c.baseDomain,
+          ingressClass: c.ingressClassName,
+          https: !!tls,
+          redirect: !!tls?.redirect,
+        };
+      }),
+    };
+  }
+
   app.get("/api/v1/policy", async () => ({
     configFile: { name: "launchpad.yaml", apiVersion: SPEC_API_VERSION },
     rules: POLICY_RULES,
     runtime: RUNTIME_CONTRACT,
+    routing: await routing(),
     baseImages: await baseImageRules(),
     baseImageMatching:
       "Empty tags, digests, mirrors or tiers mean any. In repository, * matches within one path segment, so dhi.io/* matches dhi.io/node but not dhi.io/team/node.",

@@ -207,6 +207,20 @@ export interface ClusterNetwork {
   ingressNamespaces: string[] | null;
   /** Prometheus or other scraper namespaces let in to every pod; null means none. */
   monitoringNamespaces: string[] | null;
+  /** IngressClass environments render; null uses the cluster's default. Left out keeps it. */
+  ingressClassName?: string | null;
+}
+
+/** A cluster's own HTTPS setting; null uses the install default. */
+export type ClusterTls = { mode: "off" } | { mode: "on"; issuer: string; issuerKind: "ClusterIssuer" | "Issuer"; redirect: boolean };
+
+/** The HTTPS setting a cluster's environments get on their next deploy, and where it comes from. */
+export interface EffectiveTls {
+  enabled: boolean;
+  source: "cluster" | "install" | "none";
+  issuer?: string;
+  issuerKind?: "ClusterIssuer" | "Issuer";
+  redirect?: boolean;
 }
 
 export interface Cluster {
@@ -215,6 +229,8 @@ export interface Cluster {
   ingressClassName: string | null;
   ingressNamespaces?: string[] | null;
   monitoringNamespaces?: string[] | null;
+  tls?: ClusterTls | null;
+  effectiveTls?: EffectiveTls;
   agentVersion: string | null;
   /** Whether the agent's version is supported by this control plane (docs/upgrading.md). */
   agentCompatibility?: "supported" | "outdated" | "ahead" | "unknown";
@@ -246,6 +262,8 @@ export interface ServiceStatus {
   ready: boolean;
   failed: boolean;
   message?: string;
+  /** Why pods are not ready, from the cluster agent. */
+  podProblem?: string;
   runningSince?: string;
 }
 
@@ -254,6 +272,7 @@ export interface DependencyStatus {
   kind: string;
   ready: boolean;
   message?: string;
+  podProblem?: string;
 }
 
 /** One environment with where it runs and what its cluster agent last reported. */
@@ -612,6 +631,8 @@ export const api = {
     request<{ cluster: Cluster }>(`/api/v1/clusters/${encodeURIComponent(name)}/fleet`, { method: "PUT", body: JSON.stringify(settings) }),
   saveClusterNetwork: (name: string, network: ClusterNetwork) =>
     request<{ cluster: Cluster }>(`/api/v1/clusters/${encodeURIComponent(name)}/network`, { method: "PUT", body: JSON.stringify(network) }),
+  saveClusterTls: (name: string, tls: ClusterTls | null) =>
+    request<{ cluster: Cluster }>(`/api/v1/clusters/${encodeURIComponent(name)}/tls`, { method: "PUT", body: JSON.stringify(tls) }),
   createCluster: (input: {
     name: string;
     baseDomain: string;

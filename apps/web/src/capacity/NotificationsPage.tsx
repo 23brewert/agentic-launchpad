@@ -69,15 +69,23 @@ function ChannelDialog({ onClose, onDone }: { onClose: () => void; onDone: () =>
       </Field>
       {needsSecret && (
         <Field
-          label={kind === "email" ? "Secret key for the SMTP password" : "Secret key for the URL"}
+          label={kind === "email" ? "Key name of the SMTP password" : "Key name of the URL"}
           htmlFor="ch-secret"
-          hint="The key in the channel-secrets Secret, for example slack-platform. Leave empty for SMTP without a password."
+          hint={
+            kind === "email"
+              ? "The name of a key in the channel secrets Kubernetes Secret, such as smtp-password. Not the password itself: that goes in the Secret. Leave empty for SMTP without a password."
+              : "The name of a key in the channel secrets Kubernetes Secret, such as slack-platform. Not the URL itself: that goes in the Secret."
+          }
         >
-          <input id="ch-secret" className="input mono" required={kind !== "email"} pattern="[A-Za-z0-9._\-]{1,128}" value={secretKey} onChange={(e) => setSecretKey(e.target.value)} />
+          <input id="ch-secret" className="input mono" placeholder={kind === "email" ? "smtp-password" : "slack-platform"} required={kind !== "email"} pattern="[A-Za-z0-9._\-]{1,128}" value={secretKey} onChange={(e) => setSecretKey(e.target.value)} />
         </Field>
       )}
       {kind === "webhook" && (
-        <Field label="Signing secret key (optional)" htmlFor="ch-signing" hint="Signs each request with HMAC-SHA256 in x-launchpad-signature.">
+        <Field
+          label="Key name of the signing secret (optional)"
+          htmlFor="ch-signing"
+          hint="The name of a key in the channel secrets Secret. Signs each request with HMAC-SHA256 in x-launchpad-signature."
+        >
           <input id="ch-signing" className="input mono" pattern="[A-Za-z0-9._\-]{1,128}" value={signingKey} onChange={(e) => setSigningKey(e.target.value)} />
         </Field>
       )}

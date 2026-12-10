@@ -68,6 +68,8 @@ data:
   {{- end }}
   {{- with .Values.tls.clusterIssuer }}
   LAUNCHPAD_TLS_CLUSTER_ISSUER: {{ . | quote }}
+  LAUNCHPAD_TLS_ISSUER_KIND: {{ $.Values.tls.issuerKind | default "ClusterIssuer" | quote }}
+  LAUNCHPAD_TLS_REDIRECT: {{ $.Values.tls.redirect | default false | toString | quote }}
   {{- end }}
   {{- with .Values.catalogImages }}
   LAUNCHPAD_CATALOG_IMAGES: {{ toJson . | quote }}

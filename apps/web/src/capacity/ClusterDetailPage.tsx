@@ -19,6 +19,7 @@ import { TrendChart } from "./TrendChart.js";
 import { FleetPanel } from "../settings/FleetPanel.js";
 import { AgentPanel } from "../settings/AgentPanel.js";
 import { NetworkPanel } from "../settings/NetworkPanel.js";
+import { TlsPanel } from "../settings/TlsPanel.js";
 import { PercentBadge, UsageMeter } from "./UsageMeter.js";
 
 const TABS = [
@@ -439,7 +440,12 @@ export function ClusterDetailPage({ name }: { name: string }) {
         <div role="tabpanel">
           {tab === "trends" && <Trends cluster={name} />}
           {tab === "fleet" && <FleetPanel cluster={name} />}
-          {tab === "network" && <NetworkPanel cluster={name} />}
+          {tab === "network" && (
+            <div className="stack">
+              <NetworkPanel cluster={name} />
+              <TlsPanel cluster={name} />
+            </div>
+          )}
           {tab === "agent" && <AgentPanel cluster={name} onChanged={reload} />}
           {tab === "components" && <Components comps={load.data.components} operators={load.data.operators} />}
           {tab === "alerts" &&

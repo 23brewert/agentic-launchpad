@@ -95,6 +95,13 @@ describe("issues explain how to fix them", () => {
     expect(found[0]).toEqual({ path: "services[0].ingress.pth", message: 'unknown field "pth"', fix: "use path. fields here: path, host" });
   });
 
+  it("says which keys the platform sets instead of calling them unsupported", () => {
+    const found = issues("tls: { clusterIssuer: x }\nservices:\n  - name: web\n    image: x\n    port: 8080\n    ingress: { path: /, tls: true, ingressClassName: nginx }\n");
+    expect(found.find((i) => i.path === "tls")).toMatchObject({ message: '"tls" is set by the platform, not in launchpad.yaml', fix: expect.stringMatching(/HTTPS is set by the platform/) });
+    expect(found.find((i) => i.path === "services[0].ingress.tls")?.fix).toMatch(/get_policy routing/);
+    expect(found.find((i) => i.path === "services[0].ingress.ingressClassName")?.fix).toMatch(/cluster sets the ingress class/);
+  });
+
   it("explains common type mistakes", () => {
     const found = issues("services:\n  - name: web\n    image: x\n    port: 80\n    ingress: true\n    env: [{ name: A, value: b }]\n");
     expect(found.find((i) => i.path === "services[0].ingress")?.fix).toMatch(/ingress: \{ path: \/ \}/);
