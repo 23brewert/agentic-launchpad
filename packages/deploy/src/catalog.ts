@@ -186,9 +186,19 @@ function renderRedis(dep: Dependency, ctx: RenderContext, out: CatalogRender) {
       limits: { cpu: "500m", memory: "256Mi" },
     },
   };
+  // Launchpad namespaces enforce the restricted Pod Security Standard, so the
+  // operator's pods must drop every capability and forbid privilege escalation.
+  const podSecurityContext = { runAsNonRoot: true, runAsUser: 1000, fsGroup: 1000, seccompProfile: { type: "RuntimeDefault" } };
+  const securityContext = {
+    allowPrivilegeEscalation: false,
+    capabilities: { drop: ["ALL"] },
+    runAsNonRoot: true,
+    seccompProfile: { type: "RuntimeDefault" },
+  };
   const common = {
     kubernetesConfig,
-    podSecurityContext: { runAsNonRoot: true, runAsUser: 1000, fsGroup: 1000, seccompProfile: { type: "RuntimeDefault" } },
+    podSecurityContext,
+    securityContext,
     storage: { volumeClaimTemplate: pvcTemplate(storageFor(dep, ctx), ctx) },
   };
   let host: string;
@@ -220,6 +230,8 @@ function renderRedis(dep: Dependency, ctx: RenderContext, out: CatalogRender) {
           image: sentinelImage,
           resolveHostnames: "yes",
           announceHostnames: "yes",
+          podSecurityContext,
+          securityContext,
         },
       },
     });

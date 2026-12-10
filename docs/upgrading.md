@@ -216,6 +216,12 @@ need nothing beyond this guide.
 
 ### Unreleased
 
+- **Redis starts in restricted namespaces.** Launchpad namespaces enforce the
+  restricted Pod Security Standard, and the Redis and Sentinel pods the
+  operator created did not meet it, so the StatefulSet never made a pod and
+  apps got "connection refused". Redis and RedisReplication now set a
+  restricted security context. Redeploy each environment that uses a `redis`
+  dependency.
 - **Configurable environments.** dev, test, stage and prod are now company
   defaults that a platform admin can rename, extend (for example `qa`, `sit`
   and `uat`), reorder or trim under Admin > Environments. Each project picks

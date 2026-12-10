@@ -155,6 +155,19 @@ describe("renderEnvironment", () => {
     expect((find(objects, "Cluster")[0] as any).spec.instances).toBe(2);
   });
 
+  it("renders Redis pods that the restricted Pod Security Standard admits", () => {
+    const restricted = { allowPrivilegeEscalation: false, capabilities: { drop: ["ALL"] }, runAsNonRoot: true };
+    const dev = renderEnvironment(spec, ctx()).objects;
+    const redis = find(dev, "Redis", "api-cache")[0] as any;
+    expect(redis.spec.securityContext).toMatchObject(restricted);
+    expect(redis.spec.podSecurityContext).toMatchObject({ runAsNonRoot: true, seccompProfile: { type: "RuntimeDefault" } });
+    const prod = renderEnvironment(spec, ctx({ tier: "prod" })).objects;
+    const repl = find(prod, "RedisReplication", "api-cache")[0] as any;
+    expect(repl.spec.securityContext).toMatchObject(restricted);
+    expect(repl.spec.sentinel.securityContext).toMatchObject(restricted);
+    expect(repl.spec.sentinel.podSecurityContext).toMatchObject({ runAsNonRoot: true });
+  });
+
   it("needs an allowed image for Redis", () => {
     expect(() => renderEnvironment(spec, ctx({ catalogImages: {} }))).toThrow(/no redis image is set/);
   });
