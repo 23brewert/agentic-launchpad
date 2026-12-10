@@ -60,8 +60,10 @@ export interface RuntimeObservation {
 }
 
 export interface RuntimeEvidence {
-  /** The tier whose environment was observed. */
+  /** The level of the environment that was observed. */
   from?: EnvironmentTier;
+  /** The name of the environment that was observed, when it differs from its level. */
+  fromEnvironment?: string;
   metrics: Partial<Record<RuntimeGateKey, number>>;
   /** Why some metrics are missing; shown on the failing checks. */
   reason?: string;
@@ -85,26 +87,68 @@ export function runtimeEvidence(input: {
   status: RuntimeObservation | undefined;
   /** The project's levels; the soak is observed in the one before `tier`. Defaults to all four. */
   tiers?: readonly EnvironmentTier[];
+  /**
+   * The environment observed, when the caller knows it: the one before the
+   * target in the project's order, possibly on the same level. Null when the
+   * target is the project's first environment.
+   */
+  previous?: { name: string; tier: EnvironmentTier } | null;
 }): RuntimeEvidence {
-  const from = input.tiers ? previousTierIn(input.tiers, input.tier) : previousTier(input.tier);
-  if (!from) return { metrics: {}, reason: `${input.tier} has no earlier environment to observe` };
+  const prev =
+    input.previous !== undefined
+      ? input.previous
+      : (() => {
+          const tier = input.tiers
+            ? previousTierIn(input.tiers, input.tier)
+            : previousTier(input.tier);
+          return tier ? { name: tier, tier } : null;
+        })();
+  if (!prev)
+    return {
+      metrics: {},
+      reason: `${input.tier} has no earlier environment to observe`,
+    };
+  const from = prev.tier;
+  const label = prev.name;
+  const base = {
+    from,
+    ...(prev.name !== prev.tier ? { fromEnvironment: prev.name } : {}),
+  };
   const { status } = input;
-  if (!status) return { from, metrics: {}, reason: `no status report from the ${from} environment` };
-  if (status.stale) return { from, metrics: {}, reason: `the ${from} cluster agent has stopped reporting` };
-  const running = status.services.filter((s) => s.image.endsWith(`@${input.digest}`));
+  if (!status)
+    return {
+      ...base,
+      metrics: {},
+      reason: `no status report from the ${label} environment`,
+    };
+  if (status.stale)
+    return {
+      ...base,
+      metrics: {},
+      reason: `the ${label} cluster agent has stopped reporting`,
+    };
+  const running = status.services.filter((s) =>
+    s.image.endsWith(`@${input.digest}`),
+  );
   if (running.length === 0) {
-    return { from, metrics: {}, reason: `${from} is not running ${input.digest.slice(0, 19)}` };
+    return {
+      ...base,
+      metrics: {},
+      reason: `${label} is not running ${input.digest.slice(0, 19)}`,
+    };
   }
   const metrics: RuntimeEvidence["metrics"] = {};
   const reasons: string[] = [];
   const drops = status.runtime?.policyDrops;
   if (drops) metrics[RUNTIME_GATE_KEYS.egressDenied] = drops.egress;
-  else reasons.push(`${from} reports no Hubble policy drops`);
+  else reasons.push(`${label} reports no Hubble policy drops`);
 
   const findings = status.runtime?.findings;
   if (!findings) {
-    reasons.push(`${from} reports no runtime findings; enable Tetragon on its cluster`);
-    return { from, metrics, reason: reasons.join("; ") };
+    reasons.push(
+      `${label} reports no runtime findings; enable Tetragon on its cluster`,
+    );
+    return { ...base, metrics, reason: reasons.join("; ") };
   }
   metrics[RUNTIME_GATE_KEYS.findingsCritical] = findings.critical;
   metrics[RUNTIME_GATE_KEYS.findingsHigh] = findings.high;
@@ -113,10 +157,16 @@ export function runtimeEvidence(input: {
   const observedAt = Date.parse(status.observedAt);
   const starts = running.map((s) => (s.runningSince ? Date.parse(s.runningSince) : Number.NaN));
   if (starts.some((t) => Number.isNaN(t)) || Number.isNaN(observedAt)) {
-    reasons.push(`${from} does not report when its services started; update the cluster agent`);
+    reasons.push(
+      `${label} does not report when its services started; update the cluster agent`,
+    );
   } else {
     const ranFor = Math.max(0, (observedAt - Math.max(...starts)) / HOUR);
     metrics[RUNTIME_GATE_KEYS.soakHours] = round2(Math.min(ranFor, findings.coverageHours));
   }
-  return { from, metrics, ...(reasons.length > 0 && { reason: reasons.join("; ") }) };
+  return {
+    ...base,
+    metrics,
+    ...(reasons.length > 0 && { reason: reasons.join("; ") }),
+  };
 }

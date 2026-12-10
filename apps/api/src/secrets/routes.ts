@@ -32,8 +32,10 @@ export async function resolvedStoresFor(
   project: { id: string; slug: string },
   tier: EnvironmentTier,
   namespace = DEFAULT_SECRETS_NAMESPACE,
+  /** The environment's name: {tier} in key prefixes becomes it, so environments on one level never share keys. */
+  environment: string = tier,
 ): Promise<Record<string, ResolvedSecretStore>> {
-  const target = { project: project.slug, tier, namespace };
+  const target = { project: project.slug, tier, namespace, environment };
   const out: Record<string, ResolvedSecretStore> = {};
   for (const store of await stores.forProject(project.id)) {
     if (!store.tiers.includes(tier)) continue;

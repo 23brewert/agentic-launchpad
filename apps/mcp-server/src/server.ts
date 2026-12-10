@@ -362,7 +362,7 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
       title: "Create project",
       description:
         "Creates a project for an app in a team, charged to a cost center, with the company's default environments " +
-        "(see list_company_environments) or the ones named in environments, at most one per level. " +
+        "(see list_company_environments) or the ones named in environments, any number and several on one level if wanted. " +
         "Works for any language or runtime. Confirm the name, team and cost center with the user first.",
       inputSchema: {
         slug: CreateProjectInput.shape.slug.describe("Lowercase letters, digits and hyphens, for example orders-api"),
@@ -386,7 +386,8 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
       description:
         "The environments the company offers projects: name, label, level (dev, test, stage or prod) and whether new " +
         "projects get it by default. Gates, quotas, placement and protections follow the level, so uat on the stage level " +
-        "is treated like stage. Tools that take an environment accept its name or its level.",
+        "is treated like stage. The list order is the promotion order. Tools that take an environment accept its name, or its level " +
+        "when the project has only one environment on that level.",
       annotations: { readOnlyHint: true },
     },
     async () => fromApi(await api.get("/api/v1/environments")),
@@ -396,15 +397,25 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
     "add_environment",
     {
       title: "Add an environment to a project",
-      description: "Adds one of the company's environments (list_company_environments) to a project, on a level the project does not use yet.",
-      inputSchema: { projectId: UUID.describe("Project id from list_projects"), name: z.string().min(1).max(20).describe("Company environment name") },
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+      description:
+        "Adds one of the company's environments (list_company_environments) to a project. It takes its place in the company's promotion order.",
+      inputSchema: {
+        projectId: UUID.describe("Project id from list_projects"),
+        name: z.string().min(1).max(20).describe("Company environment name"),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+      },
     },
     async ({ projectId, name }) => fromApi(await api.post(`/api/v1/projects/${projectId}/environments`, { name })),
   );
 
   // An environment by its project name (uat) or its level (stage).
-  const TIER = EnvironmentRef.describe("Environment name, such as uat, or its level: dev, test, stage or prod");
+  const TIER = EnvironmentRef.describe(
+    "Environment name, such as uat. A level (dev, test, stage or prod) works when the project has one environment on it",
+  );
   const PROJECT = UUID.describe("Project id from list_projects");
   const IMAGE = UUID.describe("Image id from register_image or list_images");
 

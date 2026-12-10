@@ -14,22 +14,55 @@ const LEVEL_HINTS: Record<EnvironmentTier, string> = {
   prod: "Prod gates, approvals and protections.",
 };
 
-/** Sorts definitions by level, then name, the order the table and projects show them in. */
-export function sortDefinitions(defs: EnvironmentDefinition[]): EnvironmentDefinition[] {
-  return [...defs].sort(
-    (a, b) => ENVIRONMENT_TIERS.indexOf(a.tier) - ENVIRONMENT_TIERS.indexOf(b.tier) || a.name.localeCompare(b.name),
-  );
+const levelIndex = (def: EnvironmentDefinition) =>
+  ENVIRONMENT_TIERS.indexOf(def.tier);
+
+/**
+ * Puts a definition into the list after the last one on its level or a
+ * lower one, so levels never go backwards and the rest keep their order.
+ */
+export function placeDefinition(
+  defs: EnvironmentDefinition[],
+  def: EnvironmentDefinition,
+): EnvironmentDefinition[] {
+  let at = 0;
+  defs.forEach((d, i) => {
+    if (levelIndex(d) <= levelIndex(def)) at = i + 1;
+  });
+  return [...defs.slice(0, at), def, ...defs.slice(at)];
+}
+
+/** Whether the definition at index can swap with its neighbour: only within one level. */
+export function canMove(
+  defs: EnvironmentDefinition[],
+  index: number,
+  delta: -1 | 1,
+): boolean {
+  const other = defs[index + delta];
+  return Boolean(other && other.tier === defs[index]?.tier);
+}
+
+/** Swaps the definition at index with its neighbour. */
+export function moveDefinition(
+  defs: EnvironmentDefinition[],
+  index: number,
+  delta: -1 | 1,
+): EnvironmentDefinition[] {
+  if (!canMove(defs, index, delta)) return defs;
+  const next = [...defs];
+  [next[index], next[index + delta]] = [next[index + delta]!, next[index]!];
+  return next;
 }
 
 /** What is wrong with a draft catalog before it is sent, or undefined. */
 export function draftProblem(defs: EnvironmentDefinition[]): string | undefined {
   if (defs.length === 0) return "Keep at least one environment.";
-  const defaults = defs.filter((d) => d.default);
-  if (defaults.length === 0) return "Mark at least one environment as a default for new projects.";
-  for (const tier of ENVIRONMENT_TIERS) {
-    const onLevel = defaults.filter((d) => d.tier === tier);
-    if (onLevel.length > 1) {
-      return `${onLevel.map((d) => d.name).join(" and ")} are both defaults on the ${tier} level. A project has one environment per level.`;
+  if (!defs.some((d) => d.default))
+    return "Mark at least one environment as a default for new projects.";
+  for (let i = 1; i < defs.length; i++) {
+    const [before, def] = [defs[i - 1]!, defs[i]!];
+    if (levelIndex(def) < levelIndex(before)) {
+      return `${def.name} (${def.tier}) comes after ${before.name} (${before.tier}). Images promote down this list, so levels cannot go backwards.`;
     }
   }
   return undefined;
@@ -101,13 +134,19 @@ function EnvironmentDialog(props: {
   );
 }
 
-function CatalogEditor({ data, onSaved }: { data: EnvironmentCatalogView; onSaved: () => void }) {
-  const [draft, setDraft] = useState(() => sortDefinitions(data.environments));
+function CatalogEditor({
+  data,
+  onSaved,
+}: {
+  data: EnvironmentCatalogView;
+  onSaved: () => void;
+}) {
+  const [draft, setDraft] = useState(() => data.environments);
   const [editing, setEditing] = useState<Editing | undefined>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const usage = new Map(data.inUse.map((u) => [u.name, u.projects]));
-  const dirty = JSON.stringify(draft) !== JSON.stringify(sortDefinitions(data.environments));
+  const dirty = JSON.stringify(draft) !== JSON.stringify(data.environments);
   const problem = draftProblem(draft);
 
   async function run(action: () => Promise<unknown>) {
@@ -129,8 +168,10 @@ function CatalogEditor({ data, onSaved }: { data: EnvironmentCatalogView; onSave
         <div>
           <h2 id="env-catalog-title">Company environments</h2>
           <p className="hint">
-            Projects choose from these when they are created, and can add or remove them later. A project has at most one environment per
-            level, and images promote through its environments in level order, skipping levels it does not have.
+            Projects choose any of these when they are created, and can add or
+            remove them later. Images promote down this list, through the
+            environments each project has. Several environments can share a
+            level; use the arrows to set their order.
           </p>
         </div>
         <button
@@ -144,6 +185,9 @@ function CatalogEditor({ data, onSaved }: { data: EnvironmentCatalogView; onSave
       <table className="table">
         <thead>
           <tr>
+            <th scope="col">
+              <span className="visually-hidden">Order</span>
+            </th>
             <th scope="col">Name</th>
             <th scope="col">Label</th>
             <th scope="col">Level</th>
@@ -159,6 +203,26 @@ function CatalogEditor({ data, onSaved }: { data: EnvironmentCatalogView; onSave
             const used = usage.get(def.name) ?? 0;
             return (
               <tr key={def.name}>
+                <td className="order-cell">
+                  <button
+                    type="button"
+                    className="link-button"
+                    aria-label={`Move ${def.name} up`}
+                    disabled={!canMove(draft, index, -1)}
+                    onClick={() => setDraft(moveDefinition(draft, index, -1))}
+                  >
+                    Up
+                  </button>{" "}
+                  <button
+                    type="button"
+                    className="link-button"
+                    aria-label={`Move ${def.name} down`}
+                    disabled={!canMove(draft, index, 1)}
+                    onClick={() => setDraft(moveDefinition(draft, index, 1))}
+                  >
+                    Down
+                  </button>
+                </td>
                 <td className="mono">{def.name}</td>
                 <td>
                   {def.label}
@@ -199,7 +263,12 @@ function CatalogEditor({ data, onSaved }: { data: EnvironmentCatalogView; onSave
           {busy ? "Saving" : "Save environments"}
         </button>
         {dirty && (
-          <button type="button" className="button" disabled={busy} onClick={() => setDraft(sortDefinitions(data.environments))}>
+          <button
+            type="button"
+            className="button"
+            disabled={busy}
+            onClick={() => setDraft(data.environments)}
+          >
             Discard changes
           </button>
         )}
@@ -223,8 +292,15 @@ function CatalogEditor({ data, onSaved }: { data: EnvironmentCatalogView; onSave
           locked={editing.index !== null && (usage.get(editing.def.name) ?? 0) > 0}
           onClose={() => setEditing(undefined)}
           onSave={(def) => {
-            const next = editing.index === null ? [...draft, def] : draft.map((d, i) => (i === editing.index ? def : d));
-            setDraft(sortDefinitions(next));
+            const same =
+              editing.index !== null && draft[editing.index]?.tier === def.tier;
+            const next = same
+              ? draft.map((d, i) => (i === editing.index ? def : d))
+              : placeDefinition(
+                  draft.filter((_, i) => i !== editing.index),
+                  def,
+                );
+            setDraft(next);
             setEditing(undefined);
           }}
         />

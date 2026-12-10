@@ -1,5 +1,9 @@
 import { stringify } from "yaml";
-import type { K8sObject, RenderContext } from "./context.js";
+import {
+  environmentName,
+  type K8sObject,
+  type RenderContext,
+} from "./context.js";
 import { commonLabels } from "./labels.js";
 import { toYaml, type RenderedEnvironment } from "./render.js";
 
@@ -37,8 +41,10 @@ export function gitRepoDir(cluster: { name: string; fleetMode: "central" | "stan
   return cluster.fleetMode === "standalone" ? `fleet/clusters/${cluster.name}/gitrepos` : "fleet/gitrepos";
 }
 
-export function gitRepoFileName(ctx: Pick<RenderContext, "project" | "tier">): string {
-  return `${ctx.project}-${ctx.tier}.yaml`;
+export function gitRepoFileName(
+  ctx: Pick<RenderContext, "project" | "tier" | "environment">,
+): string {
+  return `${ctx.project}-${environmentName(ctx)}.yaml`;
 }
 
 export interface FleetFiles {
@@ -50,13 +56,16 @@ export interface FleetFiles {
 
 const HEADER = "# Rendered by Agentic Launchpad. Do not edit: changes are overwritten on the next deploy.\n";
 
-export function bundlePath(ctx: Pick<RenderContext, "project" | "tier">, root = "projects"): string {
-  return `${root}/${ctx.project}/${ctx.tier}`;
+export function bundlePath(
+  ctx: Pick<RenderContext, "project" | "tier" | "environment">,
+  root = "projects",
+): string {
+  return `${root}/${ctx.project}/${environmentName(ctx)}`;
 }
 
 export function renderFleet(rendered: RenderedEnvironment, ctx: RenderContext, target: FleetTarget): FleetFiles {
   const path = bundlePath(ctx, target.root);
-  const name = `${ctx.project}-${ctx.tier}`;
+  const name = `${ctx.project}-${environmentName(ctx)}`;
   const labels = commonLabels(ctx);
   const fleetYaml = {
     defaultNamespace: rendered.namespace,

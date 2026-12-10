@@ -66,7 +66,7 @@ export const CreateProjectInput = Project.pick({
 }).extend({
   repoUrl: RepoUrl,
   /** Company environment names, for example ["dev", "prod"]. Defaults to the company's default environments. */
-  environments: z.array(z.string().min(1).max(20)).min(1).max(4).optional(),
+  environments: z.array(z.string().min(1).max(20)).min(1).max(40).optional(),
 });
 export type CreateProjectInput = z.infer<typeof CreateProjectInput>;
 

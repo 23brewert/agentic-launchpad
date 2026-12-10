@@ -1,4 +1,3 @@
-import { ENVIRONMENT_TIERS, type EnvironmentTier } from "@launchpad/core";
 import { type FormEvent, useState } from "react";
 import { api, type CostCenter, type EnvironmentDefinition, type OrgUnit } from "../api.js";
 import { slugify, unitPath, unitsManagedBy } from "../lib/model.js";
@@ -13,11 +12,9 @@ interface FormData {
   environments: EnvironmentDefinition[];
 }
 
-/** The company default for each level, the starting choice for a new project. */
-export function defaultChoice(defs: EnvironmentDefinition[]): Partial<Record<EnvironmentTier, string>> {
-  const out: Partial<Record<EnvironmentTier, string>> = {};
-  for (const def of defs) if (def.default && !out[def.tier]) out[def.tier] = def.name;
-  return out;
+/** The company defaults, the starting choice for a new project. */
+export function defaultChoice(defs: EnvironmentDefinition[]): string[] {
+  return defs.filter((d) => d.default).map((d) => d.name);
 }
 
 /** Picks the cost center owned closest to the team: the team itself, then its department, then the company. */
@@ -47,9 +44,18 @@ function NewProjectForm({ data }: { data: FormData }) {
   const [costCenter, setCostCenter] = useState(() => (teamId ? defaultCostCenter(data.units, data.costCenters, teamId) : ""));
   const [costCenterEdited, setCostCenterEdited] = useState(false);
   const [repoUrl, setRepoUrl] = useState("");
-  const [choice, setChoice] = useState(() => defaultChoice(data.environments));
-  const chosen = ENVIRONMENT_TIERS.flatMap((tier) => (choice[tier] ? [choice[tier]!] : []));
-  const levels = ENVIRONMENT_TIERS.filter((tier) => data.environments.some((d) => d.tier === tier));
+  const [choice, setChoice] = useState(
+    () => new Set(defaultChoice(data.environments)),
+  );
+  const chosen = data.environments
+    .filter((d) => choice.has(d.name))
+    .map((d) => d.name);
+  const toggle = (name: string, on: boolean) => {
+    const next = new Set(choice);
+    if (on) next.add(name);
+    else next.delete(name);
+    setChoice(next);
+  };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const effectiveSlug = slugEdited ? slug : slugify(name);
@@ -162,39 +168,36 @@ function NewProjectForm({ data }: { data: FormData }) {
       <aside className="panel stack-tight" aria-labelledby="env-preview">
         <h2 id="env-preview">Environments</h2>
         <p className="hint">
-          Images promote through these in order, skipping levels left empty. Each one gets its own namespace. You can add or remove one later.
+          Images promote down this list, through the ones you pick. Each one
+          gets its own namespace. You can add or remove one later.
         </p>
         <table className="table compact">
           <thead>
             <tr>
-              <th scope="col">Level</th>
               <th scope="col">Environment</th>
+              <th scope="col">Level</th>
               <th scope="col">Namespace</th>
             </tr>
           </thead>
           <tbody>
-            {levels.map((tier) => {
-              const options = data.environments.filter((d) => d.tier === tier);
-              const picked = choice[tier];
+            {data.environments.map((d) => {
+              const on = choice.has(d.name);
               return (
-                <tr key={tier}>
-                  <td>{tier}</td>
+                <tr key={d.name}>
                   <td>
-                    <select
-                      className="input"
-                      aria-label={`Environment on the ${tier} level`}
-                      value={picked ?? ""}
-                      onChange={(e) => setChoice({ ...choice, [tier]: e.target.value || undefined })}
-                    >
-                      <option value="">None</option>
-                      {options.map((d) => (
-                        <option key={d.name} value={d.name}>
-                          {d.label}
-                        </option>
-                      ))}
-                    </select>
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={on}
+                        onChange={(e) => toggle(d.name, e.target.checked)}
+                      />
+                      {d.label}
+                    </label>
                   </td>
-                  <td className="mono muted">{picked ? `${effectiveSlug || "<slug>"}-${picked}` : ""}</td>
+                  <td>{d.tier}</td>
+                  <td className="mono muted">
+                    {on ? `${effectiveSlug || "<slug>"}-${d.name}` : ""}
+                  </td>
                 </tr>
               );
             })}

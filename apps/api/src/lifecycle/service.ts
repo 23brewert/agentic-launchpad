@@ -58,10 +58,30 @@ export function verdictFor(policy: LifecyclePolicy, env: LifecycleCandidate, ren
 const reasonText = (v: LifecycleVerdict) => v.reasons.map((r) => `${r.kind}: ${describeReason(r)}`).join("; ");
 
 export type SweepAction =
-  | { project: string; tier: string; action: "warned"; dueAt: string; reason: string }
-  | { project: string; tier: string; action: "hibernated"; commit: string; reason: string }
-  | { project: string; tier: string; action: "cleared" }
-  | { project: string; tier: string; action: "failed"; error: string };
+  | {
+      project: string;
+      tier: string;
+      environment: string;
+      action: "warned";
+      dueAt: string;
+      reason: string;
+    }
+  | {
+      project: string;
+      tier: string;
+      environment: string;
+      action: "hibernated";
+      commit: string;
+      reason: string;
+    }
+  | { project: string; tier: string; environment: string; action: "cleared" }
+  | {
+      project: string;
+      tier: string;
+      environment: string;
+      action: "failed";
+      error: string;
+    };
 
 /**
  * One pass over every deployed environment. Warns first, always: an
@@ -76,7 +96,11 @@ export async function sweep(deps: LifecycleDeps, now = new Date()): Promise<Swee
     if (env.state === "hibernated" || !env.clusterId) continue;
     if (!renewals.has(env.projectId)) renewals.set(env.projectId, await deps.lifecycle.lastRenewal(env.projectId));
     const verdict = verdictFor(policy, env, renewals.get(env.projectId), now);
-    const base = { project: env.projectSlug, tier: env.tier };
+    const base = {
+      project: env.projectSlug,
+      tier: env.tier,
+      environment: env.environment,
+    };
     try {
       if (verdict.state === "active") {
         if (env.state === "warning") {
@@ -90,7 +114,7 @@ export async function sweep(deps: LifecycleDeps, now = new Date()): Promise<Swee
         const dueAt = new Date(Math.max(Date.parse(verdict.nextDueAt), now.getTime() + (verdict.state === "due" ? policy.warnDays * DAY_MS : 0)));
         await deps.lifecycle.markWarned(SYSTEM, env, dueAt, reason);
         await deps.notify?.(
-          `${env.projectName} ${env.tier} will be hibernated on ${dueAt.toISOString().slice(0, 10)} (${reason}). ` +
+          `${env.projectName} ${env.environment} will be hibernated on ${dueAt.toISOString().slice(0, 10)} (${reason}). ` +
             `A project maintainer can renew or deploy to keep it${deps.appUrl ? `: ${deps.appUrl}/projects/${env.projectId}` : "."}`,
         );
         actions.push({ ...base, action: "warned", dueAt: dueAt.toISOString(), reason });
@@ -100,11 +124,18 @@ export async function sweep(deps: LifecycleDeps, now = new Date()): Promise<Swee
         if (!deps.gitops || !env.lastFiles) continue;
         const commit = await deps.gitops.commit(
           hibernateFiles(env.lastFiles),
-          `Hibernate ${env.projectSlug} ${env.tier}\n\nAuto-teardown: ${reason}. Data is kept; deploy, wake or renew to restore.`,
+          `Hibernate ${env.projectSlug} ${env.environment}\n\nAuto-teardown: ${reason}. Data is kept; deploy, wake or renew to restore.`,
         );
         await deps.lifecycle.markHibernated(SYSTEM, env, reason, commit);
-        await deps.notify?.(`${env.projectName} ${env.tier} was hibernated (${reason}). Its data is kept; wake it from the project page.`);
-        actions.push({ ...base, action: "hibernated", commit: commit.sha, reason });
+        await deps.notify?.(
+          `${env.projectName} ${env.environment} was hibernated (${reason}). Its data is kept; wake it from the project page.`,
+        );
+        actions.push({
+          ...base,
+          action: "hibernated",
+          commit: commit.sha,
+          reason,
+        });
       }
     } catch (error) {
       actions.push({ ...base, action: "failed", error: (error as Error).message });
@@ -117,7 +148,10 @@ export async function sweep(deps: LifecycleDeps, now = new Date()): Promise<Swee
 export async function wake(deps: LifecycleDeps, actor: Actor, env: LifecycleCandidate, cause: string): Promise<{ sha: string }> {
   if (!deps.gitops) throw new Error("gitops_not_configured");
   if (!env.lastFiles) throw new Error("never_deployed");
-  const commit = await deps.gitops.commit(env.lastFiles, `Wake ${env.projectSlug} ${env.tier}\n\nRequested by ${actor.id} (${cause}).`);
+  const commit = await deps.gitops.commit(
+    env.lastFiles,
+    `Wake ${env.projectSlug} ${env.environment}\n\nRequested by ${actor.id} (${cause}).`,
+  );
   await deps.lifecycle.recordWake(actor, env, commit, cause);
   return commit;
 }
@@ -132,7 +166,7 @@ export async function renewProject(deps: LifecycleDeps, actor: Actor, projectId:
     const lapsedRenewalOnly = env.reason?.includes("renewal:") && !env.reason.includes("idle:");
     if (env.state === "hibernated" && lapsedRenewalOnly && deps.gitops && env.lastFiles) {
       await wake(deps, actor, env, "project renewed");
-      woken.push(env.tier);
+      woken.push(env.environment);
     }
   }
   return { renewal, woken };

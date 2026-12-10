@@ -1,4 +1,4 @@
-import { ENVIRONMENT_TIERS, roleAllows, type Role } from "@launchpad/core";
+import { roleAllows, type Role } from "@launchpad/core";
 import { type FormEvent, useState } from "react";
 import { ApiError, api, type Cluster, type EnvironmentDefinition, type EnvironmentRuntime, type EnvironmentView, type ProjectDetail } from "../api.js";
 import { formatDateTime } from "../lib/model.js";
@@ -343,11 +343,12 @@ function Card(props: {
 }
 
 /** Company environments on levels the project does not use yet. */
-export function addableEnvironments(catalog: EnvironmentDefinition[], project: Pick<ProjectDetail, "environments">): EnvironmentDefinition[] {
-  const used = new Set(project.environments.map((e) => e.tier));
-  return catalog
-    .filter((d) => !used.has(d.tier))
-    .sort((a, b) => ENVIRONMENT_TIERS.indexOf(a.tier) - ENVIRONMENT_TIERS.indexOf(b.tier) || a.name.localeCompare(b.name));
+export function addableEnvironments(
+  catalog: EnvironmentDefinition[],
+  project: Pick<ProjectDetail, "environments">,
+): EnvironmentDefinition[] {
+  const used = new Set(project.environments.map((e) => e.name));
+  return catalog.filter((d) => !used.has(d.name));
 }
 
 function AddEnvironmentDialog(props: { project: ProjectDetail; onClose: () => void; onDone: () => void }) {
@@ -358,17 +359,22 @@ function AddEnvironmentDialog(props: { project: ProjectDetail; onClose: () => vo
   return (
     <FormDialog
       title="Add environment"
-      description="One environment per level. Images promote through the project's environments in level order."
+      description="Images promote through the project's environments in the company's order. The new one takes its place in that order."
       submitLabel="Add environment"
       onClose={props.onClose}
       onSubmit={async () => {
-        if (!picked) throw new Error("Every level the company offers is already in this project.");
+        if (!picked)
+          throw new Error(
+            "Every environment the company offers is already in this project.",
+          );
         await api.addProjectEnvironment(props.project.id, picked);
         props.onDone();
       }}
     >
       {load.state === "ready" && options.length === 0 ? (
-        <p className="hint">Every level the company offers is already in this project.</p>
+        <p className="hint">
+          Every environment the company offers is already in this project.
+        </p>
       ) : (
         <Field label="Environment" htmlFor="add-env">
           <select id="add-env" value={picked} onChange={(e) => setName(e.target.value)} disabled={load.state !== "ready"}>
@@ -460,7 +466,7 @@ export function EnvironmentCards({
       <div className="env-grid">
         {(load.state === "ready" ? load.data.views : fallbackViews(project)).map((env) => (
           <Card
-            key={env.id ?? env.tier}
+            key={env.id ?? env.name ?? env.tier}
             project={project}
             env={env}
             clusters={load.state === "ready" ? load.data.clusters : undefined}

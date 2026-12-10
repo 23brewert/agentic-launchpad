@@ -545,12 +545,19 @@ export type SecretStoreInputRaw = z.input<typeof SecretStoreInput>;
 export interface StoreTarget {
   project: string;
   tier: EnvironmentTier;
+  /**
+   * The environment's name. {tier} in a prefix is replaced with it, so two
+   * environments on one level (qa and sit) never share keys. Defaults to the level.
+   */
+  environment?: string;
   /** Operator namespace, where credentials and ServiceAccounts live. */
   namespace?: string;
 }
 
 function fill(value: string, target: StoreTarget): string {
-  return value.replaceAll("{project}", target.project).replaceAll("{tier}", target.tier);
+  return value
+    .replaceAll("{project}", target.project)
+    .replaceAll("{tier}", target.environment ?? target.tier);
 }
 
 /** The key prefix a project environment's keys are read under. */

@@ -1,5 +1,5 @@
 import type { EnvironmentTier } from "@launchpad/core";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import type { Database } from "./client.js";
 import type { Actor } from "./repository.js";
 import { auditEvents, costCenters, images, orgUnits, promotions } from "./schema.js";
@@ -13,13 +13,28 @@ export interface AdmittedImage {
 /** Read-only queries the deploy action needs from the gates tables. */
 export function createDeployRepository(db: Database) {
   return {
-    /** Images of a project admitted to a tier by the gates, newest admission first. */
-    async admittedImages(projectId: string, tier: EnvironmentTier): Promise<AdmittedImage[]> {
+    /**
+     * Images of a project the gates admitted to one environment, newest
+     * admission first. `environment` defaults to the level's own environment;
+     * admissions from before names existed count for it.
+     */
+    async admittedImages(
+      projectId: string,
+      tier: EnvironmentTier,
+      environment: string = tier,
+    ): Promise<AdmittedImage[]> {
       return db
         .select({ ref: images.ref, digest: images.digest, admittedAt: promotions.createdAt })
         .from(promotions)
         .innerJoin(images, eq(images.id, promotions.imageId))
-        .where(and(eq(images.projectId, projectId), eq(promotions.toTier, tier), eq(promotions.outcome, "admitted")))
+        .where(
+          and(
+            eq(images.projectId, projectId),
+            eq(promotions.toTier, tier),
+            sql`coalesce(${promotions.toEnvironment}, ${promotions.toTier}::text) = ${environment}`,
+            eq(promotions.outcome, "admitted"),
+          ),
+        )
         .orderBy(desc(promotions.createdAt));
     },
 

@@ -152,6 +152,10 @@ export function registerSecurityRoutes(app: FastifyInstance, deps: SecurityRoute
       projectId: row.projectId,
       ...(project ? { project } : {}),
       tier: row.tier,
+      environment:
+        typeof row.request.environment === "string"
+          ? row.request.environment
+          : row.tier,
       requestedBy: row.requestedBy,
       clientId: row.clientId,
       summary: row.summary,
@@ -203,25 +207,52 @@ export function registerSecurityRoutes(app: FastifyInstance, deps: SecurityRoute
   const HUMAN_ONLY = { error: "human_only", message: "Only a person can do this, in the portal." };
 
   // Approving runs the deploy right away, as the person who approved it.
-  app.post<{ Params: { id: string } }>("/api/v1/agent-approvals/:id/approve", async (request, reply) => {
-    if (humanOnly(request)) return reply.code(403).send(HUMAN_ONLY);
-    const body = Decision.safeParse(request.body ?? {});
-    if (!body.success) return reply.code(400).send({ error: "invalid_request", issues: body.error.issues });
-    const row = await loadApproval(request, request.params.id);
-    if (!row) return reply.code(404).send({ error: "not_found" });
-    await authorize(request, "project.deploy", { type: "project", id: row.projectId });
-    const policy = await deps.policy.get();
-    await guardrails.decide(actorOf(request), row.id, "approved", body.data.reason ?? null, { separateApprover: policy.separateApprover });
-    try {
-      await deps.runDeploy(request, reply, { projectId: row.projectId, tier: row.tier, body: row.request, approvalId: row.id });
-      const status = reply.statusCode;
-      await guardrails.finish(row.id, status < 300 ? "executed" : "failed", { status });
-      return reply;
-    } catch (error) {
-      await guardrails.finish(row.id, "failed", { error: error instanceof Error ? error.message.slice(0, 500) : "error" });
-      throw error;
-    }
-  });
+  app.post<{ Params: { id: string } }>(
+    "/api/v1/agent-approvals/:id/approve",
+    async (request, reply) => {
+      if (humanOnly(request)) return reply.code(403).send(HUMAN_ONLY);
+      const body = Decision.safeParse(request.body ?? {});
+      if (!body.success)
+        return reply
+          .code(400)
+          .send({ error: "invalid_request", issues: body.error.issues });
+      const row = await loadApproval(request, request.params.id);
+      if (!row) return reply.code(404).send({ error: "not_found" });
+      await authorize(request, "project.deploy", {
+        type: "project",
+        id: row.projectId,
+      });
+      const policy = await deps.policy.get();
+      await guardrails.decide(
+        actorOf(request),
+        row.id,
+        "approved",
+        body.data.reason ?? null,
+        { separateApprover: policy.separateApprover },
+      );
+      try {
+        // Approvals made since environments have names carry the environment; older ones go by level.
+        const { environment: named, ...body } = row.request;
+        const environment = typeof named === "string" ? named : row.tier;
+        await deps.runDeploy(request, reply, {
+          projectId: row.projectId,
+          tier: environment,
+          body,
+          approvalId: row.id,
+        });
+        const status = reply.statusCode;
+        await guardrails.finish(row.id, status < 300 ? "executed" : "failed", {
+          status,
+        });
+        return reply;
+      } catch (error) {
+        await guardrails.finish(row.id, "failed", {
+          error: error instanceof Error ? error.message.slice(0, 500) : "error",
+        });
+        throw error;
+      }
+    },
+  );
 
   app.post<{ Params: { id: string } }>("/api/v1/agent-approvals/:id/reject", async (request, reply) => {
     if (humanOnly(request)) return reply.code(403).send(HUMAN_ONLY);

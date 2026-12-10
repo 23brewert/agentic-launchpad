@@ -1,14 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../api.js";
 import { deployProblem } from "./DeployDialog.js";
-import { nextTierFor, shortRef, waiverState } from "./ReleasesPanel.js";
+import {
+  levelsOf,
+  nextEnvFor,
+  shortRef,
+  waiverState,
+} from "./ReleasesPanel.js";
 
 describe("releases", () => {
   it("moves images one tier at a time", () => {
-    expect(nextTierFor(null)).toBe("dev");
-    expect(nextTierFor("dev")).toBe("test");
-    expect(nextTierFor("stage")).toBe("prod");
-    expect(nextTierFor("prod")).toBeUndefined();
+    expect(nextEnvFor(null)?.tier).toBe("dev");
+    expect(nextEnvFor("dev")?.tier).toBe("test");
+    expect(nextEnvFor("stage")?.tier).toBe("prod");
+    expect(nextEnvFor("prod")).toBeUndefined();
   });
 
   it("shortens digests for tables", () => {
@@ -41,12 +46,27 @@ describe("deploy problems", () => {
   });
 });
 
-describe("projects with fewer environments", () => {
+describe("projects with their own environments", () => {
   it("promotes to the next environment the project has", () => {
     const envs = [{ tier: "dev" as const }, { tier: "prod" as const }];
-    expect(nextTierFor(null, envs)).toBe("dev");
-    expect(nextTierFor("dev", envs)).toBe("prod");
-    expect(nextTierFor("prod", envs)).toBeUndefined();
-    expect(nextTierFor(null, [{ tier: "stage" }])).toBe("stage");
+    expect(nextEnvFor(null, envs)?.tier).toBe("dev");
+    expect(nextEnvFor("dev", envs)?.tier).toBe("prod");
+    expect(nextEnvFor("prod", envs)).toBeUndefined();
+    expect(nextEnvFor(null, [{ tier: "stage" }])?.tier).toBe("stage");
+  });
+
+  it("follows several environments on one level by name", () => {
+    const envs = [
+      { tier: "test" as const, name: "qa", label: "QA" },
+      { tier: "test" as const, name: "sit", label: "SIT" },
+      { tier: "prod" as const, name: "prod", label: "Prod" },
+    ];
+    expect(nextEnvFor(null, envs)?.name).toBe("qa");
+    expect(nextEnvFor("qa", envs)?.name).toBe("sit");
+    expect(nextEnvFor("sit", envs)?.name).toBe("prod");
+    expect(levelsOf(envs)).toEqual([
+      { tier: "test", label: "QA, SIT" },
+      { tier: "prod", label: "Prod" },
+    ]);
   });
 });

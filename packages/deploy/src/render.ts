@@ -3,6 +3,7 @@ import { renderCatalog, type EnvVar, type GeneratedSecret } from "./catalog.js";
 import {
   DEFAULT_OPERATOR_NAMESPACES,
   DEFAULT_QUOTAS,
+  environmentName,
   RenderError,
   type K8sObject,
   type RenderContext,
@@ -78,7 +79,9 @@ function serviceUrlEnv(spec: LaunchpadSpec, ctx: RenderContext): EnvVar[] {
 
 function hostFor(svc: Service, ctx: RenderContext): string {
   const label = svc.ingress?.host ?? svc.name;
-  const suffix = ctx.tier === "prod" ? ctx.project : `${ctx.project}-${ctx.tier}`;
+  // The environment named prod gets the short host; every other one, prod-eu included, carries its name.
+  const name = environmentName(ctx);
+  const suffix = name === "prod" ? ctx.project : `${ctx.project}-${name}`;
   return `${label}-${suffix}.${ctx.baseDomain}`;
 }
 

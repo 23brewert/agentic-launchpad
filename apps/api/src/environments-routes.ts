@@ -83,8 +83,20 @@ export function registerEnvironmentRoutes(app: FastifyInstance, deps: Environmen
     const input = parse(EnvironmentCatalog, request.body, reply);
     if (!input) return reply;
     const problems = catalogConflicts(input, await inUse());
-    if (problems.length) return reply.code(409).send({ error: "environment_in_use", message: problems.join("; "), problems });
-    await settings.putSetting(actorOf(request), "environments", input as unknown as Record<string, unknown>);
+    if (problems.length)
+      return reply
+        .code(409)
+        .send({
+          error: "environment_in_use",
+          message: problems.join("; "),
+          problems,
+        });
+    await settings.putSetting(
+      actorOf(request),
+      "environments",
+      input as unknown as Record<string, unknown>,
+    );
+    await repo.reorderEnvironments(input.environments.map((e) => e.name));
     return { ...input, isDefault: false };
   });
 
@@ -93,6 +105,9 @@ export function registerEnvironmentRoutes(app: FastifyInstance, deps: Environmen
     const problems = catalogConflicts(DEFAULT_ENVIRONMENT_CATALOG, await inUse());
     if (problems.length) return reply.code(409).send({ error: "environment_in_use", message: problems.join("; "), problems });
     await settings.deleteSetting(actorOf(request), "environments");
+    await repo.reorderEnvironments(
+      DEFAULT_ENVIRONMENT_CATALOG.environments.map((e) => e.name),
+    );
     return reply.code(204).send();
   });
 

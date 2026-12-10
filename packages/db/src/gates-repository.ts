@@ -2,6 +2,8 @@ import {
   type BaseImageRule,
   type BaseImageRuleInput,
   ENVIRONMENT_TIERS,
+  environmentNameOf,
+  orderEnvironments,
   type EnvironmentTier,
   type GateResult,
   type ThresholdLayer,
@@ -61,7 +63,75 @@ const TIER_ORDER = new Map(ENVIRONMENT_TIERS.map((tier, i) => [tier, i]));
 
 /** Storage for the gate engine: thresholds, allowlist, images, evaluations, waivers, promotions. */
 export function createGatesRepository(db: Database) {
-  async function audit(tx: Database, actor: Actor, action: string, type: string, id: string | null, detail = {}) {
+  /** A project's environments in promotion order, as name and level. */
+  async function projectEnvironments(
+    projectId: string,
+  ): Promise<
+    { name: string; tier: EnvironmentTier; position: number | null }[]
+  > {
+    const rows = await db
+      .select({
+        name: environments.name,
+        tier: environments.tier,
+        position: environments.position,
+      })
+      .from(environments)
+      .where(eq(environments.projectId, projectId));
+    return orderEnvironments(rows).map((r) => ({
+      name: environmentNameOf(r),
+      tier: r.tier,
+      position: r.position,
+    }));
+  }
+
+  /**
+   * The furthest environment the gates admitted the image to, in the
+   * project's order. Environments the project no longer has count by level.
+   */
+  async function currentEnvironment(
+    imageId: string,
+  ): Promise<{ name: string; tier: EnvironmentTier } | undefined> {
+    const [image] = await db
+      .select({ projectId: images.projectId })
+      .from(images)
+      .where(eq(images.id, imageId));
+    if (!image) return undefined;
+    const order = (await projectEnvironments(image.projectId)).map(
+      (e) => e.name,
+    );
+    const rows = await db
+      .select({ tier: promotions.toTier, name: promotions.toEnvironment })
+      .from(promotions)
+      .where(
+        and(
+          eq(promotions.imageId, imageId),
+          eq(promotions.outcome, "admitted"),
+        ),
+      );
+    let best: { name: string; tier: EnvironmentTier } | undefined;
+    const rank = (e: { name: string; tier: EnvironmentTier }) =>
+      [TIER_ORDER.get(e.tier)!, order.indexOf(e.name)] as const;
+    for (const row of rows) {
+      const candidate = { name: row.name ?? row.tier, tier: row.tier };
+      if (!best) {
+        best = candidate;
+        continue;
+      }
+      const [a1, a2] = rank(candidate);
+      const [b1, b2] = rank(best);
+      if (a1 > b1 || (a1 === b1 && a2 > b2)) best = candidate;
+    }
+    return best;
+  }
+
+  async function audit(
+    tx: Database,
+    actor: Actor,
+    action: string,
+    type: string,
+    id: string | null,
+    detail = {},
+  ) {
     await tx.insert(auditEvents).values({
       actorType: actor.type,
       actor: actor.id,
@@ -246,8 +316,14 @@ export function createGatesRepository(db: Database) {
 
     // ---------------------------------------------------------- evaluations
 
-    async enqueueEvaluation(actor: Actor, imageId: string, tier: EnvironmentTier): Promise<EvaluationRow> {
-      // One outstanding evaluation per image and tier is enough.
+    /** Queues a gate evaluation for one environment (`environment` defaults to the level's own). */
+    async enqueueEvaluation(
+      actor: Actor,
+      imageId: string,
+      tier: EnvironmentTier,
+      environment: string = tier,
+    ): Promise<EvaluationRow> {
+      // One outstanding evaluation per image and environment is enough.
       const [open] = await db
         .select()
         .from(imageEvaluations)
@@ -255,11 +331,15 @@ export function createGatesRepository(db: Database) {
           and(
             eq(imageEvaluations.imageId, imageId),
             eq(imageEvaluations.tier, tier),
+            sql`coalesce(${imageEvaluations.environment}, ${imageEvaluations.tier}::text) = ${environment}`,
             sql`${imageEvaluations.status} in ('pending', 'running')`,
           ),
         );
       if (open) return open;
-      const [row] = await db.insert(imageEvaluations).values({ imageId, tier, requestedBy: actor.id }).returning();
+      const [row] = await db
+        .insert(imageEvaluations)
+        .values({ imageId, tier, environment, requestedBy: actor.id })
+        .returning();
       return row!;
     },
 
@@ -347,6 +427,8 @@ export function createGatesRepository(db: Database) {
       imageId: string,
       result: GateResult,
       thresholds: Record<string, unknown>,
+      /** The environment evaluated for; defaults to the level's own. */
+      environment: string = result.tier,
     ): Promise<EvaluationRow> {
       const now = new Date();
       const [row] = await db
@@ -354,6 +436,7 @@ export function createGatesRepository(db: Database) {
         .values({
           imageId,
           tier: result.tier,
+          environment,
           status: "completed",
           verdict: result.verdict,
           checks: result.checks,
@@ -453,6 +536,9 @@ export function createGatesRepository(db: Database) {
         projectId: string;
         fromTier: EnvironmentTier | null;
         toTier: EnvironmentTier;
+        /** Environment names; default to the levels' own environments. */
+        fromEnvironment?: string | null;
+        toEnvironment?: string;
         outcome: "admitted" | "blocked";
         blocking: string[];
         checks: unknown[];
@@ -462,7 +548,12 @@ export function createGatesRepository(db: Database) {
         const { projectId, ...values } = input;
         const [row] = await tx
           .insert(promotions)
-          .values({ ...values, actor: actor.id })
+          .values({
+            ...values,
+            fromEnvironment: input.fromEnvironment ?? input.fromTier,
+            toEnvironment: input.toEnvironment ?? input.toTier,
+            actor: actor.id,
+          })
           .returning();
         await tx.insert(auditEvents).values({
           actorType: actor.type,
@@ -471,7 +562,12 @@ export function createGatesRepository(db: Database) {
           resourceType: "project",
           resourceId: projectId,
           decision: input.outcome === "admitted" ? "allow" : "deny",
-          detail: { imageId: input.imageId, from: input.fromTier, to: input.toTier, blocking: input.blocking },
+          detail: {
+            imageId: input.imageId,
+            from: input.fromEnvironment ?? input.fromTier,
+            to: input.toEnvironment ?? input.toTier,
+            blocking: input.blocking,
+          },
         });
         return row!;
       });
@@ -483,16 +579,11 @@ export function createGatesRepository(db: Database) {
 
     /** The highest tier the image has been admitted to, if any. */
     async currentTier(imageId: string): Promise<EnvironmentTier | undefined> {
-      const rows = await db
-        .select({ tier: promotions.toTier })
-        .from(promotions)
-        .where(and(eq(promotions.imageId, imageId), eq(promotions.outcome, "admitted")));
-      let best: EnvironmentTier | undefined;
-      for (const { tier } of rows) {
-        if (best === undefined || TIER_ORDER.get(tier)! > TIER_ORDER.get(best)!) best = tier;
-      }
-      return best;
+      return (await currentEnvironment(imageId))?.tier;
     },
+
+    projectEnvironments,
+    currentEnvironment,
   };
 }
 

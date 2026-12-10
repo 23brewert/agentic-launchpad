@@ -21,6 +21,7 @@ const CATALOG = {
   environments: [
     { name: "dev", label: "Dev", tier: "dev" },
     { name: "qa", label: "QA", tier: "test", default: false },
+    { name: "sit", label: "SIT", tier: "test", default: false },
     { name: "uat", label: "UAT", tier: "stage" },
     { name: "prod", label: "Prod", tier: "prod" },
   ],
@@ -75,33 +76,109 @@ describe("company environments", () => {
     expect(refused.status).toBe(409);
     expect(refused.body.message).toContain("test is used by 1 project(s)");
 
-    const kept = {
-      environments: [...CATALOG.environments, { name: "test", label: "Test", tier: "test", default: false }, { name: "stage", label: "Stage", tier: "stage", default: false }],
-    };
-    expect((await call(admin, "PUT", "/api/v1/admin/environments", kept)).status).toBe(200);
+    const inOrder = (
+      list: { name: string; tier: string; label: string; default?: boolean }[],
+    ) => ({ environments: list });
+    const kept = inOrder([
+      CATALOG.environments[0]!,
+      { name: "test", label: "Test", tier: "test", default: false },
+      ...CATALOG.environments.slice(1, 4),
+      { name: "stage", label: "Stage", tier: "stage", default: false },
+      ...CATALOG.environments.slice(4),
+    ]);
+    expect(
+      (await call(admin, "PUT", "/api/v1/admin/environments", kept)).status,
+    ).toBe(200);
     // A level's own name stays on its level.
     const renamed = { environments: kept.environments.map((e) => (e.name === "stage" ? { ...e, tier: "test" } : e)) };
     expect((await call(admin, "PUT", "/api/v1/admin/environments", renamed)).status).toBe(400);
     await createProject("billing", ["uat"]);
-    const moved = { environments: kept.environments.map((e) => (e.name === "uat" ? { ...e, tier: "test", default: false } : e)) };
-    expect((await call(admin, "PUT", "/api/v1/admin/environments", moved)).body.message).toContain("cannot move");
-    const twoDefaults = { environments: [...CATALOG.environments, { name: "sit", label: "SIT", tier: "stage" }] };
-    expect((await call(admin, "PUT", "/api/v1/admin/environments", twoDefaults)).status).toBe(400);
+    const moved = {
+      environments: kept.environments.map((e) =>
+        e.name === "uat" ? { ...e, tier: "test", default: false } : e,
+      ),
+    };
+    expect(
+      (await call(admin, "PUT", "/api/v1/admin/environments", moved)).body
+        .message,
+    ).toContain("cannot move");
+    // Levels cannot go backwards along the list.
+    const backwards = {
+      environments: [
+        ...kept.environments.filter((e) => e.name !== "qa"),
+        { name: "qa", label: "QA", tier: "test", default: false },
+      ],
+    };
+    const refusedOrder = await call(
+      admin,
+      "PUT",
+      "/api/v1/admin/environments",
+      backwards,
+    );
+    expect(refusedOrder.status).toBe(400);
+    expect(JSON.stringify(refusedOrder.body)).toContain("cannot go backwards");
+    // Several defaults on one level are fine.
+    const twoDefaults = {
+      environments: kept.environments.map((e) =>
+        e.tier === "test" ? { ...e, default: true } : e,
+      ),
+    };
+    expect(
+      (await call(admin, "PUT", "/api/v1/admin/environments", twoDefaults))
+        .status,
+    ).toBe(200);
   });
 
-  it("projects take the defaults or choose, one environment per level", async () => {
-    expect((await call(admin, "PUT", "/api/v1/admin/environments", CATALOG)).status).toBe(200);
+  it("projects take the defaults or choose any number, several on one level", async () => {
+    expect(
+      (await call(admin, "PUT", "/api/v1/admin/environments", CATALOG)).status,
+    ).toBe(200);
     const defaults = await createProject("orders");
     expect(defaults.body.environments.map((e: { name: string; label: string; tier: string }) => [e.name, e.label, e.tier])).toEqual([
       ["dev", "Dev", "dev"],
       ["uat", "UAT", "stage"],
       ["prod", "Prod", "prod"],
     ]);
-    const chosen = await createProject("billing", ["prod", "dev"]);
-    expect(chosen.body.environments.map((e: { name: string }) => e.name)).toEqual(["dev", "prod"]);
+    // Chosen in any order, kept in the company's order.
+    const chosen = await createProject("billing", ["prod", "sit", "dev", "qa"]);
+    expect(chosen.status).toBe(201);
+    expect(
+      chosen.body.environments.map((e: { name: string; namespace: string }) => [
+        e.name,
+        e.namespace,
+      ]),
+    ).toEqual([
+      ["dev", "billing-dev"],
+      ["qa", "billing-qa"],
+      ["sit", "billing-sit"],
+      ["prod", "billing-prod"],
+    ]);
     const unknown = await createProject("search", ["dev", "perf"]);
     expect(unknown.status).toBe(400);
     expect(unknown.body.message).toContain("unknown environment perf");
+  });
+
+  it("reorders projects when the company changes the order", async () => {
+    await call(admin, "PUT", "/api/v1/admin/environments", CATALOG);
+    const project = (
+      await createProject("orders", ["dev", "qa", "sit", "prod"])
+    ).body;
+    const swapped = {
+      environments: CATALOG.environments.map((e) =>
+        e.name === "qa"
+          ? CATALOG.environments[2]!
+          : e.name === "sit"
+            ? CATALOG.environments[1]!
+            : e,
+      ),
+    };
+    expect(
+      (await call(admin, "PUT", "/api/v1/admin/environments", swapped)).status,
+    ).toBe(200);
+    const after = await call(admin, "GET", `/api/v1/projects/${project.id}`);
+    expect(
+      after.body.environments.map((e: { name: string }) => e.name),
+    ).toEqual(["dev", "sit", "qa", "prod"]);
   });
 
   it("refuses namespaces that are too long or that another project already has", async () => {
@@ -186,5 +263,68 @@ describe("promotion with fewer environments", () => {
     const toUat = await call(admin, "POST", `/api/v1/projects/${project.id}/promotions`, { imageId, to: "uat" });
     expect(toUat.body.error).not.toBe("out_of_order");
     expect([200, 201, 409]).toContain(toUat.status);
+  });
+
+  it("promotes through several environments on one level by name", async () => {
+    await call(admin, "PUT", "/api/v1/admin/environments", CATALOG);
+    await call(admin, "POST", "/api/v1/admin/base-images", {
+      repository: "docker.io/library/node",
+      tags: ["26-*"],
+    });
+    const project = (await createProject("orders", ["qa", "sit", "prod"])).body;
+    const registered = await call(
+      admin,
+      "POST",
+      `/api/v1/projects/${project.id}/images`,
+      { ref: REF },
+    );
+    expect(registered.body.evaluation.tier).toBe("test");
+    const repo = createGatesRepository(t.conn.db);
+    const service = createGateService(repo, { evidenceMaxAgeMs: 3_600_000 });
+    while (
+      await service.runNext(async () => ({
+        evidence: evidence(),
+        warnings: [],
+      }))
+    ) {
+      // drain
+    }
+    const imageId = registered.body.image.id;
+    expect((await repo.currentEnvironment(imageId))?.name).toBe("qa");
+
+    const byLevel = await call(
+      admin,
+      "POST",
+      `/api/v1/projects/${project.id}/promotions`,
+      { imageId, to: "test" },
+    );
+    expect(byLevel.status).toBe(409);
+    expect(byLevel.body.message).toContain("several test environments");
+    const skip = await call(
+      admin,
+      "POST",
+      `/api/v1/projects/${project.id}/promotions`,
+      { imageId, to: "prod" },
+    );
+    expect(skip.body.message).toContain("it can only move to sit");
+    const toSit = await call(
+      admin,
+      "POST",
+      `/api/v1/projects/${project.id}/promotions`,
+      { imageId, to: "sit" },
+    );
+    expect(toSit.status).toBe(201);
+    expect(toSit.body.promotion).toMatchObject({
+      fromEnvironment: "qa",
+      toEnvironment: "sit",
+      toTier: "test",
+    });
+    expect((await repo.currentEnvironment(imageId))?.name).toBe("sit");
+    const detail = await call(
+      admin,
+      "GET",
+      `/api/v1/projects/${project.id}/images/${imageId}`,
+    );
+    expect(detail.body.currentEnvironment).toBe("sit");
   });
 });

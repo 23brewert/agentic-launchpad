@@ -217,15 +217,20 @@ need nothing beyond this guide.
 ### Unreleased
 
 - **Configurable environments.** dev, test, stage and prod are now company
-  defaults that a platform admin can rename, extend (for example `qa` or
-  `uat`) or trim under Admin > Environments, and each project chooses its own
-  environments, at most one per level. Promotion skips levels a project does
-  not have. Migration 0017 adds a nullable `environments.name` column and a
-  unique index; existing projects keep all four environments and their
-  namespaces, so nothing changes until an admin edits the list. API inputs
-  that took a level (`dev`) also accept an environment name (`uat`), and the
-  project responses add `name` and `label` to each environment. See
-  [environments.md](environments.md).
+  defaults that a platform admin can rename, extend (for example `qa`, `sit`
+  and `uat`), reorder or trim under Admin > Environments. Each project picks
+  any number of them, several on one level if it likes, and images promote
+  through them in the company's order. Migration 0017 adds nullable
+  `environments.name` and `environments.position`, `image_evaluations.environment`
+  and `promotions.from_environment` / `to_environment`, a unique index on
+  project and name, and swaps the unique index on project and level for a
+  plain one (a `DROP INDEX`, which only loosens a rule). Existing projects
+  keep all four environments, their namespaces, GitOps paths, hosts and
+  secret prefixes, so nothing changes until an admin edits the list. API
+  inputs that took a level (`dev`) also accept an environment name (`uat`);
+  project responses add `name` and `label` to each environment, image
+  responses add `currentEnvironment`, and promotions add `fromEnvironment`
+  and `toEnvironment`. See [environments.md](environments.md).
 - **Agents see the trusted signers.** The chart copies
   `worker.verifierConfig.trust` into `LAUNCHPAD_SIGNING_TRUST`, and
   `get_policy` shows it under `signing.trusted`, with how allowlist entries

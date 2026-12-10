@@ -1,4 +1,8 @@
-import { ENVIRONMENT_TIERS, type ProjectEnvironmentChoice } from "@launchpad/core";
+import {
+  ENVIRONMENT_TIERS,
+  orderEnvironments,
+  type ProjectEnvironmentChoice,
+} from "@launchpad/core";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { Database } from "./client.js";
 import { auditEvents, costCenters, environmentStatus, environments, orgUnits, projects } from "./schema.js";
@@ -163,9 +167,23 @@ export function createRepository(db: Database) {
         .from(orgUnits)
         .where(and(eq(orgUnits.id, input.teamId), eq(orgUnits.kind, "team")));
       if (!team) throw new DomainError("not_found", "team not found");
-      const [costCenter] = await db.select().from(costCenters).where(eq(costCenters.code, input.costCenter));
-      if (!costCenter) throw new DomainError("not_found", `cost center ${input.costCenter} not found`);
-      const chosen = (input.environments ?? ENVIRONMENT_TIERS.map((tier) => ({ name: tier, tier }))).map((env) => ({
+      const [costCenter] = await db
+        .select()
+        .from(costCenters)
+        .where(eq(costCenters.code, input.costCenter));
+      if (!costCenter)
+        throw new DomainError(
+          "not_found",
+          `cost center ${input.costCenter} not found`,
+        );
+      const chosen = (
+        input.environments ??
+        ENVIRONMENT_TIERS.map((tier, position) => ({
+          name: tier,
+          tier,
+          position,
+        }))
+      ).map((env) => ({
         ...env,
         namespace: `${input.slug}-${env.name}`,
       }));
@@ -189,7 +207,13 @@ export function createRepository(db: Database) {
           const envs = await tx
             .insert(environments)
             .values(
-              chosen.map((env) => ({ projectId: project!.id, tier: env.tier, name: env.name, namespace: env.namespace })),
+              chosen.map((env) => ({
+                projectId: project!.id,
+                tier: env.tier,
+                name: env.name,
+                position: env.position,
+                namespace: env.namespace,
+              })),
             )
             .returning();
           await audit(tx, actor, "project.create", "project", project!.id, {
@@ -197,7 +221,7 @@ export function createRepository(db: Database) {
             costCenter: input.costCenter,
             environments: envs.map((e) => e.name),
           });
-          return { ...project!, environments: envs };
+          return { ...project!, environments: orderEnvironments(envs) };
         });
       } catch (error) {
         if (isUniqueViolation(error)) throw new DomainError("conflict", `project ${input.slug} already exists`);
@@ -205,25 +229,39 @@ export function createRepository(db: Database) {
       }
     },
 
-    /** Adds a company environment to a project, on a level the project does not use yet. */
-    async addEnvironment(actor: Actor, projectId: string, env: ProjectEnvironmentChoice): Promise<EnvironmentRow> {
-      const [project] = await db.select().from(projects).where(eq(projects.id, projectId));
+    /** Adds a company environment to a project. It takes its place in the company's order. */
+    async addEnvironment(
+      actor: Actor,
+      projectId: string,
+      env: ProjectEnvironmentChoice,
+    ): Promise<EnvironmentRow> {
+      const [project] = await db
+        .select()
+        .from(projects)
+        .where(eq(projects.id, projectId));
       if (!project) throw new DomainError("not_found", "project not found");
-      const existing = await db.select().from(environments).where(eq(environments.projectId, projectId));
-      const clash = existing.find((e) => e.tier === env.tier);
-      if (clash) {
+      const existing = await db
+        .select()
+        .from(environments)
+        .where(eq(environments.projectId, projectId));
+      if (existing.some((e) => (e.name ?? e.tier) === env.name))
         throw new DomainError(
           "conflict",
-          `the project already has ${clash.name ?? clash.tier} on the ${env.tier} level; a project has one environment per level`,
+          `the project already has ${env.name}`,
         );
-      }
       const namespace = `${project.slug}-${env.name}`;
       await checkNamespaces([namespace]);
       try {
         return await db.transaction(async (tx) => {
           const [row] = await tx
             .insert(environments)
-            .values({ projectId, tier: env.tier, name: env.name, namespace })
+            .values({
+              projectId,
+              tier: env.tier,
+              name: env.name,
+              position: env.position,
+              namespace,
+            })
             .returning();
           await audit(tx, actor, "environment.add", "project", projectId, { name: env.name, tier: env.tier });
           return row!;
@@ -253,6 +291,20 @@ export function createRepository(db: Database) {
       await db.transaction(async (tx) => {
         await tx.delete(environments).where(eq(environments.id, env.id));
         await audit(tx, actor, "environment.remove", "project", projectId, { name: env.name ?? env.tier, tier: env.tier });
+      });
+    },
+
+    /** Keeps every project's environments in the company's order after the list changes. */
+    async reorderEnvironments(order: readonly string[]): Promise<void> {
+      await db.transaction(async (tx) => {
+        for (const [position, name] of order.entries()) {
+          await tx
+            .update(environments)
+            .set({ position })
+            .where(
+              sql`coalesce(${environments.name}, ${environments.tier}::text) = ${name}`,
+            );
+        }
       });
     },
 
@@ -288,10 +340,11 @@ export function createRepository(db: Database) {
     async getProject(id: string): Promise<(ProjectRow & { environments: EnvironmentRow[] }) | undefined> {
       const [project] = await db.select().from(projects).where(eq(projects.id, id));
       if (!project) return undefined;
-      const envs = await db.select().from(environments).where(eq(environments.projectId, id));
-      const order = new Map(ENVIRONMENT_TIERS.map((tier, i) => [tier, i]));
-      envs.sort((a, b) => order.get(a.tier)! - order.get(b.tier)!);
-      return { ...project, environments: envs };
+      const envs = await db
+        .select()
+        .from(environments)
+        .where(eq(environments.projectId, id));
+      return { ...project, environments: orderEnvironments(envs) };
     },
 
     listAudit(resourceType?: string, resourceId?: string): Promise<AuditEvent[]> {

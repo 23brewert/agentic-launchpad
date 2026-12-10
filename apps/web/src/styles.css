@@ -834,7 +834,8 @@ a.button {
   font-variant-numeric: tabular-nums;
 }
 
-.table .actions {
+.table .actions,
+.table .order-cell {
   text-align: right;
   white-space: nowrap;
 }

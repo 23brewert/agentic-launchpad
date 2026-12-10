@@ -344,6 +344,8 @@ export interface ImageSummary {
   createdAt: string;
   hasEvidence: boolean;
   currentTier: EnvironmentTier | null;
+  /** Name of the environment the image was last admitted to. */
+  currentEnvironment?: string | null;
 }
 
 export interface Evaluation {
@@ -371,6 +373,8 @@ export interface Promotion {
 export interface ImageDetail {
   image: Omit<ImageSummary, "hasEvidence" | "currentTier">;
   currentTier: EnvironmentTier | null;
+  /** Name of the environment the image was last admitted to. */
+  currentEnvironment?: string | null;
   evaluations: Evaluation[];
   promotions: Promotion[];
 }
@@ -549,13 +553,29 @@ export const api = {
   images: (projectId: string) => request<{ items: ImageSummary[] }>(`/api/v1/projects/${projectId}/images`),
   image: (projectId: string, imageId: string) => request<ImageDetail>(`/api/v1/projects/${projectId}/images/${imageId}`),
   registerImage: (projectId: string, ref: string) =>
-    request<{ image: ImageSummary }>(`/api/v1/projects/${projectId}/images`, { method: "POST", body: JSON.stringify({ ref }) }),
-  gateStatus: (projectId: string, imageId: string, tier: EnvironmentTier) =>
-    request<GateStatus>(`/api/v1/projects/${projectId}/images/${imageId}/gates/${tier}`),
-  reverify: (projectId: string, imageId: string, tier: EnvironmentTier) =>
-    request<Evaluation>(`/api/v1/projects/${projectId}/images/${imageId}/evaluations`, { method: "POST", body: JSON.stringify({ tier }) }),
-  promote: async (projectId: string, imageId: string, to: EnvironmentTier): Promise<PromoteResult> => {
-    const body = await request<{ promotion?: Promotion; status?: string; message?: string }>(`/api/v1/projects/${projectId}/promotions`, {
+    request<{ image: ImageSummary }>(`/api/v1/projects/${projectId}/images`, {
+      method: "POST",
+      body: JSON.stringify({ ref }),
+    }),
+  gateStatus: (projectId: string, imageId: string, tier: string) =>
+    request<GateStatus>(
+      `/api/v1/projects/${projectId}/images/${imageId}/gates/${tier}`,
+    ),
+  reverify: (projectId: string, imageId: string, tier: string) =>
+    request<Evaluation>(
+      `/api/v1/projects/${projectId}/images/${imageId}/evaluations`,
+      { method: "POST", body: JSON.stringify({ tier }) },
+    ),
+  promote: async (
+    projectId: string,
+    imageId: string,
+    to: string,
+  ): Promise<PromoteResult> => {
+    const body = await request<{
+      promotion?: Promotion;
+      status?: string;
+      message?: string;
+    }>(`/api/v1/projects/${projectId}/promotions`, {
       method: "POST",
       body: JSON.stringify({ imageId, to }),
     });

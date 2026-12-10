@@ -1,9 +1,9 @@
 import {
   type Action,
   BaseImageRuleInput,
-  EnvironmentTier,
   mergeThresholds,
-  nextTierIn,
+  environmentNameOf,
+  nextEnvironment,
   resolveEnvironment,
   EnvironmentRef,
   parseImageRef,
@@ -146,45 +146,91 @@ export function registerGateRoutes(app: FastifyInstance, deps: GateRouteDeps): v
 
   // ----------------------------------------------------------------- images
 
-  app.post<{ Params: { id: string } }>("/api/v1/projects/:id/images", async (request, reply) => {
-    const project = await projectOr404(request.params.id, reply);
-    if (!project) return reply;
-    await authorize(request, "project.deploy", { type: "project", id: project.id });
-    const input = parse(RegisterImageInput, request.body, reply);
-    if (!input) return reply;
-    const digest = parseImageRef(input.ref).digest!;
-    const actor = actorOf(request);
-    const { image, created } = await gates.registerImage(actor, { projectId: project.id, ref: input.ref, digest });
-    // The first gate is the project's first environment: dev, or whatever comes first when it has no dev.
-    const entry = nextTierIn(project.environments.map((e) => e.tier)) ?? "dev";
-    const evaluation = created ? await gates.enqueueEvaluation(actor, image.id, entry) : undefined;
-    return reply.code(created ? 202 : 200).send({ image: summary(image), evaluation });
-  });
+  app.post<{ Params: { id: string } }>(
+    "/api/v1/projects/:id/images",
+    async (request, reply) => {
+      const project = await projectOr404(request.params.id, reply);
+      if (!project) return reply;
+      await authorize(request, "project.deploy", {
+        type: "project",
+        id: project.id,
+      });
+      const input = parse(RegisterImageInput, request.body, reply);
+      if (!input) return reply;
+      const digest = parseImageRef(input.ref).digest!;
+      const actor = actorOf(request);
+      const { image, created } = await gates.registerImage(actor, {
+        projectId: project.id,
+        ref: input.ref,
+        digest,
+      });
+      // The first gate is the project's first environment: dev, or whatever comes first when it has no dev.
+      const entry = nextEnvironment(project.environments);
+      const evaluation =
+        created && entry
+          ? await gates.enqueueEvaluation(
+              actor,
+              image.id,
+              entry.tier,
+              environmentNameOf(entry),
+            )
+          : undefined;
+      return reply
+        .code(created ? 202 : 200)
+        .send({ image: summary(image), evaluation });
+    },
+  );
 
-  app.get<{ Params: { id: string } }>("/api/v1/projects/:id/images", async (request, reply) => {
-    const project = await projectOr404(request.params.id, reply);
-    if (!project) return reply;
-    await authorize(request, "project.read", { type: "project", id: project.id });
-    const rows = await gates.listImages(project.id);
-    const items = await Promise.all(
-      rows.map(async (image) => ({ ...summary(image), currentTier: (await gates.currentTier(image.id)) ?? null })),
-    );
-    return { items };
-  });
+  app.get<{ Params: { id: string } }>(
+    "/api/v1/projects/:id/images",
+    async (request, reply) => {
+      const project = await projectOr404(request.params.id, reply);
+      if (!project) return reply;
+      await authorize(request, "project.read", {
+        type: "project",
+        id: project.id,
+      });
+      const rows = await gates.listImages(project.id);
+      const items = await Promise.all(
+        rows.map(async (image) => {
+          const current = await gates.currentEnvironment(image.id);
+          return {
+            ...summary(image),
+            currentTier: current?.tier ?? null,
+            currentEnvironment: current?.name ?? null,
+          };
+        }),
+      );
+      return { items };
+    },
+  );
 
-  app.get<{ Params: { id: string; imageId: string } }>("/api/v1/projects/:id/images/:imageId", async (request, reply) => {
-    const project = await projectOr404(request.params.id, reply);
-    if (!project) return reply;
-    await authorize(request, "project.read", { type: "project", id: project.id });
-    const image = await imageOr404(project.id, request.params.imageId, reply);
-    if (!image) return reply;
-    const [evaluations, promotions, currentTier] = await Promise.all([
-      gates.listEvaluations(image.id),
-      gates.listPromotions(image.id),
-      gates.currentTier(image.id),
-    ]);
-    return { image, currentTier: currentTier ?? null, evaluations, promotions, verification: await verificationStatus(evaluations) };
-  });
+  app.get<{ Params: { id: string; imageId: string } }>(
+    "/api/v1/projects/:id/images/:imageId",
+    async (request, reply) => {
+      const project = await projectOr404(request.params.id, reply);
+      if (!project) return reply;
+      await authorize(request, "project.read", {
+        type: "project",
+        id: project.id,
+      });
+      const image = await imageOr404(project.id, request.params.imageId, reply);
+      if (!image) return reply;
+      const [evaluations, promotions, current] = await Promise.all([
+        gates.listEvaluations(image.id),
+        gates.listPromotions(image.id),
+        gates.currentEnvironment(image.id),
+      ]);
+      return {
+        image,
+        currentTier: current?.tier ?? null,
+        currentEnvironment: current?.name ?? null,
+        evaluations,
+        promotions,
+        verification: await verificationStatus(evaluations),
+      };
+    },
+  );
 
   /** Says whether pending evaluations are queued behind others or waiting on a worker that is not running. */
   async function verificationStatus(evaluations: Array<{ status: string; requestedAt: Date }>) {
@@ -221,9 +267,23 @@ export function registerGateRoutes(app: FastifyInstance, deps: GateRouteDeps): v
       if (!env) return reply.code(404).send({ error: "not_found", message: `the project has no ${request.params.tier} environment` });
       const image = await imageOr404(project.id, request.params.imageId, reply);
       if (!image) return reply;
-      const evaluated = await service.evaluate(image, env.tier);
-      if (!evaluated) return reply.code(409).send({ error: "no_evidence", message: "the image has not been verified yet" });
-      return { ...evaluated.result, evidenceAt: image.evidenceAt, fresh: service.isFresh(image) };
+      const evaluated = await service.evaluate(
+        image,
+        env.tier,
+        environmentNameOf(env),
+      );
+      if (!evaluated)
+        return reply
+          .code(409)
+          .send({
+            error: "no_evidence",
+            message: "the image has not been verified yet",
+          });
+      return {
+        ...evaluated.result,
+        evidenceAt: image.evidenceAt,
+        fresh: service.isFresh(image),
+      };
     },
   );
 
@@ -239,77 +299,120 @@ export function registerGateRoutes(app: FastifyInstance, deps: GateRouteDeps): v
       if (!env) return reply.code(400).send({ error: "invalid_request", message: `the project has no ${input.tier} environment` });
       const image = await imageOr404(project.id, request.params.imageId, reply);
       if (!image) return reply;
-      return reply.code(202).send(await gates.enqueueEvaluation(actorOf(request), image.id, env.tier));
+      return reply
+        .code(202)
+        .send(
+          await gates.enqueueEvaluation(
+            actorOf(request),
+            image.id,
+            env.tier,
+            environmentNameOf(env),
+          ),
+        );
     },
   );
 
   // -------------------------------------------------------------- promotions
 
-  app.post<{ Params: { id: string } }>("/api/v1/projects/:id/promotions", async (request, reply) => {
-    const project = await projectOr404(request.params.id, reply);
-    if (!project) return reply;
-    const parsed = parse(PromotionInput, request.body, reply);
-    if (!parsed) return reply;
-    const target = resolveEnvironment(project.environments, parsed.to);
-    if (!target) {
-      const names = project.environments.map((e) => e.name ?? e.tier).join(", ");
-      return reply.code(409).send({ error: "out_of_order", message: `the project has no ${parsed.to} environment; it has ${names}` });
-    }
-    // Callers may name the environment (uat) or its level (stage); everything below works on the level.
-    const input = { ...parsed, to: target.tier };
-    await authorize(request, input.to === "prod" ? "promotion.approve" : "project.deploy", { type: "project", id: project.id });
-    const image = await imageOr404(project.id, input.imageId, reply);
-    if (!image) return reply;
-    const actor = actorOf(request);
+  app.post<{ Params: { id: string } }>(
+    "/api/v1/projects/:id/promotions",
+    async (request, reply) => {
+      const project = await projectOr404(request.params.id, reply);
+      if (!project) return reply;
+      const parsed = parse(PromotionInput, request.body, reply);
+      if (!parsed) return reply;
+      const names = project.environments
+        .map((e) => environmentNameOf(e))
+        .join(", ");
+      const target = resolveEnvironment(project.environments, parsed.to);
+      if (!target) {
+        const ambiguous =
+          project.environments.filter((e) => e.tier === parsed.to).length > 1;
+        return reply.code(409).send({
+          error: "out_of_order",
+          message: ambiguous
+            ? `the project has several ${parsed.to} environments (${names}); name the one to promote to`
+            : `the project has no ${parsed.to} environment; it has ${names}`,
+        });
+      }
+      const to = environmentNameOf(target);
+      await authorize(
+        request,
+        target.tier === "prod" ? "promotion.approve" : "project.deploy",
+        { type: "project", id: project.id },
+      );
+      const image = await imageOr404(project.id, parsed.imageId, reply);
+      if (!image) return reply;
+      const actor = actorOf(request);
 
-    const from = await gates.currentTier(image.id);
-    const tiers = project.environments.map((e) => e.tier);
-    const expected = nextTierIn(tiers, from ?? undefined);
-    const nameOf = (tier: EnvironmentTier | undefined) => {
-      const env = tier ? project.environments.find((e) => e.tier === tier) : undefined;
-      return env ? (env.name ?? env.tier) : (tier ?? "no environment");
-    };
-    if (input.to !== expected) {
-      return reply.code(409).send({
-        error: "out_of_order",
-        message: expected
-          ? `image is in ${from ? nameOf(from) : "no environment"}; it can only move to ${nameOf(expected)}`
-          : `image is already in ${nameOf(from ?? undefined)}, the project's last environment`,
-      });
-    }
+      const from = await gates.currentEnvironment(image.id);
+      const expected = nextEnvironment(project.environments, from?.name);
+      if (!expected || environmentNameOf(expected) !== to) {
+        return reply.code(409).send({
+          error: "out_of_order",
+          message: expected
+            ? `image is in ${from?.name ?? "no environment"}; it can only move to ${environmentNameOf(expected)}`
+            : `image is already in ${from?.name ?? "no environment"}, the project's last environment`,
+        });
+      }
 
-    if (!service.isFresh(image)) {
-      const evaluation = await gates.enqueueEvaluation(actor, image.id, input.to);
-      return reply.code(202).send({
-        status: "evaluating",
-        evaluationId: evaluation.id,
-        message: "evidence is missing or stale; the image is being verified again. Retry when the evaluation completes.",
-      });
-    }
+      if (!service.isFresh(image)) {
+        const evaluation = await gates.enqueueEvaluation(
+          actor,
+          image.id,
+          target.tier,
+          to,
+        );
+        return reply.code(202).send({
+          status: "evaluating",
+          evaluationId: evaluation.id,
+          message:
+            "evidence is missing or stale; the image is being verified again. Retry when the evaluation completes.",
+        });
+      }
 
-    const { result, thresholds } = (await service.evaluate(image, input.to))!;
-    const evaluation = await gates.recordEvaluation(actor, image.id, result, thresholds);
-    const promotion = await gates.recordPromotion(actor, {
-      imageId: image.id,
-      projectId: project.id,
-      fromTier: from ?? null,
-      toTier: input.to,
-      outcome: result.verdict === "pass" ? "admitted" : "blocked",
-      blocking: result.blocking,
-      checks: result.checks,
-    });
-    if (result.verdict === "fail") {
-      return reply.code(409).send({
-        error: "gate_failed",
-        message: `promotion to ${input.to} blocked by ${result.blocking.length} failing check(s)`,
-        promotionId: promotion.id,
-        evaluationId: evaluation.id,
+      const { result, thresholds } = (await service.evaluate(
+        image,
+        target.tier,
+        to,
+      ))!;
+      const evaluation = await gates.recordEvaluation(
+        actor,
+        image.id,
+        result,
+        thresholds,
+        to,
+      );
+      const promotion = await gates.recordPromotion(actor, {
+        imageId: image.id,
+        projectId: project.id,
+        fromTier: from?.tier ?? null,
+        toTier: target.tier,
+        fromEnvironment: from?.name ?? null,
+        toEnvironment: to,
+        outcome: result.verdict === "pass" ? "admitted" : "blocked",
         blocking: result.blocking,
         checks: result.checks,
       });
-    }
-    return reply.code(201).send({ promotion, evaluationId: evaluation.id, checks: result.checks });
-  });
+      if (result.verdict === "fail") {
+        return reply.code(409).send({
+          error: "gate_failed",
+          message: `promotion to ${to} blocked by ${result.blocking.length} failing check(s)`,
+          promotionId: promotion.id,
+          evaluationId: evaluation.id,
+          blocking: result.blocking,
+          checks: result.checks,
+        });
+      }
+      return reply
+        .code(201)
+        .send({
+          promotion,
+          evaluationId: evaluation.id,
+          checks: result.checks,
+        });
+    },
+  );
 
   // ---------------------------------------------------------------- waivers
 

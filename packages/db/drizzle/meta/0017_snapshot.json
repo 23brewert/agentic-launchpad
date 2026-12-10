@@ -1,5 +1,5 @@
 {
-  "id": "6d18c62c-05e6-4b5a-bfcd-78345551ee8a",
+  "id": "7b3c80c2-e4af-4c7e-b5b4-ce7f5709790d",
   "prevId": "e903b98d-4da6-4300-9255-34deab8e9ba0",
   "version": "7",
   "dialect": "postgresql",
@@ -1993,6 +1993,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "position": {
+          "name": "position",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
         "namespace": {
           "name": "namespace",
           "type": "text",
@@ -2030,7 +2036,7 @@
               "nulls": "last"
             }
           ],
-          "isUnique": true,
+          "isUnique": false,
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -2101,6 +2107,12 @@
           "typeSchema": "public",
           "primaryKey": false,
           "notNull": true
+        },
+        "environment": {
+          "name": "environment",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "status": {
           "name": "status",
@@ -3205,6 +3217,18 @@
           "typeSchema": "public",
           "primaryKey": false,
           "notNull": true
+        },
+        "from_environment": {
+          "name": "from_environment",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "to_environment": {
+          "name": "to_environment",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "outcome": {
           "name": "outcome",
