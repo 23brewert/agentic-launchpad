@@ -27,17 +27,33 @@ ARG TRIVY_VERSION=v0.77.0
 ARG CRANE_VERSION=v0.22.1
 # renovate: datasource=go depName=github.com/kyverno/kyverno
 ARG KYVERNO_VERSION=v1.20.0
+# Module downloads and checksum lookups go over the network and fail now and
+# then (sum.golang.org stream resets). `retry` reruns a step up to three times;
+# the module cache mount keeps what already downloaded, and every retry still
+# verifies against the checksum database.
+COPY --chmod=0755 <<'EOF' /usr/local/bin/retry
+#!/bin/sh
+n=1
+until "$@"; do
+  [ "$n" -ge 3 ] && exit 1
+  echo "retry: attempt $n of $* failed, trying again in $((n * 15))s" >&2
+  sleep $((n * 15))
+  n=$((n + 1))
+done
+EOF
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    go install -ldflags="-s -w" github.com/sigstore/cosign/v3/cmd/cosign@${COSIGN_VERSION} \
- && go install -ldflags="-s -w" github.com/anchore/syft/cmd/syft@${SYFT_VERSION} \
- && go install -ldflags="-s -w" github.com/anchore/grype/cmd/grype@${GRYPE_VERSION} \
- && go install -ldflags="-s -w" github.com/aquasecurity/trivy/cmd/trivy@${TRIVY_VERSION} \
- && go install -ldflags="-s -w" github.com/google/go-containerregistry/cmd/crane@${CRANE_VERSION}
+    retry go install -ldflags="-s -w" github.com/sigstore/cosign/v3/cmd/cosign@${COSIGN_VERSION} \
+ && retry go install -ldflags="-s -w" github.com/anchore/syft/cmd/syft@${SYFT_VERSION} \
+ && retry go install -ldflags="-s -w" github.com/anchore/grype/cmd/grype@${GRYPE_VERSION} \
+ && retry go install -ldflags="-s -w" github.com/aquasecurity/trivy/cmd/trivy@${TRIVY_VERSION} \
+ && retry go install -ldflags="-s -w" github.com/google/go-containerregistry/cmd/crane@${CRANE_VERSION}
 # Kyverno's go.mod has replace directives, so `go install pkg@version` refuses
 # it. Download the module (checked against sum.golang.org) and build inside it.
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    dir=$(go mod download -json github.com/kyverno/kyverno@${KYVERNO_VERSION} | grep '"Dir"' | cut -d '"' -f 4) \
+    retry go mod download github.com/kyverno/kyverno@${KYVERNO_VERSION} \
+ && dir=$(go mod download -json github.com/kyverno/kyverno@${KYVERNO_VERSION} | grep '"Dir"' | cut -d '"' -f 4) \
  && test -n "$dir" && cp -r "$dir" /tmp/kyverno && chmod -R u+w /tmp/kyverno && cd /tmp/kyverno \
+ && retry go mod download \
  && go build -mod=mod -ldflags="-s -w" -o /go/bin/kyverno ./cmd/cli/kubectl-kyverno \
  && rm -rf /tmp/kyverno
 
