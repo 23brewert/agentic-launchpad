@@ -125,7 +125,7 @@ export function edgeLabel(e: MapEdge): string {
 }
 
 export function edgeTone(e: MapEdge): "error" | "warn" | "ok" {
-  if (e.dropped > 0) return "error";
+  if (e.dropped > 0 && !e.dropsResolved) return "error";
   return e.flags.length > 0 ? "warn" : "ok";
 }
 

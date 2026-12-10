@@ -99,6 +99,9 @@ export const Connection = z.object({
   dnsQueries: z.array(z.string().max(253)).max(10).optional(),
   firstSeenAt: z.iso.datetime({ offset: true }),
   lastSeenAt: z.iso.datetime({ offset: true }),
+  /** Last dropped and last allowed flow; allowed after the last drop means the policy was fixed. */
+  lastDroppedAt: z.iso.datetime({ offset: true }).optional(),
+  lastAllowedAt: z.iso.datetime({ offset: true }).optional(),
 });
 export type Connection = z.infer<typeof Connection>;
 

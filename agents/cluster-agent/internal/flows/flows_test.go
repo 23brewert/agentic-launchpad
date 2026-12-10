@@ -251,3 +251,32 @@ func TestStreamFromRelay(t *testing.T) {
 	}
 	t.Fatal("flow from the relay never arrived")
 }
+
+func TestAggregateTellsFixedPolicyFromDenied(t *testing.T) {
+	agg := NewAggregator()
+	agg.SetLive(true, now.Add(-3*time.Hour))
+	base := testFlow{verdict: VerdictForwarded, srcIP: "10.0.0.1", dstIP: "10.0.0.2", proto: l4TCP, srcPort: 40000}
+	// Ingress controller to web: dropped two hours ago, allowed after a policy fix.
+	dropped := base
+	dropped.at, dropped.src, dropped.dst, dropped.dstPort, dropped.dir, dropped.verdict = now.Add(-2*time.Hour), ing, web, 8080, DirectionIngress, VerdictDropped
+	allowed := base
+	allowed.at, allowed.src, allowed.dst, allowed.dstPort, allowed.dir = now.Add(-time.Hour), ing, web, 8080, DirectionEgress
+	// api to an outside host: still dropped.
+	still := base
+	still.at, still.src, still.dst, still.dstIP, still.dstPort, still.dir, still.verdict = now, api, wrld, "198.51.100.7", 22, DirectionEgress, VerdictDropped
+	for _, tf := range []testFlow{dropped, allowed, still} {
+		agg.Add(decode(t, tf))
+	}
+	got := map[string]Connection{}
+	for _, c := range agg.Snapshot(now.Add(time.Minute), []string{"shop-dev"})["shop-dev"].Items {
+		got[c.From.Name+"->"+c.To.Name+":"+itoa(c.Port)] = c
+	}
+	fixed := got["traefik->web:8080"]
+	if fixed.Dropped != 1 || fixed.LastDroppedAt == nil || fixed.LastAllowedAt == nil || !fixed.LastAllowedAt.After(*fixed.LastDroppedAt) {
+		t.Fatalf("fixed policy: %+v", fixed)
+	}
+	denied := got["api->198.51.100.7:22"]
+	if denied.LastDroppedAt == nil || denied.LastAllowedAt != nil {
+		t.Fatalf("still denied: %+v", denied)
+	}
+}

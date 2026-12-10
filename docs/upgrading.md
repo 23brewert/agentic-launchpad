@@ -249,6 +249,10 @@ need nothing beyond this guide.
 
 ### Unreleased
 
+- **Connection map tells fixed policies apart.** Cluster agents now report when
+  each connection was last dropped and last allowed. Drops that stopped after a
+  policy change are shown as stopped instead of denied. Upgrade the agents to
+  get this; older agents keep the previous behavior.
 - **HTTPS per cluster, with a redirect.** Each cluster's **Network** tab now
   sets HTTPS for its environments: the install default, a cert-manager issuer
   of its own (ClusterIssuer or Issuer), or plain HTTP, and whether plain HTTP

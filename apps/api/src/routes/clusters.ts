@@ -2,6 +2,7 @@ import {
   type Action,
   agentCompatibility,
   buildConnectionMap,
+  dropsResolved,
   DEFAULT_ENVIRONMENT_CATALOG,
   EnvironmentTier,
   LAUNCHPAD_VERSION,
@@ -356,7 +357,7 @@ export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDe
                       connections: {
                         live: report.connections.live,
                         count: report.connections.items.length,
-                        dropped: report.connections.items.filter((c) => c.dropped > 0).length,
+                        dropped: report.connections.items.filter((c) => c.dropped > 0 && !dropsResolved(c)).length,
                       },
                     }),
                   }

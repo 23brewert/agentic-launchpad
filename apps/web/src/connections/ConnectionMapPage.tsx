@@ -174,7 +174,20 @@ function ConnectionTable({ data, edges }: { data: Ready; edges: MapEdge[] }) {
                   )}
                 </td>
                 <td className="num">{formatCount(e.flows)}</td>
-                <td className="num">{e.dropped ? <span className="error-text">{formatCount(e.dropped)}</span> : "0"}</td>
+                <td className="num">
+                  {!e.dropped ? (
+                    "0"
+                  ) : e.dropsResolved ? (
+                    <span className="muted" title={e.lastDroppedAt ? `Last dropped ${formatDateTime(e.lastDroppedAt)}` : undefined}>
+                      {formatCount(e.dropped)}
+                      <div className="hint">Allowed since {e.lastDroppedAt ? formatDateTime(e.lastDroppedAt) : "the last drop"}</div>
+                    </span>
+                  ) : (
+                    <span className="error-text" title={e.lastDroppedAt ? `Last dropped ${formatDateTime(e.lastDroppedAt)}` : undefined}>
+                      {formatCount(e.dropped)}
+                    </span>
+                  )}
+                </td>
                 <td className="muted nowrap">{formatDateTime(e.lastSeenAt)}</td>
                 <td>
                   {e.flags.length === 0 ? (

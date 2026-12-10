@@ -192,6 +192,10 @@ policy dropped. Open it from an environment card in the portal
 Connections are flagged when policy dropped them, when they use a remote
 administration protocol (SSH, Telnet, RDP, VNC), when unencrypted traffic
 leaves the cluster, or when a workload reaches a database outside the cluster.
+Counts cover 24 hours, so drops from before a policy fix stay in the count.
+When traffic on a connection was allowed after its last drop (for example after
+setting the cluster's ingress or monitoring namespaces and redeploying), the
+map shows the drops as stopped and no longer flags them.
 The traffic type comes from Cilium's L7 parser where it ran, and otherwise from
 the port number; the page says which.
 

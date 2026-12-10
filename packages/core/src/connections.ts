@@ -25,6 +25,18 @@ export interface MapConnection {
   dnsQueries?: string[] | undefined;
   firstSeenAt: string;
   lastSeenAt: string;
+  lastDroppedAt?: string | undefined;
+  lastAllowedAt?: string | undefined;
+}
+
+/**
+ * Drops that stopped: traffic on this connection was allowed after the last
+ * drop, so a policy change (such as the cluster's ingress or monitoring
+ * namespaces) now lets it through. The 24 hour counts still include the drops.
+ */
+export function dropsResolved(c: Pick<MapConnection, "dropped" | "lastDroppedAt" | "lastAllowedAt">): boolean {
+  if (c.dropped === 0 || !c.lastDroppedAt || !c.lastAllowedAt) return false;
+  return Date.parse(c.lastAllowedAt) > Date.parse(c.lastDroppedAt);
 }
 
 export interface TrafficClass {
@@ -140,6 +152,9 @@ export interface MapEdge {
   dnsQueries?: string[] | undefined;
   firstSeenAt: string;
   lastSeenAt: string;
+  lastDroppedAt?: string | undefined;
+  /** True when traffic was allowed after the last drop: the policy was fixed. */
+  dropsResolved?: boolean | undefined;
   flags: ConnectionFlag[];
 }
 
@@ -163,7 +178,8 @@ const REMOTE_ADMIN = new Set(["ssh", "telnet", "rdp", "vnc"]);
 
 function flagsFor(c: MapConnection, traffic: TrafficClass, toZone: MapNode["zone"], fromZone: MapNode["zone"]): ConnectionFlag[] {
   const flags: ConnectionFlag[] = [];
-  if (c.dropped > 0) {
+  // Drops that stopped after a policy fix are shown on the edge (dropsResolved), not flagged.
+  if (c.dropped > 0 && !dropsResolved(c)) {
     flags.push({
       code: "denied",
       severity: "high",
@@ -241,6 +257,8 @@ export function buildConnectionMap(items: MapConnection[], namespace: string): C
       ...(c.dnsQueries?.length ? { dnsQueries: c.dnsQueries } : {}),
       firstSeenAt: c.firstSeenAt,
       lastSeenAt: c.lastSeenAt,
+      ...(c.lastDroppedAt ? { lastDroppedAt: c.lastDroppedAt } : {}),
+      ...(dropsResolved(c) ? { dropsResolved: true } : {}),
       flags,
     });
   }
@@ -256,7 +274,8 @@ export function buildConnectionMap(items: MapConnection[], namespace: string): C
       connections: edges.length,
       peers: kept.filter((n) => n.zone !== "inside").length,
       external: kept.filter((n) => n.zone === "external").length,
-      dropped: edges.filter((e) => e.dropped > 0).length,
+      // Connections still being dropped; drops that stopped after a policy fix are left out.
+      dropped: edges.filter((e) => e.dropped > 0 && !e.dropsResolved).length,
       flagged: edges.filter((e) => e.flags.length > 0).length,
     },
   };
