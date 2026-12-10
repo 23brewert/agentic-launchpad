@@ -32,6 +32,7 @@ Choose A unless the user asks otherwise: the browser calls `/api` on the same or
 ## 3. Route public traffic
 
 - `ingress: { path: /api, host: app }` serves the service at `https://app-<project>-<tier>.<cluster domain>/api` (no `-<tier>` in prod). `host` defaults to the service name.
+- HTTPS, certificates and the HTTP to HTTPS redirect are set by the platform for each cluster, never in launchpad.yaml: there is no `tls` field, and `get_policy` `routing.clusters` says whether a cluster serves HTTPS. The URL scheme in `get_environments` is the real one.
 - `path` is a prefix and reaches the app unchanged. A service on `/api` must handle `/api/...` itself, health check included (`healthCheck.path: /api/healthz`), or set the framework's base path. There is no rewrite.
 - Two services may share a host with different paths; the longest path wins. They may not claim the same host and path.
 - Only HTTP(S) is exposed, and LoadBalancer and NodePort are not allowed.

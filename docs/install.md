@@ -140,6 +140,12 @@ oidc:
 gitops:
   repository: platform/deployments
 
+# HTTPS for environments on every cluster: a cert-manager ClusterIssuer.
+# Clusters can override it on their Network tab. Leave out for plain HTTP.
+tls:
+  clusterIssuer: letsencrypt
+  redirect: true
+
 worker:
   verifierConfig:
     trust:
@@ -161,8 +167,8 @@ ingress:
 ```
 
 Register `https://launchpad.example.com/auth/callback` as the redirect URI with
-your IdP. Every option, with its default, is in
-[`values.yaml`](../deploy/helm/launchpad/values.yaml).
+your IdP. Every option, with its default and meaning, is in
+[helm-values.md](helm-values.md).
 
 Images default to the chart's `appVersion`. Every image Launchpad publishes
 has a version tag: releases are `X.Y.Z` (preview and rc builds `X.Y.Z-preview.N`
@@ -201,6 +207,14 @@ through GKE, EKS, AKS, RKE2 on premises or any other cluster: it registers the
 cluster, gives you one manifest with the cluster agent to `kubectl apply`, and
 waits for the agent's first report. The cluster Launchpad runs on can be
 registered too. See [deploy.md](deploy.md) for how deploys reach each cluster.
+
+Fleet then needs a **root GitRepo** on each Fleet manager that watches the
+deployments repository (`gitops.repository`), and a read-only Git secret when
+that repository is private. Without them, deploys commit and nothing ever
+runs. The cluster's **Fleet** tab shows the exact GitRepo to apply and checks
+that it is watching. [first-cluster.md](first-cluster.md) lists every step a
+workload cluster needs, with a check for each: Fleet, ingress class and DNS,
+HTTPS, operators, mirrors and secret stores.
 
 ## 7. Set up integrations
 

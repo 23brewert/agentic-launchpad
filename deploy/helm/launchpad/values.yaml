@@ -4,7 +4,9 @@
 # under `secrets`. PostgreSQL is external; CloudNativePG is the recommended way
 # to run it in the cluster.
 
+# Replaces the chart name in object names (the release name stays).
 nameOverride: ""
+# Replaces the whole <release>-<chart> prefix of object names.
 fullnameOverride: ""
 
 # Public URL of the portal, for example https://launchpad.example.com. Required.
@@ -16,14 +18,17 @@ mcpUrl: ""
 image:
   # Images are <registry>/<repository prefix>/<component>:<tag>.
   registry: ghcr.io
+  # Path under the registry. A mirror keeps the same component names.
   repositoryPrefix: 23brewert/agentic-launchpad
   # Defaults to the chart's appVersion. Must be a version, such as 0.2.0 or a
   # main build such as 0.2.0-main.42 (recommended). main and latest also work and
   # are pulled on every pod start, so pods can drift between builds; pin a version
   # for anything with more than one environment.
   tag: ""
+  # Kubernetes imagePullPolicy for every component.
   pullPolicy: IfNotPresent
 
+# Secrets for a private registry or mirror, as [{ name: regcred }].
 imagePullSecrets: []
 
 # Existing Secrets. Nothing secret is ever rendered from values.
@@ -72,9 +77,11 @@ secrets:
 # trust-manager Bundle's target ConfigMap works as is. Added to the public
 # roots, not instead of them. Used by the API, MCP server and gate worker.
 trustedCA:
+  # A Secret with the PEM bundle: its name (empty: none) and key.
   secret:
     name: ""
     key: ca.crt
+  # Or a ConfigMap with the PEM bundle, such as a trust-manager Bundle's target.
   configMap:
     name: ""
     key: ca.crt
@@ -82,6 +89,7 @@ trustedCA:
 auth:
   # Send cookies only over https. Keep true unless the portal is served over plain http.
   cookieSecure: true
+  # Longest a browser session lasts, in hours, active or not.
   sessionHours: 12
   # Sign a browser session out after this many minutes without activity. 0 turns it off.
   sessionIdleMinutes: 60
@@ -89,6 +97,8 @@ auth:
   rateLimitPerMinute: 600
   # Built-in local admin for first setup and break-glass access (MFA enforced).
   localLogin: true
+  # Email of the built-in local admin. Required when localLogin is true and
+  # secrets.adminPassword is set.
   adminEmail: ""
   # IdP group whose members become platform admins.
   adminGroup: ""
@@ -98,8 +108,11 @@ auth:
 oidc:
   # Leave the issuer empty to use local sign-in only.
   issuer: ""
+  # Client ID registered with the IdP for Launchpad.
   clientId: ""
+  # Scopes requested at sign-in, space separated.
   scopes: openid profile email
+  # ID token claim that lists the user's groups, for RBAC bindings and adminGroup.
   groupsClaim: groups
   # Defaults to <appUrl>/auth/callback.
   redirectUri: ""
@@ -107,6 +120,7 @@ oidc:
 gitops:
   # Repository Fleet watches, as owner/name.
   repository: ""
+  # Branch Launchpad commits to and Fleet watches.
   branch: main
   # GitHub Enterprise Server API base, for example https://github.example.com/api/v3.
   apiUrl: ""
@@ -144,8 +158,6 @@ gates:
   # Evidence older than this is collected again before a promotion.
   evidenceMaxAgeHours: 24
 
-# Spend and budgets from OpenCost (see docs/costs.md). Each cluster's OpenCost URL is set
-# on the cluster in the portal. The API needs network access to those URLs.
 alerts:
   # How often the API evaluates capacity, cluster agent, component and environment
   # alerts, in seconds. One replica evaluates at a time. 0 turns it off.
@@ -163,6 +175,8 @@ lifecycle:
 externalSecrets:
   namespace: external-secrets
 
+# Spend and budgets from OpenCost (see docs/costs.md). Each cluster's OpenCost URL is set
+# on the cluster in the portal. The API needs network access to those URLs.
 costs:
   # How often the API reads OpenCost, in minutes. 0 turns collection off.
   collectMinutes: 60
@@ -185,60 +199,86 @@ clusterAgent:
   imageRepository: ""
 
 serviceAccount:
+  # Create the ServiceAccount the pods run as. False uses an existing one named below.
   create: true
   # Defaults to the release's full name.
   name: ""
+  # Annotations on the ServiceAccount, for example for workload identity.
   annotations: {}
 
 # Pod and container security settings for every component. They meet the
 # restricted Pod Security Standard.
 podSecurityContext:
+  # Refuse to start a container that would run as root.
   runAsNonRoot: true
+  # The container runtime's default seccomp profile.
   seccompProfile:
     type: RuntimeDefault
 containerSecurityContext:
+  # No setuid escalation.
   allowPrivilegeEscalation: false
+  # Writable paths are emptyDir mounts only.
   readOnlyRootFilesystem: true
+  # Linux capabilities dropped from every container.
   capabilities:
     drop: [ALL]
 
+# Annotations added to every pod.
 podAnnotations: {}
+# Labels added to every pod.
 podLabels: {}
+# Standard Kubernetes scheduling settings, applied to every component.
 nodeSelector: {}
+# Tolerations for every component's pods.
 tolerations: []
+# Affinity rules for every component's pods.
 affinity: {}
+# Topology spread constraints for every component's pods.
 topologySpreadConstraints: []
+# PriorityClass for every component's pods. Empty: the cluster default.
 priorityClassName: ""
 
+# The REST API, portal backend and alert evaluator.
 api:
+  # API pods. Alert evaluation and the auto-teardown sweep run on one at a time.
   replicas: 2
   # Trust X-Forwarded-For from the ingress controller (one hop), so rate limits and the
   # audit log see real client addresses. Empty disables it.
   trustProxy: "1"
-  # Defaults to <registry>/<repositoryPrefix>/api.
+  # Defaults to <registry>/<repositoryPrefix>/api. Set repository, tag or digest to override.
   image: {}
+  # Requests and limits for each API pod.
   resources:
     requests: { cpu: 100m, memory: 256Mi }
     limits: { cpu: "1", memory: 512Mi }
+  # PodDisruptionBudget: keeps minAvailable pods up during node drains.
   pdb:
     enabled: true
     minAvailable: 1
 
+# The gate worker: verifies signatures, attestations and scans images.
 worker:
+  # Run the gate worker. Without it, registered images stay pending.
   enabled: true
+  # Worker pods. Each takes one image at a time from the queue.
   replicas: 1
+  # Defaults to <registry>/<repositoryPrefix>/gate-worker. Set repository, tag or digest to override.
   image: {}
+  # How often an idle worker checks the queue, in seconds.
   pollSeconds: 5
   # Verifier trust policy (packages/verifier/README.md), rendered to a ConfigMap.
   # Set existingConfigMap (key verifier.json) to manage it yourself instead.
   existingConfigMap: ""
   verifierConfig:
+    # Signers images and attestations must be signed by (keyless or key).
     trust:
       - kind: keyless
         identityRegexp: "^https://github\\.com/example-org/.+/\\.github/workflows/.+@refs/heads/main$"
         issuer: https://token.actions.githubusercontent.com
+    # Vulnerability scanner the worker runs.
     scanner: trivy
     policies:
+      # Rego policy folders the gates evaluate.
       dirs: [/etc/launchpad/policies/gates]
   # Cluster agent upgrades from the Clusters page install only images this
   # signer signed (empty: Launchpad's own release workflows).
@@ -247,47 +287,66 @@ worker:
     issuer: ""
   # Scanner databases and cosign's cache. Lost on restart unless you mount a volume.
   cacheSizeLimit: 4Gi
+  # Requests and limits for each worker pod. Scans need the memory.
   resources:
     requests: { cpu: 250m, memory: 1Gi }
     limits: { cpu: "2", memory: 4Gi }
 
+# The MCP server agents connect to.
 mcp:
+  # Serve MCP at mcpUrl.
   enabled: true
   replicas: 2
+  # Defaults to <registry>/<repositoryPrefix>/mcp-server. Set repository, tag or digest to override.
   image: {}
+  # Requests and limits for each MCP pod.
   resources:
     requests: { cpu: 50m, memory: 128Mi }
     limits: { cpu: 500m, memory: 256Mi }
+  # PodDisruptionBudget: keeps minAvailable pods up during node drains.
   pdb:
     enabled: true
     minAvailable: 1
 
+# The portal's static files.
 web:
+  # Serve the portal. Off for an API-only install.
   enabled: true
   replicas: 2
+  # Defaults to <registry>/<repositoryPrefix>/web. Set repository, tag or digest to override.
   image: {}
+  # Requests and limits for each web pod.
   resources:
     requests: { cpu: 10m, memory: 32Mi }
     limits: { cpu: 200m, memory: 128Mi }
+  # PodDisruptionBudget: keeps minAvailable pods up during node drains.
   pdb:
     enabled: true
     minAvailable: 1
 
+# The Ingress for Launchpad's own portal, API and MCP server. Environments get
+# their HTTPS from tls above, not from here.
 ingress:
+  # Render the Ingress. Off when you route to the Services another way.
   enabled: true
   # RKE2 ships Traefik as the default ingress controller for new clusters.
   # Use "nginx" for clusters that still run ingress-nginx.
   className: traefik
+  # Annotations on the Ingress, for example cert-manager.io/cluster-issuer to
+  # get the portal's certificate from cert-manager.
   annotations: {}
   # Every host serves the portal and routes /api, /auth, /oauth, /.well-known
   # and /mcp to the API and MCP server.
   hosts:
     - launchpad.example.com
+  # TLS for the portal's hosts, as Ingress tls entries (secretName and hosts).
   tls: []
   #  - secretName: launchpad-tls
   #    hosts: [launchpad.example.com]
 
 networkPolicy:
+  # NetworkPolicies that let only the ingress controller and the components
+  # themselves reach Launchpad's pods.
   enabled: true
   # Where the ingress controller runs. RKE2 runs Traefik and ingress-nginx in kube-system.
   ingressController:

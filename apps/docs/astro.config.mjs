@@ -30,7 +30,7 @@ export default defineConfig({
         { label: "Overview", items: [{ label: "What Launchpad is", link: "/" }, page("architecture")] },
         {
           label: "Get started",
-          items: [page("prerequisites"), page("install"), page("homelab"), page("terraform"), page("harness"), page("upgrading")],
+          items: [page("prerequisites"), page("install"), page("homelab"), page("first-cluster"), page("helm-values"), page("terraform"), page("harness"), page("upgrading")],
         },
         {
           label: "Ship applications",
