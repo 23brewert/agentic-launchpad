@@ -1,0 +1,275 @@
+# Troubleshooting
+
+Problems found while bringing up real clusters, and their fixes. Names here are
+examples: replace `example.internal`, the namespaces and addresses with your own.
+
+| Symptom | Section |
+| --- | --- |
+| Connection map shows ingress or Prometheus traffic as denied | [Denied flows from the ingress controller or Prometheus](#denied-flows-from-the-ingress-controller-or-prometheus) |
+| Launchpad's own portal or API unreachable through the ingress | [Launchpad's own network policy](#launchpads-own-network-policy) |
+| Environment URL serves the ingress controller's default certificate | [HTTPS: default certificate instead of your issuer](#https-default-certificate-instead-of-your-issuer) |
+| Deploy refused with `ingress_class_missing` | [Ingress class](#ingress-class) |
+| Deploy fails with `gitops_permission_denied` (401 or 403) | [GitOps repository 403](#gitops-repository-403) |
+| Cluster agent `ErrImagePull` or `ImagePullBackOff` | [Cluster agent image pull](#cluster-agent-image-pull) |
+| Cluster agent `x509: certificate signed by unknown authority` on a second cluster | [Private CA on additional clusters](#private-ca-on-additional-clusters) |
+| Runtime monitoring or connection map stays empty | [Runtime monitoring settings](#runtime-monitoring-settings) |
+| `no matches for kind "TracingPolicy"` | [Tetragon policies applied too early](#tetragon-policies-applied-too-early) |
+| Secret store shows `permission denied` or `invalid audience` from Vault | [Vault as a secret store](#vault-as-a-secret-store) |
+| Notification channel fails with `ENOENT ... /etc/launchpad/channels/...` | [Notification channel secret key](#notification-channel-secret-key) |
+| Ingress IP changes after a reboot, or app hostnames do not resolve | [MetalLB address and wildcard DNS](#metallb-address-and-wildcard-dns) |
+| Spend page cannot reach OpenCost on another cluster | [OpenCost on another cluster](#opencost-on-another-cluster) |
+| Pods stuck or nodes `NotReady` after changing the CNI | [Cilium migration](cilium-migration.md) (risky) |
+
+The [homelab guide](homelab.md#when-something-is-stuck) has a shorter table for
+sign-in, gates and private CA problems.
+
+## Denied flows from the ingress controller or Prometheus
+
+Every environment starts from deny-all. Launchpad only lets in the ingress
+controller and scrapers from the namespaces set on the cluster.
+
+1. Open **Admin > Clusters > (cluster) > Network**. Set **Ingress controller
+   namespaces** to where the controller runs (for example `traefik`; RKE2's
+   bundled controllers run in `kube-system`). Set **Monitoring namespaces** to
+   where Prometheus runs (for example `monitoring`).
+2. Deploy each environment again. The answer should say `changed: true`; an
+   unchanged deploy means the policies already matched.
+3. Check the policies in the environment's namespace:
+
+   ```sh
+   kubectl -n shop-dev get networkpolicy allow-ingress-controller allow-monitoring -o yaml
+   ```
+
+   Both should list your namespaces under `namespaceSelector`.
+
+The connection map counts 24 hours of flows. Drops from before the fix stay in
+the count; once traffic is allowed after the last drop the map shows them as
+stopped rather than denied (cluster agents from this release on).
+
+If new drops keep arriving after the policies are right, check whether the
+controller runs with `hostNetwork: true`. Its traffic then comes from the node's
+address, not from a pod in its namespace, so a namespace rule cannot match it.
+Run the controller on the pod network (the default for the Traefik and
+ingress-nginx charts) behind a LoadBalancer Service instead.
+
+## Launchpad's own network policy
+
+The Launchpad chart's NetworkPolicies let only the ingress controller reach the
+portal and API. The default is `kube-system`. When the controller runs
+elsewhere, set it in your values:
+
+```yaml
+networkPolicy:
+  ingressController:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: traefik
+```
+
+See [Helm values](helm-values.md) for `networkPolicy.extraApiIngress` (for
+example a Prometheus namespace) and `networkPolicy.egress`.
+
+## HTTPS: default certificate instead of your issuer
+
+A browser warning showing the controller's self-signed default certificate (for
+Traefik, `TRAEFIK DEFAULT CERT`) means the Ingress has no TLS section, so no
+issuer is set for the cluster. Set one on the cluster's **Network** tab, or
+`tls.clusterIssuer` in the chart for every cluster, and deploy again. Then:
+
+```sh
+kubectl -n shop-dev get ingress -o yaml | grep -A3 "cert-manager.io\|tls:"
+kubectl -n shop-dev get certificate
+```
+
+A Certificate that stays `False` names the problem in
+`kubectl -n shop-dev describe certificate`. With an `Issuer` (not a
+`ClusterIssuer`), the Issuer must exist in every environment namespace.
+HTTPS is never set in `launchpad.yaml`; see [launchpad.yaml](launchpad-yaml.md).
+
+## Ingress class
+
+A deploy is refused with `ingress_class_missing` when the cluster serves no
+IngressClass of the configured name. The answer lists the classes it has.
+Check with `kubectl get ingressclass`, then set the class on the cluster's
+**Network** tab.
+
+## GitOps repository 403
+
+`gitops_permission_denied` means Launchpad's GitOps credentials cannot write
+the deployments repository. It is platform configuration, not the app.
+
+- Fine-grained token: **Contents: read and write** on the deployments
+  repository, and the token not expired.
+- GitHub App: installed on that repository with **Contents: read and write**;
+  `gitops.githubApp.appId` and `.installationId` match.
+- Branch protection on the deployment branch blocks the push: allow the token
+  or app to push, or use a branch without protection.
+- The repository name in `gitops.repository` is the deployments repository,
+  not an application's code repository.
+
+## Cluster agent image pull
+
+`ErrImagePull` on the cluster agent means the nodes cannot fetch its image.
+
+```sh
+kubectl -n launchpad-system describe pod -l app.kubernetes.io/name=launchpad-cluster-agent | tail -20
+```
+
+- **No route to the registry.** Add a mirror for the agent's registry in
+  `/etc/rancher/rke2/registries.yaml` on every node, then restart
+  `rke2-server` or `rke2-agent` on that node:
+
+  ```yaml
+  mirrors:
+    ghcr.io:
+      endpoint:
+        - "https://registry.example.internal"
+  configs:
+    "registry.example.internal":
+      auth:
+        username: puller
+        password: "<token>"
+      tls:
+        ca_file: /etc/rancher/rke2/ca.crt
+  ```
+
+- **The registry needs a sign-in.** Put the credentials under `configs` as
+  above (the node uses them for every pull), or create an image pull Secret
+  in `launchpad-system` and add it to the agent Deployment's
+  `imagePullSecrets`.
+- **Wrong tag.** The agent's tag must exist. The Clusters page offers only the
+  control plane's own version.
+
+## Private CA on additional clusters
+
+Every cluster whose agent calls a Launchpad served with a private CA needs the
+CA as ConfigMap `launchpad-ca` in `launchpad-system`, not only the first one:
+
+```sh
+kubectl -n launchpad-system create configmap launchpad-ca --from-file=ca.crt=./ca.crt
+kubectl -n launchpad-system rollout restart deploy/cluster-agent
+```
+
+The install wizard's **Private CA** field puts it in the manifest for you.
+
+## Runtime monitoring settings
+
+The agent reads runtime signals only when told to. Set these on the cluster
+agent Deployment ([runtime.md](runtime.md) has the details):
+
+| Variable | Value | Turns on |
+| --- | --- | --- |
+| `LAUNCHPAD_TRAFFIC_SOURCE` | `hubble` | Request and error metrics from Hubble |
+| `LAUNCHPAD_RUNTIME_SOURCES` | `tetragon,hubble-drops` | Runtime findings |
+| `LAUNCHPAD_FLOW_SOURCE` | `hubble-relay` | Connection map |
+| `LAUNCHPAD_HUBBLE_RELAY_ADDR` | `hubble-relay.kube-system.svc:80` | Relay address, when not the default |
+
+`kubectl -n launchpad-system logs deploy/cluster-agent | head` shows which are
+on; a source it cannot read logs the reason.
+
+## Tetragon policies applied too early
+
+Tetragon's operator creates the TracingPolicy CRD a little after the Helm
+install returns, so applying policies at once fails with
+`no matches for kind "TracingPolicy"`. Wait for the CRD, then apply:
+
+```sh
+kubectl wait --for condition=established --timeout=120s crd/tracingpolicies.cilium.io
+kubectl apply -f deploy/runtime/tracing-policies.yaml
+```
+
+## Vault as a secret store
+
+The worked example is in [secrets.md](secrets.md#example-hashicorp-vault-in-the-cluster).
+Common snags:
+
+- **Kubernetes auth already enabled** (for example for cert-manager). Do not
+  enable it again or rewrite its config; only add the `launchpad` policy and
+  role.
+- **ServiceAccount field.** It is the ServiceAccount External Secrets signs in
+  as, in the External Secrets namespace (`external-secrets`), not the app's.
+  It must match `bound_service_account_names` and
+  `bound_service_account_namespaces` on the role.
+- **`invalid audience`**: the role's `audience` and the store's audience
+  differ. Use the same value on both (the example uses `vault`).
+- **`permission denied`**: the role's policy does not cover the path. Check
+  the KV mount and version (`secret`, v2 reads `secret/data/...`).
+- **Vault outside the cluster**: `kubernetes_host` must be the API server
+  address Vault can reach, and Vault needs the cluster's CA
+  (`kubernetes_ca_cert`).
+- **Sealed after a restart.** Vault comes back sealed after a node or pod
+  restart; unseal it before deploying.
+
+## Notification channel secret key
+
+The channel's secret field takes the **key name** inside the channels Secret,
+not the password or URL itself. Create the Secret and point the field at the
+key:
+
+```sh
+kubectl -n launchpad create secret generic launchpad-channels --from-literal=smtp-password='<password>'
+```
+
+Set `secrets.channels.name: launchpad-channels` in the chart, then enter
+`smtp-password` in the field. Saving checks that the key exists. If a real
+value was typed into the field before, rotate it.
+
+## MetalLB address and wildcard DNS
+
+Hosted apps live under a wildcard name, so the ingress controller needs an
+address that never changes.
+
+1. Give MetalLB a pool **outside** the DHCP server's range, so no device can
+   be handed the same address:
+
+   ```yaml
+   apiVersion: metallb.io/v1beta1
+   kind: IPAddressPool
+   metadata: { name: services, namespace: metallb-system }
+   spec:
+     addresses: ["192.0.2.240-192.0.2.250"]
+   ---
+   apiVersion: metallb.io/v1beta1
+   kind: L2Advertisement
+   metadata: { name: services, namespace: metallb-system }
+   spec:
+     ipAddressPools: [services]
+   ```
+
+2. Pin the controller's Service to one address with the annotation
+   `metallb.io/loadBalancerIPs: 192.0.2.240`
+   (`metallb.universe.tf/loadBalancerIPs` on older MetalLB releases).
+3. Point a wildcard record at it: `*.apps.example.internal` to `192.0.2.240`.
+   Check with `dig +short anything.apps.example.internal`.
+4. Set the cluster's base domain to `apps.example.internal` on its **Network**
+   tab.
+
+## OpenCost on another cluster
+
+When Launchpad runs on a different cluster from OpenCost, expose OpenCost's API
+to Launchpad only. It has no authentication of its own.
+
+1. An Ingress for the `opencost` Service (port 9003) on an internal name, with
+   a Traefik IP allowlist that admits only the Launchpad cluster's egress
+   addresses:
+
+   ```yaml
+   apiVersion: traefik.io/v1alpha1
+   kind: Middleware
+   metadata: { name: launchpad-only, namespace: opencost }
+   spec:
+     ipAllowList:
+       sourceRange: ["192.0.2.0/28"]
+   ```
+
+   and on the Ingress:
+   `traefik.ingress.kubernetes.io/router.middlewares: opencost-launchpad-only@kubernetescrd`.
+2. Set `externalTrafficPolicy: Local` on the Traefik Service. Otherwise nodes
+   forward with their own address and the allowlist sees the node, not the
+   caller.
+3. If the Launchpad chart restricts egress (`networkPolicy.egress`), allow the
+   API to reach that address on 443.
+4. Set the URL on the cluster in the portal and press **Collect now** on the
+   Spend page.
+
+See [costs.md](costs.md#make-it-reachable-from-launchpad).

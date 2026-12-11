@@ -25,6 +25,7 @@ import {
   type GuardrailsRepository,
   type LifecycleRepository,
   type SecretStoreRepository,
+  type ContextRepository,
   type OAuthRepository,
   type RbacRepository,
   type Repository,
@@ -50,6 +51,7 @@ import type { GitOpsWriter } from "./deploy/gitops.js";
 import { registerDeployRoutes } from "./deploy/routes.js";
 import { registerLifecycleRoutes } from "./lifecycle/routes.js";
 import { registerSecretRoutes } from "./secrets/routes.js";
+import { registerContextRoutes } from "./context-routes.js";
 import type { IngressTls, RenderContext } from "@launchpad/deploy";
 import { describeEnvironment, environmentCatalog, registerEnvironmentRoutes } from "./environments-routes.js";
 import { effectiveBranding, registerSettingsRoutes } from "./settings-routes.js";
@@ -107,6 +109,8 @@ export interface AppOptions {
   secretStores?: SecretStoreRepository;
   /** Namespace the External Secrets Operator runs in on every cluster. Default external-secrets. */
   secretsNamespace?: string;
+  /** Company context documents for agents. The routes are left out when unset. */
+  context?: ContextRepository;
   /** Cluster capacity, component health, alerts and placement checks. The routes are left out when unset. */
   capacity?: CapacityRepository;
   /** Delivers alerts to notification channels; needed for channel test sends. */
@@ -471,6 +475,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       actorOf,
     });
   }
+  if (options.context) registerContextRoutes(app, { repo, context: options.context, authorize, can, actorOf });
 
   return app;
 }

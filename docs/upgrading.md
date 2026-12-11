@@ -249,6 +249,18 @@ need nothing beyond this guide.
 
 ### Unreleased
 
+- **Company context for agents.** Migration 0021 adds the `context_documents`
+  and `context_document_versions` tables. Admins write design guidelines,
+  security rules and style guides under **Govern > Company context**, at the
+  company, an org unit or a project; agents read them with the new MCP tools
+  `list_company_context` and `get_context_document`. New action
+  `context.manage` (platform and security admins, org unit admins, project
+  maintainers; people only). Agents already connected must reconnect the MCP
+  server to see the new tools. See [company-context.md](company-context.md).
+- **Troubleshooting and Cilium migration pages.** New
+  [troubleshooting.md](troubleshooting.md), and
+  [cilium-migration.md](cilium-migration.md) for moving an existing RKE2
+  cluster from Canal to Cilium (risky, not recommended).
 - **Connection map tells fixed policies apart.** Cluster agents now report when
   each connection was last dropped and last allowed. Drops that stopped after a
   policy change are shown as stopped instead of denied. Upgrade the agents to

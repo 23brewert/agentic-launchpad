@@ -25,6 +25,8 @@ Find and read, without changing anything yet:
 - State: what it stores on local disk, which databases, caches and queues it uses.
 - Every separate process (web, worker, scheduler).
 
+Also call `list_company_context` with the projectId and read every `required` document. The company's rules (security, style, design) apply to the changes you make, not to rewriting the existing app.
+
 ## 2. Run the check on what exists
 
 Call `check_compliance` with the projectId and the current Dockerfile(s), .dockerignore, launchpad.yaml and Renovate config (whichever exist). Missing files are reported as findings. This list is your plan.

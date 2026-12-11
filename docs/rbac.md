@@ -15,9 +15,9 @@ Scopes inherit downward: global covers everything, a company covers its departme
 | Role value | Who it is for | Allowed actions |
 | --- | --- | --- |
 | `platform_admin` | Runs Launchpad. Global scope only. | All actions |
-| `security_admin` | Security team | `project.read`, `waiver.manage`, `threshold.manage`, `base_image.manage`, `audit.read`, `cost.read`, `secret_store.manage`, `cluster.read`, `agent.manage`, `project.logs` |
-| `org_unit_admin` | Head of a department or team | `org.manage`, `cost_center.manage`, `project.create`, `project.read`, `project.update`, `threshold.manage`, `role_binding.manage`, `cost.read`, `budget.manage`, `project.renew`, `secret_store.manage`, `alert.manage`, `alert.respond` |
-| `project_maintainer` | Owns a project | `project.read`, `project.update`, `project.deploy`, `promotion.approve`, `threshold.manage`, `cost.read`, `project.renew`, `alert.manage`, `alert.respond`, `project.logs` |
+| `security_admin` | Security team | `project.read`, `waiver.manage`, `threshold.manage`, `base_image.manage`, `audit.read`, `cost.read`, `secret_store.manage`, `cluster.read`, `agent.manage`, `project.logs`, `context.manage` |
+| `org_unit_admin` | Head of a department or team | `org.manage`, `cost_center.manage`, `project.create`, `project.read`, `project.update`, `threshold.manage`, `role_binding.manage`, `cost.read`, `budget.manage`, `project.renew`, `secret_store.manage`, `alert.manage`, `alert.respond`, `context.manage` |
+| `project_maintainer` | Owns a project | `project.read`, `project.update`, `project.deploy`, `promotion.approve`, `threshold.manage`, `cost.read`, `project.renew`, `alert.manage`, `alert.respond`, `project.logs`, `context.manage` |
 | `developer` | Works on a project | `project.read`, `project.deploy`, `cost.read`, `project.logs` |
 | `approver` | Signs off promotions | `project.read`, `promotion.approve`, `waiver.manage`, `cost.read` |
 | `viewer` | Read only | `project.read`, `audit.read`, `cost.read` |
@@ -49,6 +49,7 @@ Scopes inherit downward: global covers everything, a company covers its departme
 | `secret_store.manage` | `POST /api/v1/secret-stores`, `PUT`, `DELETE /api/v1/secret-stores/:id`; filters `GET /api/v1/secret-stores` to the stores the caller can manage | The store's scope: global, the org unit or the project |
 | `audit.read` | `GET /api/v1/audit`, `GET /api/v1/audit/export`, `GET /api/v1/audit/verify` | The company |
 | `project.logs` | `GET /api/v1/projects/:id/environments/:env/logs` and the `get_logs` MCP tool: pod logs and events, read through the cluster agent and audited (see [logs.md](logs.md)) | The project |
+| `context.manage` | `POST /api/v1/context-documents`, `PUT`, `DELETE /api/v1/context-documents/:id`: company context documents for agents (see [company-context.md](company-context.md)) | The document's scope: global, the org unit or the project |
 | `agent.manage` | `GET`, `PUT /api/v1/admin/agent-policy` (kill switch, limits, approval tiers), `POST /api/v1/admin/agent-tokens/revoke-all` | Global (platform and security admins) |
 | `project.deploy` | Also: approving or rejecting an agent's held deploy (`POST /api/v1/agent-approvals/:id/approve`, `/reject`), setting environment inputs | The project |
 
@@ -57,7 +58,7 @@ Scopes inherit downward: global covers everything, a company covers its departme
 These actions are refused to AI agents even when the user they act for holds
 the role: `promotion.approve`, `waiver.manage`, `role_binding.manage`,
 `agent.manage`, `threshold.manage`, `alert.manage`, `budget.manage`,
-`secret_store.manage`, `base_image.manage` and `cluster.manage`. So are
+`secret_store.manage`, `base_image.manage`, `cluster.manage` and `context.manage`. So are
 approving an agent's request, setting environment inputs and overriding a
 capacity refusal. The agent gets `403 human_only` with a message to pass to the
 user, and the refusal is audited. See [agents.md](agents.md).

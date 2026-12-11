@@ -14,6 +14,10 @@ Typical flow:
    connection may predate an upgrade: reconnect the MCP server to load the new tools and skills.
 1. Call whoami to see who you act as. You only get that developer's permissions.
 2. Call list_skills and load the "launchpad-workflow" skill for the full process, or "onboard-existing-app" when the code already exists.
+   Then call list_company_context (with projectId once the project exists) and read every document marked required with
+   get_context_document before writing code, config or user-facing text: they are the company's own design guidelines,
+   security rules and language style. Follow them in everything you produce, and read the reference documents when the
+   work touches their subject.
 3. Find the team with list_org_units (kind "team") and a cost center with list_cost_centers.
    On a new install these may be empty: an org admin can create them with create_org_unit
    (company, then departments, then teams) and create_cost_center. Ask the user for real names first.
@@ -766,6 +770,73 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
       inputSchema: { runId: RUN },
     },
     async ({ runId }) => fromApi(await api.post(`/api/v1/deployments/${runId}/retry`, {})),
+  );
+
+  server.registerTool(
+    "list_company_context",
+    {
+      title: "List company context",
+      description:
+        "Lists the documents your organization wrote for agents to follow: design guidelines, security rules, engineering " +
+        "standards, language and writing style, compliance notes. With projectId, every document that applies to that project " +
+        "(the company's, its department's and team's, and the project's own), broadest first; without it, the company's. " +
+        "Each has a priority: read every required one with get_context_document before writing or changing code, config or " +
+        "user-facing text, and reference ones when the work touches their subject. Pass includeBodies to get them all at once.",
+      inputSchema: {
+        projectId: UUID.optional().describe("Project id from list_projects; leave out for the company's documents only"),
+        includeBodies: z.boolean().default(false).describe("Return every document's full text, not only summaries"),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ projectId, includeBodies }) => {
+      const query = includeBodies ? "?include=body" : "";
+      return fromApi(await api.get(projectId ? `/api/v1/projects/${projectId}/context${query}` : `/api/v1/context${query}`));
+    },
+  );
+
+  server.registerTool(
+    "get_context_document",
+    {
+      title: "Get context document",
+      description:
+        "Returns one company context document in full (markdown), with its version. Pass the projectId you listed it for so " +
+        "team documents that reach you through the project can be read. version returns an earlier version.",
+      inputSchema: {
+        id: UUID.describe("Document id from list_company_context"),
+        projectId: UUID.optional().describe("The project you listed it for"),
+        version: z.number().int().positive().optional().describe("An earlier version number; leave out for the latest"),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ id, projectId, version }) => {
+      const params = new URLSearchParams();
+      if (projectId) params.set("projectId", projectId);
+      if (version) params.set("version", String(version));
+      const query = params.size ? `?${params}` : "";
+      const result = await api.get(`/api/v1/context-documents/${id}${query}`);
+      if (result.status < 200 || result.status >= 300) return failure(describeApiError(result));
+      const doc = result.body as { title: string; version: number; latestVersion: number; priority: string; category: string; scopeName: string; body: string };
+      const header = `# ${doc.title}\n\nVersion ${doc.version}${doc.version !== doc.latestVersion ? ` (latest is ${doc.latestVersion})` : ""}, ${doc.priority}, ${doc.category}, from ${doc.scopeName}.\n\n---\n\n`;
+      return { content: [{ type: "text", text: header + doc.body }] };
+    },
+  );
+
+  server.registerResource(
+    "company-context",
+    new ResourceTemplate("launchpad://context/{id}", {
+      list: async () => {
+        const result = await api.get("/api/v1/context");
+        if (result.status !== 200) return { resources: [] };
+        const docs = (result.body as { documents: { id: string; title: string; summary: string }[] }).documents;
+        return { resources: docs.map((d) => ({ uri: `launchpad://context/${d.id}`, name: d.title, description: d.summary, mimeType: "text/markdown" })) };
+      },
+    }),
+    { title: "Company context document", mimeType: "text/markdown" },
+    async (uri, { id }) => {
+      const result = await api.get(`/api/v1/context-documents/${String(id)}`);
+      if (result.status !== 200) throw new Error(describeApiError(result));
+      return { contents: [{ uri: uri.href, mimeType: "text/markdown", text: (result.body as { body: string }).body }] };
+    },
   );
 
   server.registerTool(

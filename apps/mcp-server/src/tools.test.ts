@@ -316,3 +316,34 @@ describe("launchpad.yaml reference", () => {
     expect(client.getInstructions()).toContain("get_config_reference");
   });
 });
+
+describe("company context tools", () => {
+  const DOC = "0b6c2a6e-7f1d-4a55-9a43-3d2f6b9c1e01";
+  const PROJ = "1c7d3b7f-8a2e-4b66-8b54-4e3a7c0d2f12";
+
+  it("lists the project's documents and reads one with its header", async () => {
+    const { api, calls } = fakeApi({
+      [`GET /api/v1/projects/${PROJ}/context`]: { status: 200, body: { documents: [{ id: DOC, title: "Security rules", priority: "required" }], required: [{ id: DOC }] } },
+      [`GET /api/v1/context-documents/${DOC}?projectId=${PROJ}`]: {
+        status: 200,
+        body: { title: "Security rules", version: 3, latestVersion: 3, priority: "required", category: "security", scopeName: "Company", body: "- Never log tokens." },
+      },
+      "GET /api/v1/context": { status: 200, body: { documents: [{ id: DOC, title: "Security rules", summary: "Rules for every service." }] } },
+      [`GET /api/v1/context-documents/${DOC}`]: { status: 200, body: { body: "- Never log tokens." } },
+    });
+    const client = await connect(api);
+    expect(client.getInstructions()).toContain("list_company_context");
+    const list = await client.callTool({ name: "list_company_context", arguments: { projectId: PROJ } });
+    expect(JSON.parse(text(list)).required).toHaveLength(1);
+    const one = await client.callTool({ name: "get_context_document", arguments: { id: DOC, projectId: PROJ } });
+    expect(text(one)).toContain("# Security rules");
+    expect(text(one)).toContain("Version 3, required, security, from Company.");
+    expect(text(one)).toContain("Never log tokens");
+    expect(calls.map((c) => c.path)).toContain(`/api/v1/context-documents/${DOC}?projectId=${PROJ}`);
+
+    const { resources } = await client.listResources();
+    expect(resources.map((r) => r.uri)).toContain(`launchpad://context/${DOC}`);
+    const read = await client.readResource({ uri: `launchpad://context/${DOC}` });
+    expect((read.contents[0] as { text: string }).text).toContain("Never log tokens");
+  });
+});

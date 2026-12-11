@@ -34,11 +34,11 @@ export default defineConfig({
         },
         {
           label: "Ship applications",
-          items: [page("deploy"), page("launchpad-yaml"), page("logs"), page("environments"), page("gates"), page("secrets"), page("upgrade-policy")],
+          items: [page("deploy"), page("launchpad-yaml"), page("logs"), page("environments"), page("gates"), page("secrets"), page("upgrade-policy"), page("company-context")],
         },
         {
           label: "Operate",
-          items: [page("capacity"), page("runtime"), page("costs"), page("teardown"), page("rbac"), page("agents"), page("audit")],
+          items: [page("capacity"), page("runtime"), page("costs"), page("teardown"), page("rbac"), page("agents"), page("audit"), page("troubleshooting"), page("cilium-migration")],
         },
         {
           label: "Project",

@@ -1,5 +1,9 @@
 import type {
   Branding,
+  ContextCategory,
+  ContextDocumentSummary,
+  ContextPriority,
+  ContextScope,
   ConnectionMap,
   SecretProviderSpec,
   SecretStoreInput,
@@ -897,6 +901,58 @@ export const secretsApi = {
     request<SecretStoreView>(`/api/v1/secret-stores/${id}`, { method: "PUT", body: JSON.stringify(input) }),
   remove: (id: string) => request<void>(`/api/v1/secret-stores/${id}`, { method: "DELETE" }),
   forProject: (projectId: string) => request<ProjectSecretStores>(`/api/v1/projects/${projectId}/secret-stores`),
+};
+
+// ---------------------------------------------------------------- company context
+
+export interface ContextDocumentView extends ContextDocumentSummary {
+  body: string;
+  latestVersion: number;
+  canManage: boolean;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface ContextVersionView {
+  version: number;
+  title: string;
+  changeNote: string | null;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface ContextDocumentDraft {
+  slug: string;
+  title: string;
+  category: ContextCategory;
+  priority: ContextPriority;
+  summary: string;
+  body: string;
+  scope: ContextScope;
+  changeNote?: string;
+}
+
+export interface ProjectContext {
+  guidance: string;
+  required: { id: string; title: string }[];
+  documents: ContextDocumentSummary[];
+}
+
+export const contextApi = {
+  list: () => request<{ documents: (ContextDocumentSummary & { canManage: boolean })[]; guidance: string }>("/api/v1/context-documents"),
+  get: (id: string, opts: { version?: number; projectId?: string } = {}) => {
+    const params = new URLSearchParams();
+    if (opts.version) params.set("version", String(opts.version));
+    if (opts.projectId) params.set("projectId", opts.projectId);
+    return request<ContextDocumentView>(`/api/v1/context-documents/${id}${params.size ? `?${params}` : ""}`);
+  },
+  versions: (id: string, projectId?: string) =>
+    request<{ versions: ContextVersionView[] }>(`/api/v1/context-documents/${id}/versions${projectId ? `?projectId=${projectId}` : ""}`),
+  create: (draft: ContextDocumentDraft) => request<ContextDocumentView>("/api/v1/context-documents", { method: "POST", body: JSON.stringify(draft) }),
+  update: (id: string, draft: ContextDocumentDraft) =>
+    request<ContextDocumentView>(`/api/v1/context-documents/${id}`, { method: "PUT", body: JSON.stringify(draft) }),
+  remove: (id: string) => request<void>(`/api/v1/context-documents/${id}`, { method: "DELETE" }),
+  forProject: (projectId: string) => request<ProjectContext>(`/api/v1/projects/${projectId}/context`),
 };
 
 // ---------------------------------------------------------------- connection map
