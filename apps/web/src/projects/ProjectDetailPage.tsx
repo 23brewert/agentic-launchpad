@@ -15,6 +15,8 @@ import { UpgradePolicyPanel } from "./UpgradePolicyPanel.js";
 import { SecretsPanel } from "../secrets/SecretsPanel.js";
 import { ContextPanel } from "../context/ContextPanel.js";
 import { repoLabel } from "./ProjectsPage.js";
+import { RepoAccessPanel } from "./RepoAccessPanel.js";
+import { repoAccessNeedsAttention } from "./repoAccess.js";
 
 interface DetailData {
   project: ProjectDetail;
@@ -34,6 +36,8 @@ const ACTION_TEXT: Record<string, string> = {
   "environment.teardown_warning": "warned that an environment will be hibernated",
   "environment.hibernate": "hibernated an idle environment",
   "environment.wake": "woke a hibernated environment",
+  "project.repo_check": "checked the source repository",
+  "project.repo_change": "changed the source repository",
 };
 
 function describeEvent(event: AuditEvent): string {
@@ -125,6 +129,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
         }
       />
 
+      {repoAccessNeedsAttention(project.repoAccess) && <RepoAccessPanel project={project} onChanged={reload} />}
       <LifecyclePanel projectId={project.id} onChanged={reload} />
 
       <EnvironmentCards project={project} canPlace={session.isPlatformAdmin} onChanged={reload} />
@@ -144,6 +149,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
 
       <ProjectSpendPanel projectId={project.id} />
 
+      {!repoAccessNeedsAttention(project.repoAccess) && <RepoAccessPanel project={project} onChanged={reload} />}
       <SecretsPanel projectId={project.id} />
       <ContextPanel projectId={project.id} />
       <UpgradePolicyPanel projectId={project.id} />

@@ -24,6 +24,7 @@ import {
   type GatesRepository,
   type GuardrailsRepository,
   type LifecycleRepository,
+  type RegistryCredentialRepository,
   type SecretStoreRepository,
   type ContextRepository,
   type OAuthRepository,
@@ -51,6 +52,8 @@ import type { GitOpsWriter } from "./deploy/gitops.js";
 import { registerDeployRoutes } from "./deploy/routes.js";
 import { registerLifecycleRoutes } from "./lifecycle/routes.js";
 import { registerSecretRoutes } from "./secrets/routes.js";
+import { blocksInRequireMode, type RepoAccessChecker } from "./source/repo-access.js";
+import { registerSourceRoutes, repoNotAccessible } from "./source/routes.js";
 import { registerContextRoutes } from "./context-routes.js";
 import type { IngressTls, RenderContext } from "@launchpad/deploy";
 import { describeEnvironment, environmentCatalog, registerEnvironmentRoutes } from "./environments-routes.js";
@@ -109,6 +112,10 @@ export interface AppOptions {
   secretStores?: SecretStoreRepository;
   /** Namespace the External Secrets Operator runs in on every cluster. Default external-secrets. */
   secretsNamespace?: string;
+  /** Private registry credentials kept in secret stores. Needs secretStores; the routes are left out when unset. */
+  registryCredentials?: RegistryCredentialRepository;
+  /** Checks that Launchpad can read each project's source repository. Off when unset. */
+  sourceCheck?: RepoAccessChecker;
   /** Company context documents for agents. The routes are left out when unset. */
   context?: ContextRepository;
   /** Cluster capacity, component health, alerts and placement checks. The routes are left out when unset. */
@@ -284,9 +291,15 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     const { catalog } = await environmentCatalog(options.settings);
     const choice = chooseEnvironments(catalog, input.environments);
     if (!choice.ok) return reply.code(400).send({ error: "invalid_request", message: choice.message });
+    const repoUrl = normalizeRepoUrl(input.repoUrl);
+    const repoAccess = options.sourceCheck ? await options.sourceCheck.check(repoUrl) : undefined;
+    if (options.sourceCheck?.mode === "require" && blocksInRequireMode(repoAccess, "save")) {
+      return reply.code(422).send(repoNotAccessible(repoAccess!.message));
+    }
     const project = await repo.createProject(actorOf(request), {
       ...input,
-      repoUrl: normalizeRepoUrl(input.repoUrl),
+      repoUrl,
+      ...(repoAccess ? { repoAccess } : {}),
       environments: choice.environments,
     });
     return reply.code(201).send({ ...project, environments: project.environments.map((e) => describeEnvironment(e, catalog)) });
@@ -412,6 +425,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     ...(options.lifecycle ? { lifecycle: options.lifecycle } : {}),
     ...(options.secretStores ? { secretStores: options.secretStores } : {}),
     ...(options.secretsNamespace ? { secretsNamespace: options.secretsNamespace } : {}),
+    ...(options.registryCredentials ? { registryCredentials: options.registryCredentials } : {}),
+    ...(options.sourceCheck ? { sourceCheck: options.sourceCheck } : {}),
     ...capacityDeps,
     ...guardrailDeps,
     agentPolicy,
@@ -469,12 +484,14 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     registerSecretRoutes(app, {
       repo,
       stores: options.secretStores,
+      ...(options.registryCredentials ? { registries: options.registryCredentials } : {}),
       ...(options.secretsNamespace ? { namespace: options.secretsNamespace } : {}),
       authorize,
       can,
       actorOf,
     });
   }
+  registerSourceRoutes(app, { repo, ...(options.sourceCheck ? { sourceCheck: options.sourceCheck } : {}), authorize, actorOf });
   if (options.context) registerContextRoutes(app, { repo, context: options.context, authorize, can, actorOf });
 
   return app;

@@ -18,5 +18,6 @@ export * from "./audit-repository.js";
 export * from "./guardrails-repository.js";
 export * from "./agent-request-repository.js";
 export * from "./deployment-run-repository.js";
-export type { DeploymentStep } from "./schema.js";
+export type { DeploymentStep, RepoAccessRecord } from "./schema.js";
 export * from "./context-repository.js";
+export * from "./registry-credential-repository.js";

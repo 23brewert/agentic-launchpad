@@ -16,3 +16,4 @@ export * from "./version.js";
 export * from "./capacity.js";
 export * from "./agent-policy.js";
 export * from "./context.js";
+export * from "./registry.js";

@@ -5,7 +5,7 @@ import {
 } from "@launchpad/core";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { Database } from "./client.js";
-import { auditEvents, costCenters, environmentStatus, environments, orgUnits, projects } from "./schema.js";
+import { auditEvents, costCenters, environmentStatus, environments, orgUnits, projects, type RepoAccessRecord } from "./schema.js";
 
 export type OrgUnit = typeof orgUnits.$inferSelect;
 export type CostCenter = typeof costCenters.$inferSelect;
@@ -159,6 +159,7 @@ export function createRepository(db: Database) {
         teamId: string;
         costCenter: string;
         repoUrl: string;
+        repoAccess?: RepoAccessRecord;
         environments?: readonly ProjectEnvironmentChoice[];
       },
     ): Promise<ProjectRow & { environments: EnvironmentRow[] }> {
@@ -202,6 +203,7 @@ export function createRepository(db: Database) {
               teamId: team.id,
               costCenterId: costCenter.id,
               repoUrl: input.repoUrl,
+              ...(input.repoAccess ? { repoAccess: input.repoAccess } : {}),
             })
             .returning();
           const envs = await tx
@@ -220,6 +222,7 @@ export function createRepository(db: Database) {
             slug: input.slug,
             costCenter: input.costCenter,
             environments: envs.map((e) => e.name),
+            ...(input.repoAccess ? { repoAccess: input.repoAccess.status } : {}),
           });
           return { ...project!, environments: orderEnvironments(envs) };
         });
@@ -335,6 +338,20 @@ export function createRepository(db: Database) {
     async getCompany(): Promise<OrgUnit | undefined> {
       const [row] = await db.select().from(orgUnits).where(eq(orgUnits.kind, "company"));
       return row;
+    },
+
+    /** Records a source repository check, and the new URL when it changed. Audited. */
+    async setProjectRepository(actor: Actor, id: string, repoUrl: string, access: RepoAccessRecord | null): Promise<ProjectRow> {
+      return db.transaction(async (tx) => {
+        const [before] = await tx.select().from(projects).where(eq(projects.id, id));
+        if (!before) throw new DomainError("not_found", "project not found");
+        const [row] = await tx.update(projects).set({ repoUrl, repoAccess: access }).where(eq(projects.id, id)).returning();
+        await audit(tx, actor, before.repoUrl === repoUrl ? "project.repo_check" : "project.repo_change", "project", id, {
+          ...(before.repoUrl === repoUrl ? {} : { from: before.repoUrl, to: repoUrl }),
+          ...(access ? { status: access.status, ...(access.repoId ? { repoId: access.repoId } : {}) } : {}),
+        });
+        return row!;
+      });
     },
 
     async getProject(id: string): Promise<(ProjectRow & { environments: EnvironmentRow[] }) | undefined> {

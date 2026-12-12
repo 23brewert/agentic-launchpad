@@ -1,3 +1,4 @@
+import { sourceCheckFromEnv } from "./source/repo-access.js";
 import { brandingFromEnv } from "@launchpad/core";
 import {
   connect,
@@ -9,6 +10,7 @@ import {
   createClusterRepository,
   createCostRepository,
   createLifecycleRepository,
+  createRegistryCredentialRepository,
   createSecretStoreRepository,
   createContextRepository,
   createDeployRepository,
@@ -121,6 +123,8 @@ const app = await buildApp({
   costs: { repo: costs, currency: costCurrency, shareIdle: costShareIdle },
   upgradePolicies: createUpgradePolicyRepository(db),
   secretStores: createSecretStoreRepository(db),
+  registryCredentials: createRegistryCredentialRepository(db),
+  ...sourceCheckFromEnv(env),
   context: createContextRepository(db),
   ...(env.LAUNCHPAD_ESO_NAMESPACE ? { secretsNamespace: env.LAUNCHPAD_ESO_NAMESPACE } : {}),
   oauthRepo: createOAuthRepository(db),

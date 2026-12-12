@@ -10,6 +10,8 @@ examples: replace `example.internal`, the namespaces and addresses with your own
 | Environment URL serves the ingress controller's default certificate | [HTTPS: default certificate instead of your issuer](#https-default-certificate-instead-of-your-issuer) |
 | Deploy refused with `ingress_class_missing` | [Ingress class](#ingress-class) |
 | Deploy fails with `gitops_permission_denied` (401 or 403) | [GitOps repository 403](#gitops-repository-403) |
+| Gate fails with `401, authentication required`, or app pods `ImagePullBackOff` on a private image | [Private registry images](#private-registry-images) |
+| Project shows **Not readable** or deploy refused with `repo_not_accessible` | [Source repository not readable](#source-repository-not-readable) |
 | Cluster agent `ErrImagePull` or `ImagePullBackOff` | [Cluster agent image pull](#cluster-agent-image-pull) |
 | Cluster agent `x509: certificate signed by unknown authority` on a second cluster | [Private CA on additional clusters](#private-ca-on-additional-clusters) |
 | Runtime monitoring or connection map stays empty | [Runtime monitoring settings](#runtime-monitoring-settings) |
@@ -273,3 +275,42 @@ to Launchpad only. It has no authentication of its own.
    Spend page.
 
 See [costs.md](costs.md#make-it-reachable-from-launchpad).
+
+## Private registry images
+
+A gate that fails with `401, authentication required` means the gate worker
+cannot read the image. App pods in `ImagePullBackOff` with `unauthorized` mean
+the cluster cannot. They need separate credentials:
+
+- **Gate worker**: create a read-only `docker-registry` Secret in Launchpad's
+  namespace and set `worker.registryAuth.secretName` to it, then register or
+  promote the image again.
+- **App pods**: add a registry credential under **Admin > Secret stores >
+  Private registries**, pointing at a username and token in a secret store,
+  then deploy again. Check the environment got it:
+
+  ```sh
+  kubectl -n shop-dev get externalsecret registry-ghcr -o wide
+  kubectl -n shop-dev get serviceaccount web -o jsonpath='{.imagePullSecrets}'
+  ```
+
+  An ExternalSecret that is not `SecretSynced` usually means a wrong key or
+  property name; `kubectl describe` shows the store's error.
+
+Making the package public also works, but exposes the image to everyone. Full
+steps: [Private registries and source repositories](private-repositories.md).
+
+## Source repository not readable
+
+The project page's **Source repository** panel shows the last check. For
+`not_found` on a private GitHub repository, Launchpad has no credentials that
+can see it: install the GitOps GitHub App on the repository (or set
+`sourceCheck.githubAppInstallationId` to the installation that covers it), or
+give a token in `secrets.sourceToken`. Then use **Check again**.
+
+`changed` means a different repository now sits at the URL, for example after
+a delete and re-create. Confirm with the repository's owner that it is the
+right one before checking again; a person can also point the project at the
+correct URL with **Change repository**. See
+[private-repositories.md](private-repositories.md#source-repository-check).
+

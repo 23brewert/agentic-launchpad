@@ -60,6 +60,11 @@ secrets:
   gitopsApp:
     name: ""
     key: private-key.pem
+  # Token for the source repository check when no GitHub App is set: a
+  # fine-grained token with Metadata: read on the source repositories. Mounted as a file.
+  sourceToken:
+    name: ""
+    key: token
   # Incoming webhook URL (Slack, Teams or similar) for auto-teardown warnings. Optional.
   notifyWebhook:
     name: ""
@@ -137,6 +142,21 @@ gitops:
   githubApp:
     appId: ""
     installationId: ""
+
+# Checks that Launchpad can read each project's source repository (metadata
+# only, never code) when a project is created or its repository changes, and
+# records the repository id and visibility. GitHub and GitHub Enterprise Server.
+sourceCheck:
+  # off, warn (record the result, never refuse) or require (refuse projects and
+  # deploys whose repository Launchpad cannot read, or that was replaced).
+  mode: warn
+  # GitHub Enterprise Server API base. Empty uses gitops.apiUrl, then github.com.
+  apiUrl: ""
+  # Installation of the GitOps GitHub App (gitops.githubApp) on the account that
+  # owns the source repositories. Empty uses the GitOps installation. Without an
+  # App, secrets.sourceToken is used; without either, only public repositories
+  # can be read.
+  githubAppInstallationId: ""
 
 # Allowed catalog images, by kind and version (see docs/integrations.md). Rendered
 # as JSON. Platform admins can add or replace entries on Admin > Images and mirrors.
@@ -285,6 +305,13 @@ worker:
   agentSigner:
     identityRegexp: ""
     issuer: ""
+  # Read images from private registries (for example ghcr.io packages that are
+  # not public). Name a kubernetes.io/dockerconfigjson Secret in the release
+  # namespace; the worker's verify and scan tools log in with it. Use a
+  # read-only token (for ghcr.io: read:packages). Hosted apps pull with
+  # registry credentials set under Admin, Secret stores, not with this.
+  registryAuth:
+    secretName: ""
   # Scanner databases and cosign's cache. Lost on restart unless you mount a volume.
   cacheSizeLimit: 4Gi
   # Requests and limits for each worker pod. Scans need the memory.

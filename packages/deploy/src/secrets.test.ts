@@ -118,3 +118,45 @@ describe("secrets", () => {
     }
   });
 });
+
+describe("private registry credentials", () => {
+  const vault = ctx().secretStores!["corp-vault"]!;
+  const ghcr = { name: "ghcr", registry: "ghcr.io/example", storeName: "corp-vault", store: vault, key: "registries/ghcr", usernameProperty: "username", passwordProperty: "token" };
+  const other = { ...ghcr, name: "quay", registry: "quay.io/example" };
+
+  it("syncs a dockerconfigjson pull secret and attaches it to the service account of matching images", () => {
+    const { objects } = renderEnvironment(spec(), ctx({ registryCredentials: [ghcr, other] }));
+    const pull = objects.find((o) => o.kind === "ExternalSecret" && o.metadata.name === "registry-ghcr") as any;
+    expect(pull).toBeDefined();
+    expect(pull.spec.secretStoreRef.name).toBe("shop-dev-corp-vault");
+    expect(pull.spec.target.template.type).toBe("kubernetes.io/dockerconfigjson");
+    expect(pull.spec.target.template.data[".dockerconfigjson"]).toContain('"ghcr.io"');
+    // The key is the admin's full key, not under the project's prefix.
+    expect(pull.spec.data).toEqual([
+      { secretKey: "username", remoteRef: { key: "registries/ghcr", property: "username" } },
+      { secretKey: "password", remoteRef: { key: "registries/ghcr", property: "token" } },
+    ]);
+    expect(objects.some((o) => o.metadata.name === "registry-quay")).toBe(false);
+    const sa = objects.find((o) => o.kind === "ServiceAccount" && o.metadata.name === "api") as any;
+    expect(sa.imagePullSecrets).toEqual([{ name: "registry-ghcr" }]);
+    expect(objects.filter((o) => o.kind === "ClusterSecretStore")).toHaveLength(1);
+  });
+
+  it("works without any app secrets and leaves public images alone", () => {
+    const plain = spec(`
+apiVersion: launchpad/v1alpha1
+kind: App
+metadata: { name: shop }
+services:
+  - { name: api, image: ghcr.io/example/shop-api, port: 8080 }
+`);
+    const { objects } = renderEnvironment(plain, ctx({ secretStores: {}, registryCredentials: [ghcr] }));
+    expect(objects.filter((o) => o.kind === "ClusterSecretStore").map((o) => o.metadata.name)).toEqual(["shop-dev-corp-vault"]);
+    const sa = objects.find((o) => o.kind === "ServiceAccount") as any;
+    expect(sa.imagePullSecrets).toEqual([{ name: "registry-ghcr" }]);
+
+    const publicImage = renderEnvironment(plain, ctx({ secretStores: {}, registryCredentials: [other] }));
+    expect(publicImage.objects.some((o) => o.kind === "ExternalSecret")).toBe(false);
+    expect((publicImage.objects.find((o) => o.kind === "ServiceAccount") as any).imagePullSecrets).toBeUndefined();
+  });
+});

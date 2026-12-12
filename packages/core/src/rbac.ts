@@ -30,6 +30,7 @@ export const ACTIONS = [
   "agent.manage",
   "project.logs",
   "context.manage",
+  "project.repository",
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 
@@ -49,6 +50,8 @@ export const HUMAN_ONLY_ACTIONS: readonly Action[] = [
   "base_image.manage",
   "cluster.manage",
   "context.manage",
+  // Pointing a project at another repository changes which builds pass the provenance gate.
+  "project.repository",
 ];
 
 export const PERMISSIONS: Record<Role, readonly Action[]> = {
@@ -81,6 +84,7 @@ export const PERMISSIONS: Record<Role, readonly Action[]> = {
     "alert.manage",
     "alert.respond",
     "context.manage",
+    "project.repository",
   ],
   project_maintainer: [
     "project.read",
@@ -94,6 +98,7 @@ export const PERMISSIONS: Record<Role, readonly Action[]> = {
     "alert.respond",
     "project.logs",
     "context.manage",
+    "project.repository",
   ],
   developer: ["project.read", "project.deploy", "cost.read", "project.logs"],
   approver: ["project.read", "promotion.approve", "waiver.manage", "cost.read"],

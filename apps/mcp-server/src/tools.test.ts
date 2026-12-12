@@ -36,7 +36,7 @@ describe("project tools", () => {
     const client = await connect(fakeApi({}).api);
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name)).toEqual(
-      expect.arrayContaining(["whoami", "list_org_units", "list_cost_centers", "list_projects", "get_project", "create_project", "create_org_unit", "create_cost_center", "get_policy", "get_service_catalog", "validate_config", "check_compliance", "register_image", "list_images", "get_image", "get_gate_status", "promote", "get_environments", "deploy", "get_costs", "get_budget_status", "get_renovate_config", "get_lifecycle", "renew_project", "wake_environment", "list_secret_stores", "get_connections", "get_cluster_headroom", "check_placement", "list_alerts", "get_cluster_health", "list_company_environments", "add_environment"]),
+      expect.arrayContaining(["whoami", "list_org_units", "list_cost_centers", "list_projects", "get_project", "create_project", "create_org_unit", "create_cost_center", "get_policy", "get_service_catalog", "validate_config", "check_compliance", "register_image", "list_images", "get_image", "get_gate_status", "promote", "get_environments", "deploy", "get_costs", "get_budget_status", "get_renovate_config", "get_lifecycle", "renew_project", "wake_environment", "list_secret_stores", "get_connections", "get_cluster_headroom", "check_placement", "list_alerts", "get_cluster_health", "list_company_environments", "add_environment", "check_repo_access"]),
     );
     expect(client.getInstructions()).toContain("any language or runtime");
   });
@@ -266,6 +266,16 @@ describe("upgrade policy tools", () => {
     const result = await client.callTool({ name: "list_secret_stores", arguments: { projectId: PROJECT } });
     expect(JSON.parse(text(result)).stores).toEqual([{ name: "corp-vault" }]);
     expect(calls.map((c) => [c.method, c.path])).toEqual([["GET", `/api/v1/projects/${PROJECT}/secret-stores`]]);
+  });
+
+  it("rechecks a project's source repository", async () => {
+    const { api, calls } = fakeApi({
+      [`POST /api/v1/projects/${PROJECT}/repo-check`]: { status: 200, body: { repoAccess: { status: "accessible", visibility: "private" } } },
+    });
+    const client = await connect(api);
+    const result = await client.callTool({ name: "check_repo_access", arguments: { projectId: PROJECT } });
+    expect(JSON.parse(text(result)).repoAccess.status).toBe("accessible");
+    expect(calls.map((c) => [c.method, c.path])).toEqual([["POST", `/api/v1/projects/${PROJECT}/repo-check`]]);
   });
 
   it("reads an environment's connection map", async () => {

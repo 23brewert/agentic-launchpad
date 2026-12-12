@@ -138,3 +138,51 @@ describe("secret stores", () => {
     expect((await call("GET", "/api/v1/secret-stores", undefined, lead.cookie)).body.stores.map((s: { name: string }) => s.name)).toEqual(["team-vault"]);
   });
 });
+
+describe("registry credentials", () => {
+  const PLAIN = SPEC.replace("    secretEnv: { STRIPE_KEY: stripe.api_key }\n", "").replace(/secrets:\n.*\n$/, "");
+  const GHCR = { name: "ghcr-example", description: "Read-only package token", registry: "ghcr.io/example", store: "corp-vault", key: "registries/ghcr", passwordProperty: "token", scope: { type: "global" } };
+
+  it("creates, lists and deletes credentials, and needs a known store", async () => {
+    const unknown = await call("POST", "/api/v1/registry-credentials", GHCR);
+    expect(unknown.status).toBe(400);
+    expect(unknown.body.error).toBe("unknown_store");
+    await call("POST", "/api/v1/secret-stores", VAULT);
+    expect((await call("POST", "/api/v1/registry-credentials", { ...GHCR, registry: "https://ghcr.io" })).status).toBe(400);
+    const created = await call("POST", "/api/v1/registry-credentials", GHCR);
+    expect(created.status).toBe(201);
+    expect(created.body).toMatchObject({ registry: "ghcr.io/example", usernameProperty: "username", passwordProperty: "token" });
+    expect((await call("POST", "/api/v1/registry-credentials", GHCR)).status).toBe(409);
+    const updated = await call("PUT", `/api/v1/registry-credentials/${created.body.id}`, { ...GHCR, tiers: ["dev", "test"] });
+    expect(updated.body.tiers).toEqual(["dev", "test"]);
+
+    // Projects and agents see which registries they can pull from, not where the token lives.
+    const project = await call("GET", `/api/v1/projects/${projectId}/secret-stores`);
+    expect(project.body.registryCredentials).toEqual([{ name: "ghcr-example", description: "Read-only package token", registry: "ghcr.io/example", tiers: ["dev", "test"], scope: "global" }]);
+
+    expect((await call("GET", "/api/v1/registry-credentials")).body.credentials).toHaveLength(1);
+    expect((await call("DELETE", `/api/v1/registry-credentials/${created.body.id}`)).status).toBe(204);
+    expect((await call("GET", "/api/v1/registry-credentials")).body.credentials).toHaveLength(0);
+  });
+
+  it("deploys a pull secret for images the credential covers", async () => {
+    await call("POST", "/api/v1/secret-stores", VAULT);
+    await call("POST", "/api/v1/registry-credentials", GHCR);
+    const res = await call("POST", `/api/v1/projects/${projectId}/environments/dev/deploy`, { spec: PLAIN });
+    expect(res.status).toBe(201);
+    const manifests = gitops.files.get("projects/shop/dev/manifests.yaml")!;
+    expect(manifests).toContain("name: registry-ghcr-example");
+    expect(manifests).toContain("type: kubernetes.io/dockerconfigjson");
+    expect(manifests).toContain("key: registries/ghcr");
+    expect(manifests).toMatch(/imagePullSecrets:\n\s+- name: registry-ghcr-example/);
+  });
+
+  it("refuses a deploy when the credential's store is not usable in the environment", async () => {
+    await call("POST", "/api/v1/secret-stores", { ...VAULT, tiers: ["prod"] });
+    await call("POST", "/api/v1/registry-credentials", GHCR);
+    const res = await call("POST", `/api/v1/projects/${projectId}/environments/dev/deploy`, { spec: PLAIN });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe("registry_credential_unavailable");
+    expect(res.body.credential).toBe("ghcr-example");
+  });
+});

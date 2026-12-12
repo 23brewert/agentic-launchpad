@@ -1,15 +1,17 @@
 import { type Action, environmentNameOf, formatImageRef, parseImageRef, resolveEnvironment } from "@launchpad/core";
-import type { Actor, CapacityRepository, ClusterRepository, DeployRepository, DeploymentRunRepository, GuardrailsRepository, LifecycleRepository, Repository, Resource, SecretStoreRepository, SettingsRepository } from "@launchpad/db";
+import type { Actor, CapacityRepository, ClusterRepository, DeployRepository, DeploymentRunRepository, GuardrailsRepository, LifecycleRepository, RegistryCredentialRepository, Repository, Resource, SecretStoreRepository, SettingsRepository } from "@launchpad/db";
 import { credentialEnvIssues, type EnvironmentStatus, type IngressTls, ingressClassProblem, inputsFor, missingApis, type ReportedIngressClass, RenderError, type RenderContext, parseSpec, renderEnvironment, renderFleet } from "@launchpad/deploy";
 import { effectiveTls, renderTls } from "./tls.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { GitOpsError, type GitOpsWriter } from "./gitops.js";
-import { resolvedStoresFor } from "../secrets/routes.js";
+import { RegistryCredentialError, resolvedRegistryCredentialsFor, resolvedStoresFor } from "../secrets/routes.js";
 import { CapacityOverride, capacityGate } from "../capacity/gate.js";
 import { reservationFromObjects } from "../capacity/placement.js";
 import type { AgentPolicySource } from "../security/guardrails.js";
 import { fleetTargetFor, staleGitRepoPaths } from "./fleet-target.js";
+import { blocksInRequireMode, type RepoAccessChecker } from "../source/repo-access.js";
+import { repoNotAccessible } from "../source/routes.js";
 
 export interface DeployRouteDeps {
   repo: Repository;
@@ -25,6 +27,10 @@ export interface DeployRouteDeps {
   /** Secret stores the spec's secrets can name. Without it, a spec that declares secrets fails to render. */
   secretStores?: SecretStoreRepository;
   secretsNamespace?: string;
+  /** Private registry credentials; services whose image one covers get a pull secret. */
+  registryCredentials?: RegistryCredentialRepository;
+  /** In require mode, a project whose repository Launchpad could not read does not deploy. */
+  sourceCheck?: RepoAccessChecker;
   authorize(request: FastifyRequest, action: Action, resource: Resource): Promise<void>;
   can?(request: FastifyRequest, action: Action, resource: Resource): Promise<boolean>;
   actorOf(request: FastifyRequest): Actor;
@@ -167,6 +173,9 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
         return reply.code(403).send({ error: "human_only", message: "Only a person can override a capacity refusal, in the portal." });
       }
 
+      if (deps.sourceCheck?.mode === "require" && blocksInRequireMode(project.repoAccess, "deploy")) {
+        return reply.code(409).send(repoNotAccessible(project.repoAccess!.message));
+      }
       if (!gitops) {
         return reply.code(503).send({ error: "gitops_not_configured", message: "set LAUNCHPAD_GITOPS_REPOSITORY" });
       }
@@ -261,6 +270,28 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
       }
 
       const tls = renderTls(effectiveTls(cluster.tls, deps.tls));
+      let registryCredentials: RenderContext["registryCredentials"] = [];
+      if (deps.registryCredentials && deps.secretStores) {
+        try {
+          registryCredentials = await resolvedRegistryCredentialsFor(
+            deps.registryCredentials,
+            deps.secretStores,
+            project,
+            tier.data,
+            Object.values(images),
+            deps.secretsNamespace,
+            envName,
+          );
+        } catch (error) {
+          if (!(error instanceof RegistryCredentialError)) throw error;
+          return reply.code(409).send({
+            error: "registry_credential_unavailable",
+            message: error.message,
+            credential: error.credential,
+            fix: "An admin assigns the secret store to this project's team or company and enables it for this environment, or moves the registry credential to a store the project can use.",
+          });
+        }
+      }
       const ctx: RenderContext = {
         project: project.slug,
         tier: tier.data,
@@ -276,6 +307,7 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
         ...(spec.secrets.length && deps.secretStores
           ? { secretStores: await resolvedStoresFor(deps.secretStores, project, tier.data, deps.secretsNamespace, envName) }
           : {}),
+        ...(registryCredentials.length ? { registryCredentials } : {}),
         ...(needed.length ? { inputs: inputValues } : {}),
       };
       await step("render");

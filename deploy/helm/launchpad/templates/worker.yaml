@@ -51,6 +51,11 @@ spec:
             - name: LAUNCHPAD_AGENT_SIGNER_ISSUER
               value: {{ . | quote }}
             {{- end }}
+            {{- if .Values.worker.registryAuth.secretName }}
+            # cosign, crane, syft and trivy read registry logins from $DOCKER_CONFIG/config.json.
+            - name: DOCKER_CONFIG
+              value: /etc/launchpad/registry
+            {{- end }}
             {{- include "launchpad.caEnv" . | nindent 12 }}
           resources:
             {{- toYaml .Values.worker.resources | nindent 12 }}
@@ -62,6 +67,11 @@ spec:
               mountPath: /home/launchpad
             - name: tmp
               mountPath: /tmp
+            {{- if .Values.worker.registryAuth.secretName }}
+            - name: registry-auth
+              mountPath: /etc/launchpad/registry
+              readOnly: true
+            {{- end }}
             {{- include "launchpad.caVolumeMount" . | nindent 12 }}
       volumes:
         - name: verifier
@@ -73,5 +83,13 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: 2Gi
+        {{- with .Values.worker.registryAuth.secretName }}
+        - name: registry-auth
+          secret:
+            secretName: {{ . }}
+            items:
+              - key: .dockerconfigjson
+                path: config.json
+        {{- end }}
         {{- include "launchpad.caVolume" . | nindent 8 }}
 {{- end }}

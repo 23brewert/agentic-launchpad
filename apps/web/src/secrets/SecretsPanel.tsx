@@ -18,6 +18,7 @@ export function SecretsPanel({ projectId }: { projectId: string }) {
   if (load.state === "error") return <LoadError what="Secret stores" error={load.error} onRetry={reload} />;
   if (!load.data) return null;
   const { stores, example } = load.data;
+  const registries = load.data.registryCredentials ?? [];
 
   return (
     <section className="panel stack-tight" aria-labelledby="secrets-title">
@@ -67,6 +68,25 @@ export function SecretsPanel({ projectId }: { projectId: string }) {
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+      {registries.length > 0 && (
+        <div className="stack-tight">
+          <h3>Private registries</h3>
+          <p className="hint">Services whose image sits under one of these registries pull with its credential. Nothing goes in launchpad.yaml.</p>
+          <ul className="plain-list">
+            {registries.map((r) => (
+              <li key={r.name}>
+                <span className="mono strong">{r.registry}</span>{" "}
+                {r.tiers.map((t) => (
+                  <Badge key={t} tone={t === "prod" ? "accent" : "neutral"}>
+                    {t}
+                  </Badge>
+                ))}
+                {r.description && <span className="hint"> {r.description}</span>}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
       <figure className="code-block">
