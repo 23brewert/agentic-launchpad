@@ -18,7 +18,7 @@ export function hibernateObjects(objects: K8sObject[]): K8sObject[] {
   for (const object of objects) {
     if (object.kind === "Ingress") continue;
     const copy = structuredClone(object) as K8sObject & { spec?: Record<string, unknown> };
-    if ((copy.kind === "Deployment" || copy.kind === "StatefulSet") && copy.spec) copy.spec.replicas = 0;
+    if ((copy.kind === "Deployment" || copy.kind === "StatefulSet" || copy.kind === "Rollout") && copy.spec) copy.spec.replicas = 0;
     if (copy.kind === "Cluster" && copy.apiVersion.startsWith("postgresql.cnpg.io/")) {
       copy.metadata = { ...copy.metadata, annotations: { ...(copy.metadata.annotations ?? {}), [CNPG_HIBERNATION]: "on" } };
     }

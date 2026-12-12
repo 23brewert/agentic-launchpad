@@ -101,8 +101,8 @@ function serviceUrlEnv(spec: LaunchpadSpec, ctx: RenderContext): EnvVar[] {
   });
 }
 
-function hostFor(svc: Service, ctx: RenderContext): string {
-  const label = svc.ingress?.host ?? svc.name;
+function hostFor(svc: Service, ctx: RenderContext, suffixLabel = ""): string {
+  const label = `${svc.ingress?.host ?? svc.name}${suffixLabel}`;
   // The environment named prod gets the short host; every other one, prod-eu included, carries its name.
   const name = environmentName(ctx);
   const suffix = name === "prod" ? ctx.project : `${ctx.project}-${name}`;
@@ -659,7 +659,89 @@ function serviceObjects(
       },
     });
   }
-  return objects;
+  return applyRollout(svc, ctx, ns, labels, objects);
+}
+
+/** Whether a service releases with Argo Rollouts in this environment. */
+export function rolloutActive(svc: Service, ctx: Pick<RenderContext, "tier">): boolean {
+  return !!svc.rollout && (!svc.rollout.tiers || svc.rollout.tiers.includes(ctx.tier));
+}
+
+const DEFAULT_CANARY_STEPS = [
+  { weight: 20, pause: "manual" },
+  { weight: 50, pause: "5m" },
+] as const;
+
+/**
+ * Swaps the service's Deployment for an Argo Rollout with the same pod
+ * template. Canary on ingress-nginx splits traffic at the ingress; elsewhere
+ * the split follows the share of pods. Blue-green keeps the old version
+ * serving until a person (or autoPromote) switches the Service.
+ */
+function applyRollout(svc: Service, ctx: RenderContext, ns: string, labels: Record<string, string>, objects: K8sObject[]): K8sObject[] {
+  if (!rolloutActive(svc, ctx)) return objects;
+  const r = svc.rollout!;
+  const deployment = objects.find((o) => o.kind === "Deployment")!;
+  const spec: Record<string, unknown> = { ...(deployment.spec as Record<string, unknown>) };
+  delete spec.strategy;
+  const extra: K8sObject[] = [];
+  const service = objects.find((o) => o.kind === "Service" && o.metadata.name === svc.name);
+  const twin = (name: string): K8sObject => ({ ...service!, metadata: { ...service!.metadata, name } });
+  let strategy: Record<string, unknown>;
+  if (r.strategy === "canary") {
+    const steps = (r.steps ?? DEFAULT_CANARY_STEPS).flatMap((step) => [
+      { setWeight: step.weight },
+      { pause: step.pause === "manual" ? {} : { duration: step.pause } },
+    ]);
+    const nginx = !!svc.ingress && redirectStyle(ctx.ingressClassName) === "nginx" && !!service;
+    strategy = {
+      canary: {
+        steps,
+        ...(nginx ? { canaryService: `${svc.name}-canary`, stableService: svc.name, trafficRouting: { nginx: { stableIngress: svc.name } } } : {}),
+      },
+    };
+    if (nginx) extra.push(twin(`${svc.name}-canary`));
+  } else {
+    strategy = {
+      blueGreen: {
+        activeService: svc.name,
+        previewService: `${svc.name}-preview`,
+        autoPromotionEnabled: !!r.autoPromote,
+        ...(r.autoPromote ? { autoPromotionSeconds: seconds(r.autoPromote) } : {}),
+        scaleDownDelaySeconds: 30,
+      },
+    };
+    extra.push(twin(`${svc.name}-preview`));
+    if (r.preview && svc.ingress) {
+      const ingress = objects.find((o) => o.kind === "Ingress")!;
+      const host = hostFor(svc, ctx, "-preview");
+      const body = ingress.spec as { rules: { host: string; http: { paths: { backend: { service: { name: string } } }[] } }[]; tls?: { hosts: string[]; secretName: string }[] };
+      extra.push({
+        ...ingress,
+        metadata: { ...ingress.metadata, name: `${svc.name}-preview` },
+        spec: {
+          ...body,
+          ...(body.tls ? { tls: [{ hosts: [host], secretName: `${svc.name}-preview-tls` }] } : {}),
+          rules: body.rules.map((rule) => ({
+            host,
+            http: { paths: rule.http.paths.map((p) => ({ ...p, backend: { service: { ...p.backend.service, name: `${svc.name}-preview` } } })) },
+          })),
+        },
+      });
+    }
+  }
+  const rollout: K8sObject = {
+    apiVersion: "argoproj.io/v1alpha1",
+    kind: "Rollout",
+    metadata: { name: svc.name, namespace: ns, labels },
+    spec: { ...spec, strategy },
+  };
+  return [...objects.map((o) => (o === deployment ? rollout : o)), ...extra];
+}
+
+function seconds(duration: string): number {
+  const n = Number(duration.slice(0, -1));
+  return duration.endsWith("h") ? n * 3600 : duration.endsWith("m") ? n * 60 : n;
 }
 
 /** A CronJob with the same hardening as a service: no API token, non-root, read-only root, pinned digest. */

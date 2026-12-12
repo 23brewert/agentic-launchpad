@@ -25,5 +25,6 @@ func listKindsFor() map[schema.GroupVersionResource]string {
 		{Group: "redis.redis.opstreelabs.in", Version: "v1beta2", Resource: "redisreplications"}: "RedisReplicationList",
 		{Group: "minio.min.io", Version: "v2", Resource: "tenants"}:                              "TenantList",
 		externalSecretsGVR: "ExternalSecretList",
+		RolloutsGVR:        "RolloutList",
 	}
 }

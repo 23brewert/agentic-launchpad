@@ -185,6 +185,37 @@ dependencies:
 - The owner's schema changes now affect other projects. Treat the tables they use as an API.
 - Only PostgreSQL can be shared. Cluster agents must be this release or newer, so the password secret gets the type and label CloudNativePG needs.
 
+## Canary and blue-green releases
+
+A service with `rollout` replaces its pods gradually instead of with a rolling update. Launchpad renders an Argo Rollouts `Rollout` in place of the Deployment, with the same pod template, so everything else (probes, sidecars, network rules) stays the same.
+
+```yaml
+services:
+  - name: web
+    image: ghcr.io/example/shop-web
+    port: 8080
+    ingress: { path: / }
+    rollout:
+      strategy: canary
+      steps:
+        - { weight: 10, pause: manual }   # wait for a person
+        - { weight: 50, pause: 10m }      # then wait 10 minutes
+      tiers: [stage, prod]                # dev and test keep rolling updates
+  - name: api
+    image: ghcr.io/example/shop-api
+    port: 8080
+    rollout: { strategy: blueGreen, autoPromote: 15m }
+```
+
+- **Install Argo Rollouts** on each cluster that runs these services: `helm upgrade --install argo-rollouts argo/argo-rollouts --version 2.44.0 --namespace argo-rollouts --create-namespace`. Without it, deploys are refused with `operators_missing` and these commands. The cluster's **Components** tab shows it.
+- **Canary** moves the share of traffic in `steps` (default: 20% then wait for a person, 50% for 5 minutes, then 100%). On ingress-nginx clusters, the ingress splits requests by weight with a `<service>-canary` Service. On Traefik and other classes, the split follows the share of pods: with 4 replicas, 25% is one pod. Raise `replicas` for finer steps.
+- **Blue-green** starts the new version beside the old one. The Service `<service>` keeps sending traffic to the old version until it is promoted; `<service>-preview` reaches the new one. `preview: true` also serves it at `<host>-preview-<project>-<tier>.<base domain>` so people can check it first. `autoPromote: 15m` switches on its own once the new version has been ready that long. The old pods stay 30 seconds after the switch.
+- **Promote and abort.** The environment card on the project page shows each release: strategy, weight, step and whether it waits. **Promote** ends the current pause, **Promote fully** skips the remaining steps, **Abort** sends all traffic back to the stable version, **Retry release** starts an aborted release again. Agents use the `control_rollout` MCP tool; the API is `POST /api/v1/projects/:id/environments/:env/rollouts/:service/:action` with `promote`, `promoteFull`, `abort` or `retry`. Everything is audited as `rollout.<action>`.
+- **Who may do what.** Abort and retry need `project.deploy`, so anyone who can ship can stop a bad release. Promoting in a prod-level environment needs `promotion.approve`, which only people hold: agents ask a person.
+- **Deployment runs** succeed once every service runs its new image and is ready, or is a release waiting to be promoted (the rollout step says which). A release that is aborted fails the run.
+- Automated analysis (promote only if error rates stay low) is not built in yet. Watch the connection map, logs and your own metrics, and abort when the new version looks worse.
+- The cluster agent needs the `argoproj.io` rollouts permissions in `deploy/cluster-agent/rbac.yaml` to report and control releases; re-apply it when you upgrade the agent.
+
 ## Private CA for hosted apps
 
 Apps that call services behind an internal CA (an IdP, an internal API, a

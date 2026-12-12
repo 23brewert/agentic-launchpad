@@ -62,12 +62,17 @@ describe("cluster agent install manifest", () => {
 
   it("keeps the agent least privileged", () => {
     expect(manifest).toContain("pod-security.kubernetes.io/enforce: restricted");
-    // The only write beyond creating secrets: patching its own Deployment, for upgrades.
+    // The only writes beyond creating secrets: patching its own Deployment, for
+    // upgrades, and Argo Rollouts, for promote and abort.
     const writes = manifest.split(/^---$/m).filter((doc) => /verbs: \[.*\b(update|patch|delete|\*)\b/.test(doc));
-    expect(writes).toHaveLength(1);
-    expect(writes[0]).toContain("kind: Role\n");
-    expect(writes[0]).toContain("namespace: launchpad-system");
-    expect(writes[0]).toMatch(/resourceNames: \[cluster-agent\]\n\s+verbs: \[get, patch\]/);
+    expect(writes).toHaveLength(2);
+    const own = writes.find((doc) => doc.includes("kind: Role\n"));
+    expect(own).toContain("namespace: launchpad-system");
+    expect(own).toMatch(/resourceNames: \[cluster-agent\]\n\s+verbs: \[get, patch\]/);
+    const cluster = writes.find((doc) => doc.includes("kind: ClusterRole\n")) ?? "";
+    const writeRules = cluster.split(/\n\s+- apiGroups:/).filter((rule) => /verbs: \[.*\b(update|patch|delete|\*)\b/.test(rule));
+    expect(writeRules.map((rule) => rule.trim().split("\n")[0])).toEqual(["[argoproj.io]", "[argoproj.io]"]);
+    expect(cluster).not.toMatch(/verbs: \[.*\b(update|delete|\*)\b/);
   });
 });
 

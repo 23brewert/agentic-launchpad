@@ -90,6 +90,7 @@ Each service is its own image: register and promote each image (`register_image`
 - **A proxy or log shipper beside the app**: a `sidecars` entry; the app calls it at `localhost`.
 - **gRPC, AMQP or UDP ports**: `ports` on the service. `public: true` exposes one outside the cluster only where `get_policy` shows `loadBalancers: true` for the cluster; otherwise tell the user an admin must allow it.
 - **One database used by two projects**: the owner adds the other project to the dependency's `shareWith` and deploys first; the other declares the dependency with `from`. Same environment name, same cluster, PostgreSQL only.
+- **Releasing gradually**: `rollout: { strategy: canary }` or `{ strategy: blueGreen }` on the service, usually with `tiers: [stage, prod]`. Needs Argo Rollouts on the cluster.
 - Every image (sidecars, init containers, jobs) must be registered and pass the gates like a service image.
 
 Not supported: sharing Redis or buckets between projects. Say so plainly and offer one project with both services.

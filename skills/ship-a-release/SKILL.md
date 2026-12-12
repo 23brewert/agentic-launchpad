@@ -168,6 +168,8 @@ Then call `check_placement` with the tier and the full launchpad.yaml. If the re
 
 `get_environments` shows the cluster, what is running, health and URLs reported by the cluster agent. Report the URL and health to the user. If it is unhealthy, check the health check path and port in launchpad.yaml against what the app serves.
 
+A service with `rollout` may show a release that waits: `rollout.paused` with a `weight`. Tell the user the new version gets that share of traffic and needs promoting. Promote it with `control_rollout` only when the user says so (in prod a person with approval rights does it), and abort it with `control_rollout` action `abort` if logs or errors look worse than before.
+
 ## 7. Keep it upgraded
 
 Upgrade PRs come from Renovate, following the project's upgrade policy. Patch-level security fixes merge on their own once required checks pass (unless the policy says otherwise); minor and major upgrades wait for a person. When you change dependencies yourself, do not bypass the release-age hold by pinning versions that are only hours old. If `check_compliance` reports `deps.renovate_policy`, the policy changed: fetch `get_renovate_config` again and update renovate.json.

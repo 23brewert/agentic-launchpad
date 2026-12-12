@@ -287,7 +287,23 @@ export interface ServiceStatus {
   /** Why pods are not ready, from the cluster agent. */
   podProblem?: string;
   runningSince?: string;
+  /** Canary or blue-green release state, for services with rollout in launchpad.yaml. */
+  rollout?: RolloutState;
 }
+
+export interface RolloutState {
+  strategy: "canary" | "blueGreen";
+  phase: string;
+  message?: string;
+  step: number;
+  steps: number;
+  weight: number;
+  paused: boolean;
+  aborted: boolean;
+  stableImage?: string;
+}
+
+export type RolloutAction = "promote" | "promoteFull" | "abort" | "retry";
 
 export interface DependencyStatus {
   name: string;
@@ -613,6 +629,11 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ cluster, ...(overrideReason ? { capacityOverride: { reason: overrideReason } } : {}) }),
     }),
+  controlRollout: (projectId: string, env: string, service: string, action: RolloutAction) =>
+    request<{ done: boolean }>(
+      `/api/v1/projects/${projectId}/environments/${encodeURIComponent(env)}/rollouts/${encodeURIComponent(service)}/${action}`,
+      { method: "POST", body: "{}" },
+    ),
   images: (projectId: string) => request<{ items: ImageSummary[] }>(`/api/v1/projects/${projectId}/images`),
   image: (projectId: string, imageId: string) => request<ImageDetail>(`/api/v1/projects/${projectId}/images/${imageId}`),
   registerImage: (projectId: string, ref: string) =>

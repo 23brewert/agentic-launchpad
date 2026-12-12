@@ -88,6 +88,15 @@ rules:
   - apiGroups: [""]
     resources: [events]
     verbs: [list]
+  # Canary and blue-green releases (docs/deploy.md): report each Rollout's
+  # step, and promote or abort it when a person asks in the portal. The agent
+  # checks that the namespace is a Launchpad environment before patching.
+  - apiGroups: [argoproj.io]
+    resources: [rollouts]
+    verbs: [list, get, patch]
+  - apiGroups: [argoproj.io]
+    resources: [rollouts/status]
+    verbs: [patch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

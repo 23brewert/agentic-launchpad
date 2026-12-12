@@ -45,6 +45,7 @@ import { registerPortalRoutes } from "./portal-routes.js";
 import { registerComplianceRoutes } from "./compliance-routes.js";
 import { AGENT_STATUS_PATH, registerClusterRoutes } from "./routes/clusters.js";
 import { AGENT_WORK_PATH, registerLogsRoutes } from "./logs-routes.js";
+import { registerRolloutRoutes } from "./rollout-routes.js";
 import { registerAgentUpgradeRoutes } from "./agent-upgrade-routes.js";
 import { registerRunRoutes } from "./deploy/runs-routes.js";
 import { registerCapacityRoutes } from "./capacity/routes.js";
@@ -136,6 +137,8 @@ export interface AppOptions {
   runs?: DeploymentRunRepository;
   /** Work for cluster agents, such as reading logs. The log routes are left out when unset. */
   agentRequests?: AgentRequestRepository;
+  /** Test hook: how often rollout actions check for the agent's answer. */
+  rolloutPollMs?: number;
   /** LAUNCHPAD_AGENT_IMAGE_REPOSITORY: where cluster agents pull upgrades from. */
   agentImageRepository?: string;
   /** API requests per minute per user (or address before sign-in). 0 turns it off. Default 600. */
@@ -390,6 +393,15 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       ...(options.audit ? { audit: options.audit } : {}),
       authorize,
       actorOf,
+    });
+    registerRolloutRoutes(app, {
+      repo,
+      clusters: options.clusters,
+      requests: options.agentRequests,
+      ...(options.audit ? { audit: options.audit } : {}),
+      authorize,
+      actorOf,
+      ...(options.rolloutPollMs ? { pollMs: options.rolloutPollMs } : {}),
     });
     registerAgentUpgradeRoutes(app, {
       clusters: options.clusters,

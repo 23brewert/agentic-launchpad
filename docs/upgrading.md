@@ -249,6 +249,16 @@ need nothing beyond this guide.
 
 ### Unreleased
 
+- **Canary and blue-green releases.** New launchpad.yaml field
+  `services[].rollout` renders an Argo Rollouts `Rollout` instead of a
+  Deployment. Nothing changes for files without it. Install Argo Rollouts
+  (chart 2.44.0) on clusters whose apps use it. Re-apply
+  `deploy/cluster-agent/rbac.yaml` when you upgrade the cluster agents: they
+  now list and patch `rollouts.argoproj.io` to report each release and carry
+  out promote and abort. New API route
+  `POST /api/v1/projects/:id/environments/:env/rollouts/:service/:action` and
+  MCP tool `control_rollout`; agent status reports gain `services[].rollout`.
+  See [deploy.md](deploy.md#canary-and-blue-green-releases).
 - **Workload shapes.** launchpad.yaml gains `services[].sidecars`,
   `services[].initContainers`, `services[].ports` (TCP and UDP, optionally
   `public` through a LoadBalancer), `services[].ingress.stripPath`, top-level

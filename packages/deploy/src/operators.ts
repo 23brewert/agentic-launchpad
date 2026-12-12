@@ -85,6 +85,17 @@ export const OPERATORS: Operator[] = [
     ].join("\n"),
     optional: true,
   },
+  {
+    name: "Argo Rollouts",
+    apiVersion: "argoproj.io/v1alpha1",
+    usedFor: "canary and blue-green releases (services[].rollout)",
+    install: [
+      "helm repo add argo https://argoproj.github.io/argo-helm",
+      "helm upgrade --install argo-rollouts argo/argo-rollouts --version 2.44.0 \\",
+      "  --namespace argo-rollouts --create-namespace",
+    ].join("\n"),
+    optional: true,
+  },
 ];
 
 export interface MissingApi {

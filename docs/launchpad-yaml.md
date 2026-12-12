@@ -61,6 +61,7 @@ The containers the app runs, at least one.
 | `network` | object | no |  |  | Network rules for one service: who may call it and what else it may call. |  |
 | `ports` | list of objects | no | `[]` |  | More TCP or UDP ports beyond port, for gRPC, syslog, game servers and the like. |  |
 | `sidecars` | list of objects | no | `[]` |  | Containers that run beside the service in the same pod for its whole life, such as a proxy or log shipper. They start before the service and stop after it. |  |
+| `rollout` | object | no |  |  | Release a new version gradually (canary) or side by side (blueGreen) instead of a rolling update. |  |
 | `initContainers` | list of objects | no | `[]` |  | Containers that run to completion, in order, before the service starts, such as database migrations. A failure stops the rollout. |  |
 
 ### `services[].resources`
@@ -154,6 +155,27 @@ CPU and memory for each replica. Requests equal limits.
 | --- | --- | --- | --- | --- | --- | --- |
 | `cpu` | string | no | `250m` | a Kubernetes quantity: a number with an optional suffix m, k, M, G, T, Ki, Mi, Gi or Ti, such as 250m, 1, 512Mi or 10Gi | CPU the container requests and is limited to, in cores (250m is a quarter core). | `250m`, `1` |
 | `memory` | string | no | `256Mi` | a Kubernetes quantity: a number with an optional suffix m, k, M, G, T, Ki, Mi, Gi or Ti, such as 250m, 1, 512Mi or 10Gi | Memory the container requests and is limited to. | `256Mi`, `1Gi` |
+
+### `services[].rollout`
+
+Release a new version gradually (canary) or side by side (blueGreen) instead of a rolling update.
+
+| Field | Type | Required | Default | Allowed values | Meaning | Example |
+| --- | --- | --- | --- | --- | --- | --- |
+| `strategy` | `canary` or `blueGreen` | yes |  | one of canary, blueGreen | canary moves traffic to the new version in steps; blueGreen starts the new version beside the old one and switches all traffic at once when promoted. Both need Argo Rollouts on the cluster. |  |
+| `steps` | list of objects | no |  | 1 to 10 entries | Canary steps, in order. Defaults to 20% then wait for a person, then 50% for 5 minutes. After the last step the new version gets all traffic. | `[{ weight: 10, pause: manual }, { weight: 50, pause: 10m }]` |
+| `preview` | boolean | no | `false` |  | blueGreen only: serve the waiting new version at `<host>-preview-<project>-<tier>.<base` domain> so people can check it before promoting. Needs ingress. |  |
+| `autoPromote` | string | no |  | a whole number followed by s, m or h | blueGreen only: switch traffic automatically after the new version has been ready this long. Without it, a person promotes. | `10m` |
+| `tiers` | list of `dev` or `test` or `stage` or `prod` | no |  | each: one of dev, test, stage, prod | Environment levels that use this strategy. Others keep a rolling update. Defaults to every level. | `[stage, prod]` |
+
+### `services[].rollout.steps[]`
+
+Canary steps, in order. Defaults to 20% then wait for a person, then 50% for 5 minutes. After the last step the new version gets all traffic.
+
+| Field | Type | Required | Default | Allowed values | Meaning | Example |
+| --- | --- | --- | --- | --- | --- | --- |
+| `weight` | whole number | yes |  | 1 to 100 | Percent of traffic (or of pods, without a traffic router) the new version gets. | `10`, `50` |
+| `pause` | any | no | `manual` |  | How long to wait before the next step, or manual to wait until a person promotes it in the portal. | `5m`, `manual` |
 
 ### `services[].initContainers[]`
 
@@ -328,6 +350,7 @@ A service with `ingress` is served at `https://<host>-<project>-<tier>.<cluster 
 - **Database migrations before start**: an `initContainers` entry on the service, usually the same image with `args: [migrate]`. It gets the service's dependency variables.
 - **A proxy or log shipper beside the app**: a `sidecars` entry. Sidecars start before init containers and the app, and share the pod's network (call them at `localhost`).
 - **Two projects on one PostgreSQL**: the owner lists the other project under its dependency's `shareWith`; the other declares `dependencies: [{ name: orders-db, kind: postgres, from: { project: orders, dependency: orders-db } }]`. Both environments must have the same name and run on the same cluster, and the owner deploys first. The consumer logs in as its own role, a member of the owner's `app` role.
+- **Gradual releases**: `rollout: { strategy: canary }` on a service sends 20% of traffic to the new version, waits for a person to promote it, then 50% for 5 minutes, then all of it. `strategy: blueGreen` starts the new version beside the old one and switches all traffic when promoted; `preview: true` serves it first at a `-preview` host. Both need Argo Rollouts on the cluster (deploys say `operators_missing` otherwise). get_environments shows `rollout` per service; control_rollout promotes or aborts. Use `tiers: [stage, prod]` to keep rolling updates in dev.
 - Every image (sidecars, init containers and jobs too) must pass the gates for the environment.
 - **Not supported yet**: WebSocket-specific ingress settings, and sharing Redis or buckets between apps.
 
