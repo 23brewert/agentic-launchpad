@@ -17,6 +17,10 @@ function fakeApi(routes: Record<string, ApiResult>) {
       calls.push({ method: "POST", path, body });
       return routes[`POST ${path}`] ?? { status: 404, body: { error: "not_found" } };
     },
+    put: async (path, body) => {
+      calls.push({ method: "PUT", path, body });
+      return routes[`PUT ${path}`] ?? { status: 404, body: { error: "not_found" } };
+    },
   };
   return { api, calls };
 }
@@ -36,7 +40,7 @@ describe("project tools", () => {
     const client = await connect(fakeApi({}).api);
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name)).toEqual(
-      expect.arrayContaining(["whoami", "list_org_units", "list_cost_centers", "list_projects", "get_project", "create_project", "create_org_unit", "create_cost_center", "get_policy", "get_service_catalog", "validate_config", "check_compliance", "register_image", "list_images", "get_image", "get_gate_status", "promote", "get_environments", "deploy", "get_costs", "get_budget_status", "get_renovate_config", "get_lifecycle", "renew_project", "wake_environment", "list_secret_stores", "get_connections", "get_cluster_headroom", "check_placement", "list_alerts", "get_cluster_health", "list_company_environments", "add_environment", "check_repo_access", "estimate_cost"]),
+      expect.arrayContaining(["whoami", "list_org_units", "list_cost_centers", "list_projects", "get_project", "create_project", "create_org_unit", "create_cost_center", "get_policy", "get_service_catalog", "validate_config", "check_compliance", "register_image", "list_images", "get_image", "get_gate_status", "promote", "get_environments", "deploy", "get_costs", "get_budget_status", "get_renovate_config", "get_lifecycle", "renew_project", "wake_environment", "list_secret_stores", "get_connections", "get_cluster_headroom", "check_placement", "list_alerts", "get_cluster_health", "list_company_environments", "add_environment", "check_repo_access", "estimate_cost", "place_environment", "control_rollout"]),
     );
     expect(client.getInstructions()).toContain("any language or runtime");
   });
@@ -355,5 +359,33 @@ describe("company context tools", () => {
     expect(resources.map((r) => r.uri)).toContain(`launchpad://context/${DOC}`);
     const read = await client.readResource({ uri: `launchpad://context/${DOC}` });
     expect((read.contents[0] as { text: string }).text).toContain("Never log tokens");
+  });
+});
+
+describe("placement and release tools", () => {
+  const PROJECT_ID = "0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d";
+
+  it("places an environment and passes on a capacity refusal", async () => {
+    const { api, calls } = fakeApi({
+      [`PUT /api/v1/projects/${PROJECT_ID}/environments/dev/cluster`]: { status: 204, body: null },
+      [`PUT /api/v1/projects/${PROJECT_ID}/environments/prod/cluster`]: { status: 409, body: { error: "capacity_refused", message: "rke2-a is too full", alternatives: ["rke2-b"] } },
+    });
+    const client = await connect(api);
+    const placed = await client.callTool({ name: "place_environment", arguments: { projectId: PROJECT_ID, tier: "dev", cluster: "rke2-b" } });
+    expect(JSON.parse(text(placed))).toEqual({ placed: true, environment: "dev", cluster: "rke2-b" });
+    expect(calls[0]).toEqual({ method: "PUT", path: `/api/v1/projects/${PROJECT_ID}/environments/dev/cluster`, body: { cluster: "rke2-b" } });
+    const refused = await client.callTool({ name: "place_environment", arguments: { projectId: PROJECT_ID, tier: "prod", cluster: "rke2-a" } });
+    expect(refused.isError).toBe(true);
+    expect(text(refused)).toContain("too full");
+  });
+
+  it("promotes or aborts a release through the API", async () => {
+    const { api, calls } = fakeApi({
+      [`POST /api/v1/projects/${PROJECT_ID}/environments/stage/rollouts/web/abort`]: { status: 200, body: { done: true } },
+    });
+    const client = await connect(api);
+    const result = await client.callTool({ name: "control_rollout", arguments: { projectId: PROJECT_ID, tier: "stage", service: "web", action: "abort" } });
+    expect(result.isError).toBeFalsy();
+    expect(calls[0]).toMatchObject({ method: "POST", path: `/api/v1/projects/${PROJECT_ID}/environments/stage/rollouts/web/abort` });
   });
 });

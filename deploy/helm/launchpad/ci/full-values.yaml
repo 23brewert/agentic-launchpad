@@ -9,6 +9,8 @@ secrets:
   gitops: { name: launchpad-gitops, key: token }
   gitopsApp: { name: launchpad-gitops-app }
   sourceToken: { name: launchpad-source-token }
+  sourceGitlabToken: { name: launchpad-source-gitlab }
+  sourceBitbucketToken: { name: launchpad-source-bitbucket }
 trustedCA:
   configMap: { name: launchpad-ca-bundle, key: ca.crt }
 auth:

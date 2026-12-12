@@ -19,7 +19,7 @@ export function repoNotAccessible(message: string) {
   return {
     error: "repo_not_accessible",
     message,
-    fix: "Make the repository readable by Launchpad's source check (install the GitHub App on it or grant its token access), fix the URL, then recheck the project's repository.",
+    fix: "Make the repository readable by Launchpad's source check (install the GitHub App on it, or grant its GitHub, GitLab or Bitbucket token read access), fix the URL, then recheck the project's repository.",
   };
 }
 

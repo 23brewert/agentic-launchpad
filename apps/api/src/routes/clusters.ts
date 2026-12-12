@@ -2,6 +2,7 @@ import {
   type Action,
   agentCompatibility,
   buildConnectionMap,
+  CostRates,
   dropsResolved,
   DEFAULT_ENVIRONMENT_CATALOG,
   EnvironmentTier,
@@ -96,6 +97,17 @@ const TlsSettings = z
       .strict(),
   ])
   .nullable();
+
+/** A placement trait: lower case, such as region-eu, gpu or pci. */
+export const TRAIT = z.string().regex(/^[a-z0-9]([-a-z0-9.:]{0,61}[a-z0-9])?$/, { message: "use a lower-case trait such as region-eu, gpu or pci" });
+
+/** Prices and traits for cost-aware placement. Null rates use the company's estimate rates. */
+const PlacementSettings = z
+  .object({
+    costRates: CostRates.nullable().default(null),
+    traits: z.array(TRAIT).max(20).nullable().default(null),
+  })
+  .strict();
 
 const K8S_NAME = z.string().regex(/^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$/, { message: "use a Kubernetes object name" });
 
@@ -225,6 +237,15 @@ export function registerClusterRoutes(app: FastifyInstance, deps: ClusterRouteDe
       ...(ingressClassName !== undefined ? { ingressClassName } : {}),
       ...(loadBalancers !== undefined ? { loadBalancers } : {}),
     });
+    return { cluster };
+  });
+
+  app.put<{ Params: { name: string } }>("/api/v1/clusters/:name/placement", async (request, reply) => {
+    const parsed = PlacementSettings.safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: "invalid_request", issues: parsed.error.issues });
+    await authorize(request, "cluster.manage", { type: "global" });
+    const traits = parsed.data.traits?.length ? [...new Set(parsed.data.traits)].sort() : null;
+    const cluster = await clusters.setPlacement(actorOf(request), request.params.name, { costRates: parsed.data.costRates, traits });
     return { cluster };
   });
 

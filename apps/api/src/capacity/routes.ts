@@ -21,11 +21,14 @@ import { imageSlots, operatorStatus, parseSpec, renderEnvironment, type RenderCo
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { CHANNEL_KINDS, ChannelConfig, type ChannelKind, SECRET_KEY, type SecretKeyCheck, type Sender } from "./channels.js";
+import { costRates } from "../costs/budget-gate.js";
 import {
   CAPACITY_POLICY_KEY,
   agentSilent,
   capacityPolicy,
   fitEverywhere,
+  type PricedFit,
+  rankByCost,
   fitOn,
   reservationFromObjects,
   reservationFromQuota,
@@ -125,6 +128,8 @@ const PlacementCheckInput = z
     /** launchpad.yaml; without it the tier's quota is used. */
     spec: z.string().max(256 * 1024).optional(),
     cluster: z.string().min(1).max(63).optional(),
+    /** Traits the cluster must have, such as region-eu or gpu (set per cluster by admins). */
+    requires: z.array(z.string().min(1).max(63)).max(10).optional(),
   })
   .strict();
 
@@ -288,9 +293,11 @@ export function registerCapacityRoutes(app: FastifyInstance, deps: CapacityRoute
     if (!env && !levelOnly.success) return reply.code(404).send({ error: "not_found", message: `the project has no environment ${input.tier}` });
     const level = env?.tier ?? (levelOnly.data as EnvironmentTier);
     let need = reservationFromQuota(level);
+    let specRequires: string[] = [];
     if (input.spec) {
       const parsed = parseSpec(input.spec);
       if (!parsed.ok) return reply.code(422).send({ error: "invalid_spec", issues: parsed.issues });
+      specRequires = parsed.spec.placement?.requires ?? [];
       const target = input.cluster ? await clusters.getCluster(input.cluster) : undefined;
       const images = Object.fromEntries(imageSlots(parsed.spec).map((s) => [s.key, `${s.image.split("@")[0]}@sha256:${"0".repeat(64)}`]));
       const catalogImages = deps.catalogImages ? await deps.catalogImages() : undefined;
@@ -315,15 +322,30 @@ export function registerCapacityRoutes(app: FastifyInstance, deps: CapacityRoute
     }
     const full = await can(request, "cluster.read", GLOBAL);
     const shape = (f: FitResult) => (full ? f : trimFit(f));
+    const all = await clusters.listClusters();
+    const rates = await costRates(settings);
+    const requires = [...new Set([...(input.requires ?? []), ...specRequires])];
+    const priced = (fits: FitResult[]) => rankByCost(fits, all, need, rates, requires);
+    const withShape = (f: PricedFit) => ({ ...shape(f), monthlyCost: f.monthlyCost, clusterRates: f.clusterRates, traits: f.traits, missingTraits: f.missingTraits });
     if (input.cluster) {
-      const cluster = await clusters.getCluster(input.cluster);
+      const cluster = all.find((c) => c.name === input.cluster);
       if (!cluster) return reply.code(404).send({ error: "not_found", message: `cluster ${input.cluster} not found` });
       const fit = await fitOn(fitDeps, cluster, need, env?.id);
-      const alternatives = fit.result === "refuse" ? (await fitEverywhere(fitDeps, need)).filter((f) => f.result !== "refuse" && f.cluster !== cluster.name).map((f) => f.cluster) : [];
-      return { need, policy: await capacityPolicy(settings), fit: shape(fit), alternatives };
+      const here = priced([fit]).ranked[0]!;
+      const others = priced(await fitEverywhere(fitDeps, need)).ranked.filter((f) => f.cluster !== cluster.name && f.result !== "refuse" && f.missingTraits.length === 0);
+      const alternatives = fit.result === "refuse" ? others.map((f) => f.cluster) : [];
+      // A cluster with room that costs noticeably less, so people and agents can choose it.
+      const cheaper = others.find((f) => f.result === "fits" && f.monthlyCost < here.monthlyCost * 0.9);
+      return {
+        need,
+        policy: await capacityPolicy(settings),
+        fit: withShape(here),
+        alternatives,
+        ...(cheaper ? { cheaper: { cluster: cheaper.cluster, monthlyCost: cheaper.monthlyCost } } : {}),
+      };
     }
-    const fits = await fitEverywhere(fitDeps, need);
-    return { need, policy: await capacityPolicy(settings), fits: fits.map(shape) };
+    const { ranked, recommended } = priced(await fitEverywhere(fitDeps, need));
+    return { need, policy: await capacityPolicy(settings), fits: ranked.map(withShape), ...(recommended ? { recommended } : {}), ...(requires.length ? { requires } : {}) };
   });
 
   // ------------------------------------------------------------ policy

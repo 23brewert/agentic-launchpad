@@ -507,7 +507,22 @@ export const Dependency = z
   .meta({ description: "A managed service from the catalog, run by an operator in the environment's namespace." });
 export type Dependency = z.infer<typeof Dependency>;
 
-
+/** Where the app may run: cluster traits that admins set on each cluster. */
+export const Placement = z
+  .object({
+    requires: z
+      .array(z.string().regex(/^[a-z0-9]([-a-z0-9.:]{0,61}[a-z0-9])?$/, { message: "use a lower-case trait such as region-eu, gpu or pci" }))
+      .min(1)
+      .max(10)
+      .meta({
+        description:
+          "Traits every cluster running this app must have, such as region-eu, gpu or pci. Admins set traits per cluster; check_placement lists them. A deploy to a cluster without them is refused with cluster_traits_missing.",
+        examples: [["region-eu"], ["pci"]],
+      }),
+  })
+  .strict()
+  .meta({ description: "Placement rules for every environment of the app. Among the clusters that qualify, check_placement recommends the cheapest one with room." });
+export type Placement = z.infer<typeof Placement>;
 
 export const LaunchpadSpec = z
   .object({
@@ -532,6 +547,7 @@ export const LaunchpadSpec = z
     secrets: z.array(SecretRef).default([]).meta({ description: "Secrets synced from the org's secret stores." }),
     /** Settings a person provides per environment before it deploys; services read them through inputEnv. */
     inputs: z.array(InputRef).default([]).meta({ description: "Plain settings a person provides per environment before it deploys." }),
+    placement: Placement.optional(),
   })
   .strict()
   .superRefine((spec, ctx) => {
@@ -820,6 +836,7 @@ const FIELDS: Record<string, readonly string[]> = {
   "dependencies.from": ["project", "dependency"],
   secrets: Object.keys(SecretRef.shape),
   inputs: Object.keys(InputRef.shape),
+  placement: Object.keys(Placement.shape),
 };
 
 /** Field names agents often borrow from Compose, Kubernetes or other platforms, and what Launchpad calls them. */
@@ -870,6 +887,10 @@ const ALIASES: Record<string, Record<string, string>> = {
     cron: "jobs",
     env: "services[].env",
     ingress: "services[].ingress",
+    nodeSelector: "placement.requires (cluster traits)",
+    affinity: "placement.requires (cluster traits)",
+    region: "placement.requires, for example [region-eu]",
+    cluster: "placement.requires: Launchpad picks the cluster, and people place environments in the portal",
   },
   "services.ingress": { hostname: "host", domain: "host", prefix: "path", port: "the service's port (ingress always targets it)", rewrite: "stripPath", rewriteTarget: "stripPath", stripPrefix: "stripPath" },
   "services.healthCheck": { url: "path", endpoint: "path", httpGet: "path", readinessPath: "path", liveness: "livenessPath", livenessProbe: "livenessPath" },

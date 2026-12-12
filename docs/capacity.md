@@ -41,6 +41,25 @@ The result is `fits`, `warn` or `refuse`. In **refuse** mode (the default on new
 
 `POST /api/v1/placement/check` with `projectId`, `tier`, an optional `cluster` and an optional `spec` (launchpad.yaml) answers the same question without changing anything. Callers without `cluster.read` get bands and rounded free amounts only.
 
+## Placement by cost and traits
+
+Every cluster can carry its own prices and a list of traits, so environments go where they are cheapest and allowed. A platform admin sets both under **Admin > Clusters > Prices and traits** (`PUT /api/v1/clusters/:name/placement` with `costRates` and `traits`, audited as `cluster.placement.update`).
+
+- **Prices** are per CPU core hour, memory GiB hour and storage GiB month, in the company currency. A cloud cluster gets its on-demand or committed prices; an on-premises cluster gets your internal chargeback rate. A cluster without its own prices uses the company's estimate rates (**Spend > Estimate rates**).
+- **Traits** are lower-case labels for what the cluster offers or is approved for: `region-eu`, `gpu`, `pci`, `internet-facing`. They mean whatever your company agrees they mean.
+- `POST /api/v1/placement/check` without `cluster` now answers with each cluster's `monthlyCost` for the environment (requests around the clock plus storage), its `traits` and any `missingTraits`, ordered cheapest first among clusters with room, and `recommended`: the cheapest cluster with room and every required trait. With `cluster`, it also names a `cheaper` cluster with room when one costs at least 10% less.
+- Apps declare what they need in launchpad.yaml:
+
+  ```yaml
+  placement:
+    requires: [region-eu]
+  ```
+
+  Placement checks with the spec skip clusters without those traits, and a deploy to such a cluster is refused with `409 cluster_traits_missing`.
+- On the project page, each environment's cluster list shows the monthly price on every cluster and names the cheapest one with room. Agents use `check_placement` and then `place_environment`.
+
+The estimate is for comparing clusters, not a bill: it prices requests, not use, and leaves out network and load balancer charges. OpenCost (see [costs.md](costs.md)) reports what each environment actually cost.
+
 ## Alerts
 
 The API evaluates alerts every `LAUNCHPAD_ALERT_EVALUATE_SECONDS` (default 60; one replica at a time). Each alert has warning and critical levels and a "for" duration; it is **pending** until the value stays past the level for that long, then **firing**, and **resolved** once it is 5 points clear for 10 minutes. Anyone with `alert.respond` can **acknowledge** an alert (notifications stop until it escalates) or **silence** it for up to 30 days with a reason.

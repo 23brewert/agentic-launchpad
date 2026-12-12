@@ -261,6 +261,10 @@ export interface Cluster {
   fleetMode?: FleetMode;
   /** OpenCost API base URL the cost collector reads. */
   opencostUrl?: string | null;
+  /** This cluster's own prices for estimates and placement; null uses the company's estimate rates. */
+  costRates?: CostRatesInput | null;
+  /** What the cluster offers for placement rules, such as region-eu or gpu. */
+  traits?: string[] | null;
   /** More than five minutes since the last report. */
   agentSilent?: boolean;
   /** Latest capacity totals and storage classes, when the server collects capacity. */
@@ -813,7 +817,15 @@ export interface ProjectSpend extends SpendHeader {
   atRisk: boolean;
 }
 
+export interface CostRatesInput {
+  cpuCoreHour: number;
+  memoryGiBHour: number;
+  storageGiBMonth: number;
+}
+
 export const costApi = {
+  setClusterPlacement: (cluster: string, input: { costRates: CostRatesInput | null; traits: string[] | null }) =>
+    request<{ cluster: Cluster }>(`/api/v1/clusters/${encodeURIComponent(cluster)}/placement`, { method: "PUT", body: JSON.stringify(input) }),
   summary: (month?: string) => request<SpendSummary>(`/api/v1/costs/summary${month ? `?month=${month}` : ""}`),
   project: (projectId: string, month?: string) =>
     request<ProjectSpend>(`/api/v1/projects/${projectId}/costs${month ? `?month=${month}` : ""}`),

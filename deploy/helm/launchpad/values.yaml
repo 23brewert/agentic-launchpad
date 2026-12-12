@@ -65,6 +65,17 @@ secrets:
   sourceToken:
     name: ""
     key: token
+  # GitLab token for the source repository check: read_api, Reporter or higher
+  # on the source projects (sourceCheck.gitlabUrl). Mounted as a file.
+  sourceGitlabToken:
+    name: ""
+    key: token
+  # Bitbucket token for the source repository check: a Cloud access token or
+  # API token (with sourceCheck.bitbucketUsername), or a Data Center HTTP access
+  # token with repository read. Mounted as a file.
+  sourceBitbucketToken:
+    name: ""
+    key: token
   # Incoming webhook URL (Slack, Teams or similar) for auto-teardown warnings. Optional.
   notifyWebhook:
     name: ""
@@ -160,6 +171,13 @@ sourceCheck:
   # App, secrets.sourceToken is used; without either, only public repositories
   # can be read.
   githubAppInstallationId: ""
+  # GitLab to check: gitlab.com, or a self-managed URL with its relative path.
+  gitlabUrl: ""
+  # Bitbucket to check: bitbucket.org (Cloud), or a Data Center base URL.
+  bitbucketUrl: ""
+  # Bitbucket Cloud only: the account an API token or app password belongs to.
+  # Leave empty for access tokens and for Data Center.
+  bitbucketUsername: ""
 
 # Allowed catalog images, by kind and version (see docs/integrations.md). Rendered
 # as JSON. Platform admins can add or replace entries on Admin > Images and mirrors.

@@ -354,6 +354,13 @@ export const roleBindings = pgTable(
  */
 export const clusterFleetMode = pgEnum("cluster_fleet_mode", ["central", "standalone"]);
 
+/** Per-cluster prices, in the company currency: the same shape as the company's estimate rates. */
+export interface ClusterCostRates {
+  cpuCoreHour: number;
+  memoryGiBHour: number;
+  storageGiBMonth: number;
+}
+
 export const clusters = pgTable("clusters", {
   /** Unique name in Launchpad, for example rke2-dev. Environments refer to it. */
   name: text("name").primaryKey(),
@@ -379,6 +386,10 @@ export const clusters = pgTable("clusters", {
   loadBalancers: boolean("load_balancers").notNull().default(false),
   /** HTTPS for environment ingresses on this cluster. Null: the install default (LAUNCHPAD_TLS_CLUSTER_ISSUER). */
   tls: jsonb("tls").$type<ClusterTlsSettings>(),
+  /** Prices on this cluster for estimates and cost-aware placement. Null: the company's estimate rates. */
+  costRates: jsonb("cost_rates").$type<ClusterCostRates>(),
+  /** What the cluster offers for placement rules, such as region-eu, gpu or pci. Null: none. */
+  traits: jsonb("traits").$type<string[]>(),
   createdBy: text("created_by").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });

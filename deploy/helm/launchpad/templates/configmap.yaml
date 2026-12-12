@@ -73,6 +73,15 @@ data:
   {{- with .Values.sourceCheck.apiUrl }}
   LAUNCHPAD_SOURCE_GITHUB_API_URL: {{ . | quote }}
   {{- end }}
+  {{- with .Values.sourceCheck.gitlabUrl }}
+  LAUNCHPAD_SOURCE_GITLAB_URL: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.sourceCheck.bitbucketUrl }}
+  LAUNCHPAD_SOURCE_BITBUCKET_URL: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.sourceCheck.bitbucketUsername }}
+  LAUNCHPAD_SOURCE_BITBUCKET_USERNAME: {{ . | quote }}
+  {{- end }}
   {{- with .Values.sourceCheck.githubAppInstallationId }}
   LAUNCHPAD_SOURCE_GITHUB_APP_INSTALLATION_ID: {{ if kindIs "string" . }}{{ . | quote }}{{ else }}{{ . | int64 | toString | quote }}{{ end }}
   {{- end }}

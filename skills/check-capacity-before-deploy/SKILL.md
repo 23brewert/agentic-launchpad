@@ -16,6 +16,10 @@ Each result is one of:
 - **warn**: it fits, but the cluster will be busy (above the warning level, no room to lose a node, or no recent data from its agent). Deploy, and tell the user what the warning said.
 - **refuse**: it does not fit. Read the `shortfalls` (for example "needs 4 CPU, 1.2 free in pool workers") and the `alternatives`.
 
+Without `cluster`, the answer also has `recommended`: the cheapest cluster with room and every trait the app's `placement.requires` asks for. Each cluster shows `monthlyCost` (requests at that cluster's prices), `traits` and `missingTraits`. To place a new environment, tell the user the recommended cluster and its monthly cost, then call `place_environment` with it unless they pick another. With `cluster`, `cheaper` names a cluster with room that costs noticeably less: mention it, but never move an environment that already runs without the user's yes, since its data does not move with it.
+
+If the app must stay in a region or on approved hardware, add `placement.requires` (for example `[region-eu]`) to launchpad.yaml rather than choosing by name. A deploy to a cluster without those traits is refused with `cluster_traits_missing`.
+
 ## 2. When it is refused
 
 Do not try to get around a refusal: do not shrink requests below what the app needs, split services across environments, or retry in a loop. Instead:

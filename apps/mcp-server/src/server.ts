@@ -36,6 +36,8 @@ Typical flow:
 7. Before deploying to a new environment or scaling up, call get_budget_status. If a budget is over or at risk,
    tell the user and let them decide. Also call check_placement with the spec: if the cluster is too full, tell
    the user and offer the alternatives. Never work around a refusal; see the "check-capacity-before-deploy" skill.
+   An environment that is not placed yet goes on check_placement's recommended cluster (cheapest with room and the
+   traits in placement.requires) through place_environment, unless the user picks another.
 8. Environments can be hibernated by auto-teardown when idle or when a project's renewal lapses. get_lifecycle
    says why; ask the user before renew_project, and use wake_environment or deploy to bring one back.
 9. Never write credentials (passwords, tokens, API keys) into code, Dockerfiles, launchpad.yaml env or chat.
@@ -394,8 +396,9 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
       description:
         "Checks again that Launchpad can read the project's source repository (metadata only, never code) and returns the " +
         "result: accessible, not_found, changed (a different repository now sits at the URL), unsupported_host or error, with " +
-        "its visibility. get_project shows the last result as repoAccess. When it is not_found for a private repository, ask an " +
-        "admin to install Launchpad's GitHub App on it or grant its source check token access, then check again. Only a person " +
+        "its visibility. GitHub, GitLab and Bitbucket are checked. get_project shows the last result as repoAccess. When it is " +
+        "not_found for a private repository, ask an admin to install Launchpad's GitHub App on it or grant its GitHub, GitLab or " +
+        "Bitbucket source check token read access, then check again. Only a person " +
         "can change the repository URL, in the portal.",
       inputSchema: { projectId: UUID.describe("Project id from list_projects") },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
@@ -943,19 +946,46 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
     {
       title: "Check placement",
       description:
-        "Would this environment fit? Without cluster, ranks every cluster (fits, warn, refuse). With cluster, checks that " +
-        "one and lists alternatives when it is refused. Pass launchpad.yaml as spec to size it from the rendered requests, " +
-        "otherwise the tier's quota is used. Run it before deploy. A refusal can only be overridden by a person in the " +
-        "portal; never try to work around it, tell the user and suggest the alternatives.",
+        "Would this environment fit, and where is it cheapest? Without cluster, ranks every cluster: those with every " +
+        "required trait and room first, cheapest first, with monthlyCost at each cluster's prices, traits, missingTraits " +
+        "and recommended (the cheapest cluster with room and the traits). With cluster, checks that one, lists " +
+        "alternatives when it is refused, and names a cheaper cluster with room. Pass launchpad.yaml as spec to size it " +
+        "from the rendered requests and apply its placement.requires; otherwise the tier's quota is used. Run it before " +
+        "place_environment and deploy. A refusal can only be overridden by a person in the portal; never try to work " +
+        "around it, tell the user and suggest the alternatives.",
       inputSchema: {
         projectId: PROJECT,
         tier: TIER,
         cluster: z.string().min(1).max(63).optional().describe("Cluster name; omit to rank all clusters"),
         spec: z.string().max(262_144).optional().describe("The full contents of launchpad.yaml"),
+        requires: z.array(z.string().min(1).max(63)).max(10).optional().describe("Cluster traits the environment needs, such as region-eu or gpu"),
       },
       annotations: { readOnlyHint: true },
     },
     async (input) => fromApi(await api.post("/api/v1/placement/check", input)),
+  );
+
+  server.registerTool(
+    "place_environment",
+    {
+      title: "Place an environment on a cluster",
+      description:
+        "Puts one environment of a project on a cluster, so it can deploy there. Call check_placement first and use its " +
+        "recommended cluster unless the user chose another. Needs project.update on the project. When the cluster is too " +
+        "full the answer is a refusal with alternatives: pick one of them, or tell the user, since only a person can " +
+        "override capacity in the portal. Moving an environment that already runs does not move its data: tell the user " +
+        "before moving one that has dependencies.",
+      inputSchema: {
+        projectId: PROJECT,
+        tier: TIER,
+        cluster: z.string().min(1).max(63).describe("Cluster name, from check_placement"),
+      },
+      annotations: { destructiveHint: false, idempotentHint: true },
+    },
+    async ({ projectId, tier, cluster }) => {
+      const res = await api.put(`/api/v1/projects/${projectId}/environments/${encodeURIComponent(tier)}/cluster`, { cluster });
+      return fromApi(res, () => ({ placed: true, environment: tier, cluster }));
+    },
   );
 
   server.registerTool(

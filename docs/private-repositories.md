@@ -105,12 +105,14 @@ it was, so a repository deleted and re-created under the same name (a known
 supply chain attack) is noticed.
 
 When a project is created, or a person changes its repository, Launchpad calls
-the GitHub REST API for the repository's metadata (never its code) and records:
+the forge's REST API for the repository's metadata (never its code) and records.
+It checks GitHub (github.com or GitHub Enterprise Server), GitLab (gitlab.com or
+self-managed) and Bitbucket (Cloud or Data Center):
 
 | Field | Meaning |
 | --- | --- |
 | `status` | `accessible`, `not_found` (missing, or Launchpad cannot read it), `changed` (a different repository now sits at the URL), `unsupported_host`, or `error` |
-| `repoId`, `fullName` | GitHub's id and owner/name |
+| `repoId`, `fullName` | The forge's id (GitHub and GitLab numeric ids, Bitbucket Cloud's UUID, Bitbucket Data Center's id) and its path, such as `owner/name`, `group/subgroup/name` or `PROJECT/slug` |
 | `visibility` | `public`, `private` or `internal` |
 | `via` | `app`, `token` or `anonymous` |
 
@@ -128,10 +130,10 @@ Chart value `sourceCheck.mode` (env `LAUNCHPAD_SOURCE_CHECK`):
 | `warn` (default) | Checked and recorded, never refused | Not refused |
 | `require` | Refused with `repo_not_accessible` when the repository is `not_found` or `changed`, or the check failed | Refused with `repo_not_accessible` while the last check is `not_found` or `changed` |
 
-Repositories on other hosts (GitLab, Bitbucket) are recorded as
-`unsupported_host` and never refused. Air-gapped installs with no route to
-GitHub should set `off`; otherwise each project create waits up to ten seconds
-for the check to time out.
+Repositories on other hosts are recorded as `unsupported_host` and never
+refused. Air-gapped installs with no route to their forge should set `off`, or
+point the forge's URL at the internal instance; otherwise each project create
+waits up to ten seconds for the check to time out.
 
 ### Credentials
 
@@ -147,6 +149,27 @@ Best first:
    `LAUNCHPAD_SOURCE_GITHUB_TOKEN_FILE` or `LAUNCHPAD_SOURCE_GITHUB_TOKEN`).
 3. **Nothing**: only public repositories are visible. A private repository is
    recorded as `not_found`, so `require` mode refuses it.
+
+### GitLab and Bitbucket
+
+| Forge | Chart values | Env | Token |
+| --- | --- | --- | --- |
+| GitLab | `sourceCheck.gitlabUrl` (default `https://gitlab.com`; a self-managed URL with its relative path, if any), `secrets.sourceGitlabToken` | `LAUNCHPAD_SOURCE_GITLAB_URL`, `LAUNCHPAD_SOURCE_GITLAB_TOKEN_FILE` | A group or project access token, or a bot user's personal access token, with `read_api` and at least Reporter on the projects |
+| Bitbucket Cloud | `sourceCheck.bitbucketUrl` (default `https://bitbucket.org`), `sourceCheck.bitbucketUsername`, `secrets.sourceBitbucketToken` | `LAUNCHPAD_SOURCE_BITBUCKET_URL`, `LAUNCHPAD_SOURCE_BITBUCKET_USERNAME`, `LAUNCHPAD_SOURCE_BITBUCKET_TOKEN_FILE` | A workspace or repository access token with read on repositories (leave the username empty), or an API token with `read:repository:bitbucket` plus the account's username |
+| Bitbucket Data Center | `sourceCheck.bitbucketUrl` set to the server's base URL, `secrets.sourceBitbucketToken` | as above | An HTTP access token with Project read or Repository read |
+
+Without a token each forge is checked anonymously, so only public
+repositories are seen. The check reads one metadata endpoint per repository:
+GitLab `GET /api/v4/projects/:path`, Bitbucket Cloud
+`GET /2.0/repositories/:workspace/:slug`, Bitbucket Data Center
+`GET /rest/api/1.0/projects/:key/repos/:slug`. Bitbucket Data Center
+repository URLs may be the browse URL (`/projects/KEY/repos/slug`), the clone
+URL (`/scm/key/slug.git`) or an SSH remote.
+
+The `built-from-project-repo` gate compares the image's provenance with the
+project's repository URL on every forge. Build provenance for GitLab and
+Bitbucket comes from your CI (for example GitLab's SLSA provenance or a
+`cosign attest` step); the GitOps writer stays GitHub-only.
 
 GitHub Enterprise Server: set `sourceCheck.apiUrl`, or it uses `gitops.apiUrl`.
 
