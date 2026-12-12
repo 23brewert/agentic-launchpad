@@ -38,6 +38,8 @@ export interface AuthOptions {
   sessionHours: number;
   /** Sign a browser session out after this many minutes without a request. 0 turns it off. Default 60. */
   sessionIdleMinutes?: number;
+  /** Refuse OIDC sign-in to people the IdP has not provisioned over SCIM. */
+  scimRequired?: boolean;
   /** Paths under /api that stay public (exact match). */
   publicPaths: string[];
   /** Paths under /api that skip session auth because the route checks its own credential. */
@@ -104,7 +106,7 @@ export async function registerAuth(app: FastifyInstance, options: AuthOptions): 
       userId: found.user.id,
       email: found.user.email,
       name: found.user.name,
-      groups: found.user.groups,
+      groups: [...new Set([...found.user.groups, ...found.user.scimGroups])],
       source: found.user.source,
       via: "agent",
       clientId: found.grant.clientId,
@@ -143,7 +145,7 @@ export async function registerAuth(app: FastifyInstance, options: AuthOptions): 
       userId: found.user.id,
       email: found.user.email,
       name: found.user.name,
-      groups: found.user.groups,
+      groups: [...new Set([...found.user.groups, ...found.user.scimGroups])],
       source: found.user.source,
       via: "session",
     };
@@ -181,6 +183,10 @@ export async function registerAuth(app: FastifyInstance, options: AuthOptions): 
       }
       const user = await authRepo.upsertOidcUser(identity);
       if (user.disabled) return reply.code(403).send({ error: "disabled" });
+      if (options.scimRequired && !user.scimManaged) {
+        await authRepo.auditAuth({ actor: user.email, action: "login.oidc", decision: "deny" });
+        return reply.code(403).send({ error: "not_provisioned", message: "Your account has not been provisioned to Launchpad. Ask your identity team to assign you the Launchpad application." });
+      }
       await startSession(reply, user.id, true);
       await authRepo.auditAuth({ actor: user.email, action: "login.oidc", decision: "allow" });
       return reply.redirect(new URL(transaction.returnTo, options.appUrl).href);

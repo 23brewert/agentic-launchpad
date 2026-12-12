@@ -44,6 +44,7 @@ export function BudgetDialog(props: { target: BudgetTarget; budget: Budget | nul
   const { target, budget } = props;
   const [amount, setAmount] = useState(budget ? String(budget.amount) : "");
   const [thresholds, setThresholds] = useState((budget?.thresholds ?? [80, 100]).join(", "));
+  const [hardCap, setHardCap] = useState(budget?.hardCap ?? false);
   const [removing, setRemoving] = useState(false);
   const parsedThresholds = parseThresholds(thresholds);
   return (
@@ -55,8 +56,8 @@ export function BudgetDialog(props: { target: BudgetTarget; budget: Budget | nul
       onSubmit={async () => {
         const value = Number(amount);
         if (!parsedThresholds) throw new ApiError(400, "invalid_request", "use whole percentages from 1 to 1000, separated by commas");
-        if (budget) await costApi.updateBudget(budget.id, { amount: value, thresholds: parsedThresholds });
-        else await costApi.createBudget({ scopeType: target.scopeType, scopeId: target.scopeId, amount: value, thresholds: parsedThresholds });
+        if (budget) await costApi.updateBudget(budget.id, { amount: value, thresholds: parsedThresholds, hardCap });
+        else await costApi.createBudget({ scopeType: target.scopeType, scopeId: target.scopeId, amount: value, thresholds: parsedThresholds, hardCap });
         props.onDone();
       }}
     >
@@ -72,6 +73,13 @@ export function BudgetDialog(props: { target: BudgetTarget; budget: Budget | nul
           onChange={(e) => setThresholds(e.target.value)}
         />
       </Field>
+      <label className="check">
+        <input type="checkbox" checked={hardCap} onChange={(e) => setHardCap(e.target.checked)} />
+        Hard cap: refuse deploys that would take the month over this amount
+      </label>
+      <p className="field-hint">
+        Each deploy is estimated from its resource requests. Deploys that cost the same or less always go ahead, and a person who manages this budget can go over it with a reason.
+      </p>
       {budget && (
         <p className="hint">
           <button

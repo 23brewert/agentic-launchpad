@@ -56,6 +56,16 @@ export function createCostRepository(db: Database) {
   }
 
   return {
+    /** Audits a deploy refused by, or let past, a hard-capped budget. */
+    async recordBudgetDecision(actor: Actor, action: "budget.cap_refused" | "budget.cap_override", budgetId: string, detail: Record<string, unknown>): Promise<void> {
+      await db.insert(auditEvents).values({ actorType: actor.type, actor: actor.id, action, resourceType: "budget", resourceId: budgetId, decision: action === "budget.cap_refused" ? "deny" : "allow", detail });
+    },
+
+    /** The estimate of what an environment's last deploy asked for, used to tell increases apart. */
+    async setEnvironmentEstimate(environmentId: string, monthly: number): Promise<void> {
+      await db.update(environments).set({ estimatedMonthlyCost: monthly }).where(eq(environments.id, environmentId));
+    },
+
     /** Clusters with an OpenCost URL, which the collector queries. */
     async clustersWithOpencost(): Promise<{ name: string; opencostUrl: string }[]> {
       const rows = await db
@@ -217,7 +227,7 @@ export function createCostRepository(db: Database) {
 
     async createBudget(
       actor: Actor,
-      input: BudgetTarget & { amount: number; currency: string; thresholds: number[] },
+      input: BudgetTarget & { amount: number; currency: string; thresholds: number[]; hardCap?: boolean },
     ): Promise<BudgetRow> {
       const target = targetColumns(input);
       const exists =
@@ -237,6 +247,7 @@ export function createCostRepository(db: Database) {
               amount: input.amount,
               currency: input.currency,
               thresholds: input.thresholds,
+              hardCap: input.hardCap ?? false,
               createdBy: actor.id,
               updatedBy: actor.id,
             })
@@ -247,6 +258,7 @@ export function createCostRepository(db: Database) {
             amount: input.amount,
             currency: input.currency,
             thresholds: input.thresholds,
+            hardCap: input.hardCap ?? false,
           });
           return row!;
         });
@@ -256,13 +268,14 @@ export function createCostRepository(db: Database) {
       }
     },
 
-    async updateBudget(actor: Actor, id: string, input: { amount?: number | undefined; thresholds?: number[] | undefined }): Promise<BudgetRow> {
+    async updateBudget(actor: Actor, id: string, input: { amount?: number | undefined; thresholds?: number[] | undefined; hardCap?: boolean | undefined }): Promise<BudgetRow> {
       return db.transaction(async (tx) => {
         const [row] = await tx
           .update(budgets)
           .set({
             ...(input.amount !== undefined ? { amount: input.amount } : {}),
             ...(input.thresholds !== undefined ? { thresholds: input.thresholds } : {}),
+            ...(input.hardCap !== undefined ? { hardCap: input.hardCap } : {}),
             updatedBy: actor.id,
             updatedAt: new Date(),
           })

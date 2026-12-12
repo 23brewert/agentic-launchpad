@@ -192,6 +192,52 @@ export type SecretRef = z.infer<typeof SecretRef>;
 /** Env var names that look like credentials, which must come from secrets rather than plain env. */
 const CREDENTIAL_NAME = /(^|_)(PASSWORD|PASSWD|PASSPHRASE|SECRET|SECRET_KEY|TOKEN|API_KEY|APIKEY|PRIVATE_KEY|ACCESS_KEY|CLIENT_SECRET|CREDENTIALS?)$/i;
 
+const Hostname = z
+  .string()
+  .toLowerCase()
+  .max(253)
+  .regex(/^(\*\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/, { message: "use a hostname such as api.stripe.com, or *.example.com for its subdomains" });
+
+export const EgressRule = z
+  .object({
+    cidr: z
+      .string()
+      .regex(/^[0-9a-fA-F:.]+\/[0-9]{1,3}$/, { message: "use CIDR notation such as 203.0.113.0/24" })
+      .optional()
+      .meta({ description: "External network the app calls. Give cidr or host, not both.", allowed: "IPv4 or IPv6 CIDR", examples: ["203.0.113.0/24"] }),
+    host: Hostname.optional().meta({
+      description:
+        "External hostname the app calls, or *.domain for its subdomains. Needs Cilium on the cluster (rendered as a CiliumNetworkPolicy); deploys to other clusters are refused. Give cidr or host, not both.",
+      allowed: "a hostname, or *. followed by a domain",
+      examples: ["api.stripe.com", "*.s3.amazonaws.com"],
+    }),
+    ports: z.array(Port).min(1).meta({ description: "TCP ports on that network or host.", examples: [[443]] }),
+  })
+  .strict()
+  .refine((r) => (r.cidr === undefined) !== (r.host === undefined), { message: "give either cidr or host" })
+  .meta({ description: "An external network or hostname the app may call." });
+export type EgressRule = z.infer<typeof EgressRule>;
+
+/** Per-service network rules, on top of the app-wide ones. */
+export const ServiceNetwork = z
+  .object({
+    from: z
+      .array(Name)
+      .optional()
+      .meta({
+        description:
+          "Services in this app that may call this one. Leave it out to accept every service in the app; [] accepts none. The ingress controller (for a service with ingress), monitoring and catalog operators are still let in.",
+        examples: [["web"], []],
+      }),
+    egress: z
+      .array(EgressRule)
+      .default([])
+      .meta({ description: "External networks or hosts only this service may call, on top of the app-wide egress." }),
+  })
+  .strict()
+  .meta({ description: "Network rules for one service: who may call it and what else it may call." });
+export type ServiceNetwork = z.infer<typeof ServiceNetwork>;
+
 export const Service = z
   .object({
     name: Name.meta({
@@ -274,6 +320,7 @@ export const Service = z
     trustCA: z.boolean().default(false).meta({
       description: "Also trust the org's private CA: mounts it at /etc/launchpad/ca and sets NODE_EXTRA_CA_CERTS and SSL_CERT_DIR.",
     }),
+    network: ServiceNetwork.optional(),
   })
   .strict()
   .meta({ description: "A container the app runs." });
@@ -311,16 +358,7 @@ export const Dependency = z
   .meta({ description: "A managed service from the catalog, run by an operator in the environment's namespace." });
 export type Dependency = z.infer<typeof Dependency>;
 
-export const EgressRule = z
-  .object({
-    cidr: z
-      .string()
-      .regex(/^[0-9a-fA-F:.]+\/[0-9]{1,3}$/, { message: "use CIDR notation such as 203.0.113.0/24" })
-      .meta({ description: "External network the app calls.", allowed: "IPv4 or IPv6 CIDR", examples: ["203.0.113.0/24"] }),
-    ports: z.array(Port).min(1).meta({ description: "TCP ports on that network.", examples: [[443]] }),
-  })
-  .strict()
-  .meta({ description: "An external network the app may call." });
+
 
 export const LaunchpadSpec = z
   .object({
@@ -377,6 +415,16 @@ export const LaunchpadSpec = z
       if (secret.properties && new Set(secret.properties).size !== secret.properties.length) {
         ctx.addIssue({ code: "custom", path: ["secrets", i, "properties"], message: "properties are listed twice" });
       }
+    });
+    const serviceNames = new Set(spec.services.map((s) => s.name));
+    spec.services.forEach((svc, i) => {
+      (svc.network?.from ?? []).forEach((name, j) => {
+        if (!serviceNames.has(name)) {
+          ctx.addIssue({ code: "custom", path: ["services", i, "network", "from", j], message: `"${name}" is not a service in this app` });
+        } else if (name === svc.name) {
+          ctx.addIssue({ code: "custom", path: ["services", i, "network", "from", j], message: "a service can always reach itself; leave its own name out" });
+        }
+      });
     });
     spec.services.forEach((svc, i) => {
       for (const [envName, use] of Object.entries(svc.secretEnv)) {
@@ -526,6 +574,8 @@ const FIELDS: Record<string, readonly string[]> = {
   "services.resources": Object.keys(Resources.shape),
   dependencies: Object.keys(Dependency.shape),
   egress: Object.keys(EgressRule.shape),
+  "services.network": Object.keys(ServiceNetwork.shape),
+  "services.network.egress": Object.keys(EgressRule.shape),
   secrets: Object.keys(SecretRef.shape),
   inputs: Object.keys(InputRef.shape),
 };

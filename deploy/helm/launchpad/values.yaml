@@ -107,6 +107,9 @@ auth:
   adminEmail: ""
   # IdP group whose members become platform admins.
   adminGroup: ""
+  # Refuse OIDC sign-in for people the IdP has not provisioned over SCIM.
+  # Turn on only after SCIM provisioning runs. See docs/scim.md.
+  scimRequired: false
   # Allow agents to identify with a Client ID Metadata Document URL.
   oauthMetadataDocuments: true
 
@@ -318,6 +321,57 @@ worker:
   resources:
     requests: { cpu: 250m, memory: 1Gi }
     limits: { cpu: "2", memory: 4Gi }
+
+# Scheduled backups of Launchpad's own PostgreSQL database (pg_dump), kept on
+# a volume and optionally copied to an S3-compatible bucket. Restore with
+# deploy/helm/restore-launchpad-db.sh. See docs/backup-restore.md. If the
+# database runs on CloudNativePG, its own backups (Barman to object storage)
+# give point-in-time recovery; use those instead or as well.
+backup:
+  enabled: false
+  # Cron schedule, in timeZone (empty: the cluster's, usually UTC).
+  schedule: "15 2 * * *"
+  timeZone: ""
+  # Dumps older than this are deleted from the volume (not from the bucket:
+  # use a bucket lifecycle rule there).
+  retentionDays: 14
+  # Stop a backup that runs longer than this.
+  activeDeadlineSeconds: 3600
+  # pg_dump must be the same major version as the server, or newer.
+  image:
+    repository: docker.io/library/postgres
+    tag: 18-alpine
+  # UID of the postgres user in that image.
+  runAsUser: 70
+  persistence:
+    # A PersistentVolumeClaim for the dumps, kept when the release is uninstalled.
+    # Disabled, dumps live only until the job ends, so set s3.
+    enabled: true
+    # Use this claim instead of creating one.
+    existingClaim: ""
+    # Storage class for the created claim. Empty uses the cluster default.
+    storageClassName: ""
+    # Size of the created claim. Room for retentionDays dumps.
+    size: 20Gi
+  s3:
+    # Copy each dump to this bucket. Empty keeps dumps on the volume only.
+    bucket: ""
+    # S3 API endpoint, for example https://minio.example.internal or https://s3.amazonaws.com.
+    endpoint: ""
+    # Key prefix inside the bucket.
+    prefix: launchpad/
+    # Region for the S3 API. MinIO accepts any.
+    region: us-east-1
+    # Secret in the release namespace with keys accessKey and secretKey.
+    secretName: ""
+    # Uploads with the AWS CLI, which speaks to any S3-compatible endpoint.
+    image:
+      repository: public.ecr.aws/aws-cli/aws-cli
+      tag: 2.43.7
+  # Requests and limits for the dump and upload containers.
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: "1", memory: 1Gi }
 
 # The MCP server agents connect to.
 mcp:

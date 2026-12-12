@@ -39,13 +39,13 @@ Scopes inherit downward: global covers everything, a company covers its departme
 | `waiver.manage` | Waiver approve, reject, revoke (never your own request) | The project |
 | `threshold.manage` | `PUT` thresholds on the company, a team or a project; `PUT`, `DELETE` upgrade policy overrides on a team (`/api/v1/org-units/:id/upgrade-policy`) or a project (`/api/v1/projects/:id/upgrade-policy`) | That org unit or project |
 | `base_image.manage` | `POST`, `PUT`, `DELETE /api/v1/admin/base-images` | Global |
-| `role_binding.manage` | `GET`, `POST`, `DELETE /api/v1/role-bindings` | The binding's scope (listing needs global) |
+| `role_binding.manage` | `GET`, `POST`, `DELETE /api/v1/role-bindings`; at global scope also `GET`, `POST`, `DELETE /api/v1/admin/scim-tokens` (see [scim.md](scim.md)) | The binding's scope (listing needs global) |
 | `cluster.read` | `GET /api/v1/clusters`, `GET /api/v1/clusters/:name/fleet`, `GET /api/v1/clusters/:name/capacity`, `.../capacity/history`, `.../components`, `GET /api/v1/admin/capacity-policy`, company and cluster alert threshold reads, every alert (others see only their projects' alerts), full detail in `GET /api/v1/clusters/headroom` and `POST /api/v1/placement/check` | Global |
 | `alert.manage` | `PUT`, `DELETE` alert thresholds on the company, a cluster, an org unit or a project; notification channels and alert routes | Global for the company and clusters; otherwise that org unit or project |
 | `alert.respond` | `POST /api/v1/alerts/:id/ack`, `POST`, `DELETE /api/v1/alert-silences` | The alert's project, or global for cluster alerts |
 | `cluster.manage` | `POST /api/v1/clusters`, `PUT /api/v1/clusters/:name/fleet`, `PUT /api/v1/admin/capacity-policy`, overriding a capacity refusal, `POST /api/v1/clusters/:name/token`, `PUT /api/v1/clusters/:name/opencost`, `POST /api/v1/costs/collect` | Global (platform admins only) |
 | `cost.read` | `GET /api/v1/projects/:id/costs`; filters `GET /api/v1/costs/summary` and `GET /api/v1/budgets` to org units bound at or below the caller's binding, plus readable projects | The project, or the org unit |
-| `budget.manage` | `POST /api/v1/budgets`, `PATCH`, `DELETE /api/v1/budgets/:id` | The org unit, the cost center's owning unit, or the project |
+| `budget.manage` | `POST /api/v1/budgets`, `PATCH`, `DELETE /api/v1/budgets/:id`; deploying over a hard-capped budget with a reason (needed on every breached budget); `PUT /api/v1/admin/cost-rates` on the company (see [costs.md](costs.md)) | The org unit, the cost center's owning unit, or the project |
 | `secret_store.manage` | `POST /api/v1/secret-stores`, `PUT`, `DELETE /api/v1/secret-stores/:id`; the same for `/api/v1/registry-credentials` (see [private-repositories.md](private-repositories.md)); filters both lists to what the caller can manage | The store's or credential's scope: global, the org unit or the project |
 | `project.repository` | `PUT /api/v1/projects/:id/repository`: change the project's source repository, which decides which builds pass the provenance gate | The project |
 | `audit.read` | `GET /api/v1/audit`, `GET /api/v1/audit/export`, `GET /api/v1/audit/verify` | The company |
@@ -62,8 +62,8 @@ the role: `promotion.approve`, `waiver.manage`, `role_binding.manage`,
 `agent.manage`, `threshold.manage`, `alert.manage`, `budget.manage`,
 `secret_store.manage`, `base_image.manage`, `cluster.manage`, `context.manage` and
 `project.repository`. So are
-approving an agent's request, setting environment inputs and overriding a
-capacity refusal. The agent gets `403 human_only` with a message to pass to the
+approving an agent's request, setting environment inputs, overriding a
+capacity refusal and deploying over a budget hard cap. The agent gets `403 human_only` with a message to pass to the
 user, and the refusal is audited. See [agents.md](agents.md).
 
 Listing org units, cost centers and the base image allowlist is open to any signed-in user, so pickers can show the org tree and builds can pick an approved base. `GET /api/v1/me/bindings` returns the caller's own bindings (direct and through groups), so the portal shows only what they can use. `GET /api/v1/admin/upgrade-policy` and `GET /api/v1/admin/registry-mirrors` are also open to any signed-in user, so agents and build templates can follow them.

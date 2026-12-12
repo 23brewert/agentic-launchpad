@@ -38,7 +38,7 @@ export default defineConfig({
         },
         {
           label: "Operate",
-          items: [page("capacity"), page("runtime"), page("costs"), page("teardown"), page("rbac"), page("agents"), page("audit"), page("troubleshooting"), page("cilium-migration")],
+          items: [page("capacity"), page("runtime"), page("costs"), page("teardown"), page("rbac"), page("scim"), page("agents"), page("audit"), page("backup-restore"), page("troubleshooting"), page("cilium-migration")],
         },
         {
           label: "Project",

@@ -26,6 +26,9 @@ gitops:
 sourceCheck:
   mode: require
   githubAppInstallationId: 11223344
+backup:
+  enabled: true
+  s3: { bucket: launchpad-backups, endpoint: https://minio.example.internal, secretName: launchpad-backup-s3 }
 worker:
   registryAuth: { secretName: launchpad-registry-read }
 catalogImages:

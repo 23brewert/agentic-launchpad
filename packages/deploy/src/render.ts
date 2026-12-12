@@ -10,7 +10,7 @@ import {
   type RenderContext,
 } from "./context.js";
 import { LABELS, commonLabels, envPrefix, namespaceName } from "./labels.js";
-import { forTier, type LaunchpadSpec, type Service } from "./spec.js";
+import { type EgressRule, forTier, type LaunchpadSpec, type Service } from "./spec.js";
 import { credentialsFor, registryPullSecretName, secretEnvVars, secretObjects } from "./secrets.js";
 
 /**
@@ -169,14 +169,42 @@ function networkPolicies(spec: LaunchpadSpec, ctx: RenderContext, ns: string): K
   const nsSelector = (name: string) => ({
     namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": name } },
   });
+  const restricted = spec.services.filter((s) => s.network?.from !== undefined);
   const policies = [
     np("default-deny", { podSelector: {}, policyTypes: ["Ingress", "Egress"] }),
-    np("allow-same-namespace", {
-      podSelector: {},
-      policyTypes: ["Ingress", "Egress"],
-      ingress: [{ from: [{ podSelector: {} }] }],
-      egress: [{ to: [{ podSelector: {} }] }],
-    }),
+    // Services that list who may call them (network.from) are left out of
+    // the open in-namespace ingress rule and get their own below. Apps
+    // without such rules keep the single policy they always had.
+    ...(restricted.length
+      ? [
+          np("allow-same-namespace", {
+            podSelector: { matchExpressions: [{ key: LABELS.service, operator: "NotIn", values: restricted.map((s) => s.name) }] },
+            policyTypes: ["Ingress"],
+            ingress: [{ from: [{ podSelector: {} }] }],
+          }),
+          np("allow-same-namespace-egress", {
+            podSelector: {},
+            policyTypes: ["Egress"],
+            egress: [{ to: [{ podSelector: {} }] }],
+          }),
+        ]
+      : [
+          np("allow-same-namespace", {
+            podSelector: {},
+            policyTypes: ["Ingress", "Egress"],
+            ingress: [{ from: [{ podSelector: {} }] }],
+            egress: [{ to: [{ podSelector: {} }] }],
+          }),
+        ]),
+    ...restricted.map((svc) =>
+      np(`allow-to-${svc.name}`, {
+        podSelector: { matchLabels: { [LABELS.service]: svc.name } },
+        policyTypes: ["Ingress"],
+        ingress: svc.network!.from!.length
+          ? [{ from: [{ podSelector: { matchExpressions: [{ key: LABELS.service, operator: "In", values: svc.network!.from! } ] } }] }]
+          : [],
+      }),
+    ),
     np("allow-dns", {
       podSelector: {},
       policyTypes: ["Egress"],
@@ -247,19 +275,67 @@ function networkPolicies(spec: LaunchpadSpec, ctx: RenderContext, ns: string): K
     );
   }
 
-  if (spec.egress.length > 0) {
+  const cidrRules = (rules: EgressRule[]) =>
+    rules
+      .filter((r) => r.cidr)
+      .map((rule) => ({ to: [{ ipBlock: { cidr: rule.cidr! } }], ports: rule.ports.map((port) => ({ protocol: "TCP", port })) }));
+  const appWide = cidrRules(spec.egress);
+  if (appWide.length > 0) {
     policies.push(
       np("allow-declared-egress", {
         podSelector: { matchExpressions: [{ key: LABELS.service, operator: "Exists" }] },
         policyTypes: ["Egress"],
-        egress: spec.egress.map((rule) => ({
-          to: [{ ipBlock: { cidr: rule.cidr } }],
-          ports: rule.ports.map((port) => ({ protocol: "TCP", port })),
-        })),
+        egress: appWide,
       }),
     );
   }
+  for (const svc of spec.services) {
+    const own = cidrRules(svc.network?.egress ?? []);
+    if (own.length === 0) continue;
+    policies.push(
+      np(`allow-egress-${svc.name}`, {
+        podSelector: { matchLabels: { [LABELS.service]: svc.name } },
+        policyTypes: ["Egress"],
+        egress: own,
+      }),
+    );
+  }
+  policies.push(...hostEgressPolicies(spec, ctx, ns));
   return policies;
+}
+
+/**
+ * Egress to hostnames. Kubernetes NetworkPolicy matches addresses only, so
+ * these render as CiliumNetworkPolicy toFQDNs, with Cilium's DNS proxy
+ * watching lookups. Deploys to clusters without Cilium are refused before
+ * this is committed (missing API cilium.io/v2).
+ */
+function hostEgressPolicies(spec: LaunchpadSpec, ctx: RenderContext, ns: string): K8sObject[] {
+  const toFqdns = (rules: EgressRule[]) =>
+    rules
+      .filter((r) => r.host)
+      .map((r) => ({
+        toFQDNs: [r.host!.startsWith("*.") ? { matchPattern: r.host! } : { matchName: r.host! }],
+        toPorts: [{ ports: r.ports.map((port) => ({ port: String(port), protocol: "TCP" })) }],
+      }));
+  const dnsRule = {
+    toEndpoints: [{ matchLabels: { "k8s:io.kubernetes.pod.namespace": "kube-system", "k8s:k8s-app": "kube-dns" } }],
+    toPorts: [{ ports: [{ port: "53", protocol: "ANY" }], rules: { dns: [{ matchPattern: "*" }] } }],
+  };
+  const cnp = (name: string, endpointSelector: Record<string, unknown>, egress: Record<string, unknown>[]): K8sObject => ({
+    apiVersion: "cilium.io/v2",
+    kind: "CiliumNetworkPolicy",
+    metadata: { name, namespace: ns, labels: commonLabels(ctx) },
+    spec: { endpointSelector, egress: [dnsRule, ...egress] },
+  });
+  const out: K8sObject[] = [];
+  const appWide = toFqdns(spec.egress);
+  if (appWide.length) out.push(cnp("allow-declared-hosts", { matchExpressions: [{ key: LABELS.service, operator: "Exists" }] }, appWide));
+  for (const svc of spec.services) {
+    const own = toFqdns(svc.network?.egress ?? []);
+    if (own.length) out.push(cnp(`allow-hosts-${svc.name}`, { matchLabels: { [LABELS.service]: svc.name } }, own));
+  }
+  return out;
 }
 
 /** Env vars from inputs. Deploy checks first that every needed input is set; a gap here is a bug. Inputs not needed in this tier are left out. */

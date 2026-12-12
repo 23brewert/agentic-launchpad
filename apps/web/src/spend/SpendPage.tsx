@@ -4,6 +4,7 @@ import { formatDateTime, unitsManagedBy } from "../lib/model.js";
 import { Link } from "../lib/router.js";
 import { useSession } from "../lib/session.js";
 import { describeError, EmptyState, LoadError, Loading, PageHeader, useLoad } from "../lib/ui.js";
+import { CostRatesPanel } from "./CostRatesPanel.js";
 import { BudgetDialog, BudgetMeter, type BudgetTarget } from "./BudgetMeter.js";
 import { formatMoney, monthLabel, recentMonths } from "./spend.js";
 
@@ -193,6 +194,7 @@ export function SpendPage() {
       {load.state === "loading" && <Loading what="spend" />}
       {load.state === "error" && <LoadError what="Spend" error={load.error} onRetry={reload} />}
       {load.state === "ready" && <SpendBody data={load.data.summary} units={load.data.units} onBudget={setEditing} />}
+      <CostRatesPanel canEdit={session.isPlatformAdmin} />
       {editing && load.state === "ready" && (
         <BudgetDialog
           target={editing.target}

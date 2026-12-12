@@ -19,6 +19,9 @@ examples: replace `example.internal`, the namespaces and addresses with your own
 | Secret store shows `permission denied` or `invalid audience` from Vault | [Vault as a secret store](#vault-as-a-secret-store) |
 | Notification channel fails with `ENOENT ... /etc/launchpad/channels/...` | [Notification channel secret key](#notification-channel-secret-key) |
 | Ingress IP changes after a reboot, or app hostnames do not resolve | [MetalLB address and wildcard DNS](#metallb-address-and-wildcard-dns) |
+| Deploy refused with `budget_cap_exceeded` | [Budget hard cap](#budget-hard-cap) |
+| OIDC sign-in fails with `not_provisioned`, or the IdP's SCIM test fails | [SCIM provisioning](#scim-provisioning) |
+| Backup job fails | [Database backup job](#database-backup-job) |
 | Spend page cannot reach OpenCost on another cluster | [OpenCost on another cluster](#opencost-on-another-cluster) |
 | Pods stuck or nodes `NotReady` after changing the CNI | [Cilium migration](cilium-migration.md) (risky) |
 
@@ -314,3 +317,30 @@ right one before checking again; a person can also point the project at the
 correct URL with **Change repository**. See
 [private-repositories.md](private-repositories.md#source-repository-check).
 
+## Budget hard cap
+
+The deploy adds more estimated monthly cost than a hard-capped budget has left this month. The answer lists each budget, its amount and the projected spend.
+
+- Lower replicas, resource requests or volume sizes. A deploy that costs the same as the last one or less is never refused.
+- Check the prices estimates use (`GET /api/v1/cost-rates`). Until an admin sets them, OpenCost's defaults apply, which may be far from what your clusters cost.
+- Ask someone with `budget.manage` on the budget to raise it, or to deploy from the portal with a reason. Agents cannot override a cap. See [costs.md](costs.md#hard-caps).
+
+## SCIM provisioning
+
+- **IdP test connection fails with 401**: the token is wrong, revoked, or was pasted without the `lp_scim_` prefix. Create a new one under **Admin > Identity provisioning**.
+- **404 from the IdP**: the base URL must end in `/scim/v2`, and your ingress must route `/scim` to the API. The chart's ingress does.
+- **`not_provisioned` at sign-in**: `auth.scimRequired` is on and the IdP has not pushed this person. Assign them to the application in the IdP and wait for the next sync, or turn the setting off. The local admin can still sign in.
+- **A person has two accounts**: they signed in with an email that differs from the one SCIM sent. Make the IdP send the same email, or map `externalId` to the ID token's `sub`. See [scim.md](scim.md#how-accounts-link).
+
+## Database backup job
+
+```bash
+kubectl -n launchpad get jobs -l app.kubernetes.io/component=db-backup
+kubectl -n launchpad logs job/<job> -c dump
+kubectl -n launchpad logs job/<job> -c upload
+```
+
+- **`server version mismatch`** in `dump`: `backup.image` is older than the database server. Set its tag to your server's major version.
+- **`Permission denied` writing `/backup`**: the volume does not honor `fsGroup`. Set `backup.runAsUser` to the UID that owns the volume, or use `persistence.existingClaim`.
+- **Timeout or `Could not connect`** in `upload`: with `networkPolicy.egress` set, add a rule for the S3 endpoint. With a private CA, set `trustedCA` so the upload trusts it.
+- **`AccessDenied`**: the keys in `backup.s3.secretName` need `s3:PutObject` on the bucket and prefix.

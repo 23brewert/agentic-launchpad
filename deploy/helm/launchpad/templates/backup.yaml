@@ -1,0 +1,192 @@
+{{- if .Values.backup.enabled }}
+{{- $c := dict "root" $ "component" "db-backup" }}
+{{- $b := .Values.backup }}
+{{- if and (not $b.persistence.existingClaim) $b.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "launchpad.componentName" $c }}
+  labels:
+    {{- include "launchpad.componentLabels" $c | nindent 4 }}
+  annotations:
+    # Keep the backups when the release is uninstalled.
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with $b.persistence.storageClassName }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $b.persistence.size }}
+---
+{{- end }}
+# Dumps Launchpad's own PostgreSQL database on a schedule (pg_dump custom
+# format), keeps retentionDays of dumps on the volume and, when s3 is set,
+# copies each dump to an S3-compatible bucket. Restore with
+# deploy/helm/restore-launchpad-db.sh (docs/backup-restore.md).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "launchpad.componentName" $c }}
+  labels:
+    {{- include "launchpad.componentLabels" $c | nindent 4 }}
+spec:
+  schedule: {{ $b.schedule | quote }}
+  {{- with $b.timeZone }}
+  timeZone: {{ . | quote }}
+  {{- end }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: {{ $b.activeDeadlineSeconds }}
+      template:
+        metadata:
+          {{- include "launchpad.podMetadata" $c | nindent 10 }}
+        spec:
+          # Not launchpad.podSpec: this pod needs its own securityContext (the
+          # postgres UID) and no topology spread.
+          serviceAccountName: {{ include "launchpad.serviceAccountName" . }}
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.priorityClassName }}
+          priorityClassName: {{ . }}
+          {{- end }}
+          {{- with .Values.nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.affinity }}
+          affinity:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            # The postgres user in the official images.
+            runAsUser: {{ $b.runAsUser }}
+            runAsGroup: {{ $b.runAsUser }}
+            fsGroup: {{ $b.runAsUser }}
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: dump
+              image: {{ printf "%s:%s" $b.image.repository $b.image.tag }}
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                {{- toYaml .Values.containerSecurityContext | nindent 16 }}
+              env:
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ required "secrets.database.name is required" .Values.secrets.database.name }}
+                      key: {{ .Values.secrets.database.key }}
+                - name: RETENTION_DAYS
+                  value: {{ $b.retentionDays | quote }}
+              command: ["/bin/sh", "-ec"]
+              args:
+                - |
+                  name="launchpad-$(date -u +%Y%m%dT%H%M%SZ).dump"
+                  pg_dump --format=custom --no-owner --no-privileges --dbname="$DATABASE_URL" --file="/backup/$name.partial"
+                  # A dump that pg_restore cannot list is not a backup.
+                  pg_restore --list "/backup/$name.partial" > /dev/null
+                  mv "/backup/$name.partial" "/backup/$name"
+                  echo "$name" > /backup/LATEST
+                  find /backup -name 'launchpad-*.dump' -mtime +"$RETENTION_DAYS" -print -delete
+                  echo "backup $name $(du -h "/backup/$name" | cut -f1)"
+              resources:
+                {{- toYaml $b.resources | nindent 16 }}
+              volumeMounts:
+                - name: backup
+                  mountPath: /backup
+                - name: tmp
+                  mountPath: /tmp
+          containers:
+            {{- if $b.s3.bucket }}
+            - name: upload
+              image: {{ printf "%s:%s" $b.s3.image.repository $b.s3.image.tag }}
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                {{- toYaml .Values.containerSecurityContext | nindent 16 }}
+              env:
+                - name: HOME
+                  value: /tmp
+                - name: S3_ENDPOINT
+                  value: {{ required "backup.s3.endpoint is required with backup.s3.bucket" $b.s3.endpoint | quote }}
+                - name: S3_BUCKET
+                  value: {{ $b.s3.bucket | quote }}
+                - name: S3_PREFIX
+                  value: {{ $b.s3.prefix | quote }}
+                - name: AWS_DEFAULT_REGION
+                  value: {{ $b.s3.region | quote }}
+                - name: AWS_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ required "backup.s3.secretName is required with backup.s3.bucket" $b.s3.secretName }}
+                      key: accessKey
+                - name: AWS_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $b.s3.secretName }}
+                      key: secretKey
+                {{- if include "launchpad.caEnabled" . }}
+                - name: AWS_CA_BUNDLE
+                  value: /etc/launchpad/ca/ca.crt
+                {{- end }}
+              command: ["/bin/sh", "-ec"]
+              args:
+                - |
+                  name="$(cat /backup/LATEST)"
+                  aws s3 cp --only-show-errors --endpoint-url "$S3_ENDPOINT" "/backup/$name" "s3://$S3_BUCKET/$S3_PREFIX$name"
+                  echo "uploaded $name to $S3_BUCKET/$S3_PREFIX"
+              resources:
+                {{- toYaml $b.resources | nindent 16 }}
+              volumeMounts:
+                - name: backup
+                  mountPath: /backup
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+                {{- include "launchpad.caVolumeMount" . | nindent 16 }}
+            {{- else }}
+            - name: done
+              image: {{ printf "%s:%s" $b.image.repository $b.image.tag }}
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                {{- toYaml .Values.containerSecurityContext | nindent 16 }}
+              command: ["/bin/sh", "-c", "echo \"latest backup $(cat /backup/LATEST)\""]
+              resources:
+                {{- toYaml $b.resources | nindent 16 }}
+              volumeMounts:
+                - name: backup
+                  mountPath: /backup
+                  readOnly: true
+            {{- end }}
+          volumes:
+            - name: backup
+              {{- if $b.persistence.existingClaim }}
+              persistentVolumeClaim:
+                claimName: {{ $b.persistence.existingClaim }}
+              {{- else if $b.persistence.enabled }}
+              persistentVolumeClaim:
+                claimName: {{ include "launchpad.componentName" $c }}
+              {{- else }}
+              emptyDir:
+                sizeLimit: {{ $b.persistence.size }}
+              {{- end }}
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
+            {{- include "launchpad.caVolume" . | nindent 12 }}
+{{- end }}

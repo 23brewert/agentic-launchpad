@@ -34,6 +34,9 @@ data:
   {{- with .Values.auth.adminGroup }}
   LAUNCHPAD_ADMIN_GROUP: {{ . | quote }}
   {{- end }}
+  {{- if .Values.auth.scimRequired }}
+  LAUNCHPAD_SCIM_REQUIRED: "true"
+  {{- end }}
   {{- if .Values.oidc.issuer }}
   OIDC_ISSUER: {{ .Values.oidc.issuer | quote }}
   OIDC_CLIENT_ID: {{ required "oidc.clientId is required when oidc.issuer is set" .Values.oidc.clientId | quote }}

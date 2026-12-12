@@ -29,6 +29,8 @@ export const CreateBudgetInput = z
     amount: z.number().positive().max(1e12),
     currency: Currency.optional(),
     thresholds: BudgetThresholds.optional(),
+    /** Refuse deploys that would push the month's projected spend over the amount. */
+    hardCap: z.boolean().optional(),
   })
   .strict();
 export type CreateBudgetInput = z.infer<typeof CreateBudgetInput>;
@@ -37,6 +39,7 @@ export const UpdateBudgetInput = z
   .object({
     amount: z.number().positive().max(1e12).optional(),
     thresholds: BudgetThresholds.optional(),
+    hardCap: z.boolean().optional(),
   })
   .strict();
 export type UpdateBudgetInput = z.infer<typeof UpdateBudgetInput>;

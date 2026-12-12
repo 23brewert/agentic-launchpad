@@ -5,7 +5,7 @@ import { describeError, Field, FormDialog } from "../lib/ui.js";
 const specKey = (projectId: string) => `launchpad.spec.${projectId}`;
 
 /** Readable lines for a deploy failure, using the details the API sends back. */
-export function deployProblem(error: unknown): { message: string; items: string[] } {
+export function deployProblem(error: unknown): { message: string; items: string[]; overBudget?: boolean } {
   if (!(error instanceof ApiError)) return { message: describeError(error), items: [] };
   const body = error.body ?? {};
   if (error.code === "invalid_spec" || error.code === "invalid_request") {
@@ -19,6 +19,15 @@ export function deployProblem(error: unknown): { message: string; items: string[
     const services = (body.services as string[] | undefined) ?? [];
     return { message: `${describeError(error)} Promote an image for each of them first.`, items: services };
   }
+  if (error.code === "budget_cap_exceeded") {
+    const currency = (body.currency as string | undefined) ?? "";
+    const breaches = (body.breaches as { scopeType: string; amount: number; projected: number }[] | undefined) ?? [];
+    return {
+      message: `${describeError(error)} Lower the requests, or go over the cap with a reason if you manage the budget.`,
+      items: breaches.map((b) => `${b.scopeType.replace("_", " ")} budget ${currency} ${b.amount}: projected ${currency} ${b.projected.toFixed(2)}`),
+      overBudget: true,
+    };
+  }
   if (error.code === "gitops_not_configured") {
     return { message: "Deploys are not set up on this server yet. A platform admin sets LAUNCHPAD_GITOPS_REPOSITORY.", items: [] };
   }
@@ -28,7 +37,8 @@ export function deployProblem(error: unknown): { message: string; items: string[
 export function DeployDialog(props: { projectId: string; /** Environment name, or its level. */ tier: string; cluster: string; onClose: () => void; onDone: () => void }) {
   const [spec, setSpec] = useState(() => localStorage.getItem(specKey(props.projectId)) ?? "");
   const [result, setResult] = useState<DeployResult | undefined>();
-  const [problem, setProblem] = useState<{ message: string; items: string[] } | undefined>();
+  const [problem, setProblem] = useState<{ message: string; items: string[]; overBudget?: boolean } | undefined>();
+  const [overrideReason, setOverrideReason] = useState("");
 
   if (result) {
     const urls = Object.entries(result.urls);
@@ -59,6 +69,13 @@ export function DeployDialog(props: { projectId: string; /** Environment name, o
             </li>
           ))}
         </ul>
+        {result.costEstimate && (
+          <p className="hint">
+            Estimated {result.costEstimate.currency ?? ""} {result.costEstimate.monthly.toFixed(2)} a month at its requests
+            {result.costEstimate.previousMonthly ? `, was ${result.costEstimate.previousMonthly.toFixed(2)}` : ""}.
+            {result.costEstimate.budgetOverridden ? " Deployed over a budget cap; the override is in the audit log." : ""}
+          </p>
+        )}
         {result.secretsMessage && <p className="hint warn-text">{result.secretsMessage}</p>}
         {result.generatedSecrets.length > 0 && (
           <p className="hint">The cluster agent creates these secrets on first deploy: {result.generatedSecrets.join(", ")}.</p>
@@ -77,7 +94,7 @@ export function DeployDialog(props: { projectId: string; /** Environment name, o
         setProblem(undefined);
         localStorage.setItem(specKey(props.projectId), spec);
         try {
-          setResult(await api.deploy(props.projectId, props.tier, spec));
+          setResult(await api.deploy(props.projectId, props.tier, spec, problem?.overBudget && overrideReason.trim() ? { reason: overrideReason.trim() } : undefined));
         } catch (error) {
           setProblem(deployProblem(error));
         }
@@ -105,6 +122,11 @@ export function DeployDialog(props: { projectId: string; /** Environment name, o
                 </li>
               ))}
             </ul>
+          )}
+          {problem.overBudget && (
+            <Field label="Reason to go over the cap (people who manage the budget only)" htmlFor="budget-override" hint="At least 10 characters. Saved in the audit log.">
+              <input id="budget-override" minLength={10} value={overrideReason} onChange={(e) => setOverrideReason(e.target.value)} />
+            </Field>
           )}
         </div>
       )}

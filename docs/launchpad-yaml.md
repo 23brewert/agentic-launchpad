@@ -57,6 +57,7 @@ The containers the app runs, at least one.
 | `uses` | list of strings | no | `[]` | each: 1 to 30 lowercase letters, digits and hyphens; starts with a letter, ends with a letter or digit | Dependencies this service connects to, by name. Their connection variables are injected. | `[orders-db]` |
 | `tmpSize` | string | no | `64Mi` | a Kubernetes quantity: a number with an optional suffix m, k, M, G, T, Ki, Mi, Gi or Ti, such as 250m, 1, 512Mi or 10Gi | Size of the writable /tmp. The root filesystem is read only. | `64Mi`, `512Mi` |
 | `trustCA` | boolean | no | `false` |  | Also trust the org's private CA: mounts it at /etc/launchpad/ca and sets NODE_EXTRA_CA_CERTS and SSL_CERT_DIR. |  |
+| `network` | object | no |  |  | Network rules for one service: who may call it and what else it may call. |  |
 
 ### `services[].resources`
 
@@ -95,6 +96,25 @@ Where the image is built from. The platform never builds; check_compliance pairs
 | `context` | string | no | `.` |  | Build context directory, relative to the repository root. | `.`, `backend` |
 | `dockerfile` | string | no |  |  | Dockerfile path, relative to the repository root. Defaults to `<context>/Dockerfile`. | `backend/Dockerfile` |
 
+### `services[].network`
+
+Network rules for one service: who may call it and what else it may call.
+
+| Field | Type | Required | Default | Allowed values | Meaning | Example |
+| --- | --- | --- | --- | --- | --- | --- |
+| `from` | list of strings | no |  | each: 1 to 30 lowercase letters, digits and hyphens; starts with a letter, ends with a letter or digit | Services in this app that may call this one. Leave it out to accept every service in the app; [] accepts none. The ingress controller (for a service with ingress), monitoring and catalog operators are still let in. | `[web]`, `[]` |
+| `egress` | list of objects | no | `[]` |  | External networks or hosts only this service may call, on top of the app-wide egress. |  |
+
+### `services[].network.egress[]`
+
+External networks or hosts only this service may call, on top of the app-wide egress.
+
+| Field | Type | Required | Default | Allowed values | Meaning | Example |
+| --- | --- | --- | --- | --- | --- | --- |
+| `cidr` | string | no |  | IPv4 or IPv6 CIDR | External network the app calls. Give cidr or host, not both. | `203.0.113.0/24` |
+| `host` | string | no |  | a hostname, or *. followed by a domain | External hostname the app calls, or *.domain for its subdomains. Needs Cilium on the cluster (rendered as a CiliumNetworkPolicy); deploys to other clusters are refused. Give cidr or host, not both. | `api.stripe.com`, `*.s3.amazonaws.com` |
+| `ports` | list of whole numbers | yes |  | each: a whole number from 1 to 65535; at least 1 | TCP ports on that network or host. | `[443]` |
+
 ### `dependencies[]`
 
 Managed PostgreSQL, Redis and buckets from the service catalog.
@@ -113,8 +133,9 @@ External networks the app may call. All other outbound traffic is denied; DNS, c
 
 | Field | Type | Required | Default | Allowed values | Meaning | Example |
 | --- | --- | --- | --- | --- | --- | --- |
-| `cidr` | string | yes |  | IPv4 or IPv6 CIDR | External network the app calls. | `203.0.113.0/24` |
-| `ports` | list of whole numbers | yes |  | each: a whole number from 1 to 65535; at least 1 | TCP ports on that network. | `[443]` |
+| `cidr` | string | no |  | IPv4 or IPv6 CIDR | External network the app calls. Give cidr or host, not both. | `203.0.113.0/24` |
+| `host` | string | no |  | a hostname, or *. followed by a domain | External hostname the app calls, or *.domain for its subdomains. Needs Cilium on the cluster (rendered as a CiliumNetworkPolicy); deploys to other clusters are refused. Give cidr or host, not both. | `api.stripe.com`, `*.s3.amazonaws.com` |
+| `ports` | list of whole numbers | yes |  | each: a whole number from 1 to 65535; at least 1 | TCP ports on that network or host. | `[443]` |
 
 ### `secrets[]`
 
@@ -164,6 +185,7 @@ Each environment is one namespace. Inside it:
   - `LAUNCHPAD_<NAME>_PUBLIC_URL`: the public URL of a service with an ingress, for example `https://app-todo-dev.apps.example.com/api`.
   `<NAME>` is the service name in upper case with `-` as `_`.
 - Traffic between services in the same environment is allowed. Other namespaces and the internet are not, unless listed under `egress`.
+- To lock a service down, set `network.from` on it to the services that may call it (`[]` for none), and `network.egress` for networks or hosts only it may call. Egress rules take a `cidr`, or a `host` such as `api.stripe.com` on clusters that run Cilium.
 - Dependencies are not services: read their injected variables (get_service_catalog lists them), for example `ORDERS_DB_URL` for a postgres dependency named `orders-db`.
 
 ## Exposing services (ingress)

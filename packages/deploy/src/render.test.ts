@@ -343,3 +343,56 @@ describe("operator check", () => {
     expect(ingressClassProblem(null, [{ name: "nginx", controller: "k8s.io/ingress-nginx" }], ingress)).toMatch(/none of its IngressClasses is the default/);
   });
 });
+
+describe("per-service network rules", () => {
+  const YAML = `
+apiVersion: launchpad/v1alpha1
+kind: App
+metadata: { name: shop }
+services:
+  - name: web
+    image: ghcr.io/example/shop-web
+    port: 8080
+    ingress: { path: / }
+  - name: api
+    image: ghcr.io/example/shop-api
+    port: 9000
+    network:
+      from: [web]
+      egress:
+        - { cidr: 198.51.100.0/24, ports: [5432] }
+        - { host: api.payments.example.com, ports: [443] }
+  - name: worker
+    image: ghcr.io/example/shop-worker
+    network: { from: [] }
+egress:
+  - { host: "*.s3.example.com", ports: [443] }
+`;
+  const ctxFor = () => ({ project: "shop", tier: "dev" as const, images: { web: "ghcr.io/example/shop-web@sha256:" + "a".repeat(64), api: "ghcr.io/example/shop-api@sha256:" + "b".repeat(64), worker: "ghcr.io/example/shop-worker@sha256:" + "c".repeat(64) }, baseDomain: "apps.example.com" });
+
+  it("lets only the listed services in, and gives each service its own egress", () => {
+    const parsed = parseSpec(YAML);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const { objects } = renderEnvironment(parsed.spec, ctxFor());
+    const byName = (name: string) => objects.find((o) => o.metadata.name === name) as any;
+    expect(byName("allow-same-namespace").spec.podSelector).toEqual({ matchExpressions: [{ key: "launchpad/service", operator: "NotIn", values: ["api", "worker"] }] });
+    expect(byName("allow-to-api").spec.ingress).toEqual([{ from: [{ podSelector: { matchExpressions: [{ key: "launchpad/service", operator: "In", values: ["web"] }] } }] }]);
+    expect(byName("allow-to-worker").spec.ingress).toEqual([]);
+    expect(byName("allow-egress-api").spec.egress).toEqual([{ to: [{ ipBlock: { cidr: "198.51.100.0/24" } }], ports: [{ protocol: "TCP", port: 5432 }] }]);
+    expect(byName("allow-declared-egress")).toBeUndefined();
+    const hosts = byName("allow-hosts-api");
+    expect(hosts.kind).toBe("CiliumNetworkPolicy");
+    expect(hosts.spec.egress[1]).toEqual({ toFQDNs: [{ matchName: "api.payments.example.com" }], toPorts: [{ ports: [{ port: "443", protocol: "TCP" }] }] });
+    expect(byName("allow-declared-hosts").spec.egress[1].toFQDNs).toEqual([{ matchPattern: "*.s3.example.com" }]);
+  });
+
+  it("rejects unknown services and rules with both or neither of cidr and host", () => {
+    const bad = parseSpec(YAML.replace("from: [web]", "from: [web, mailer]").replace("- { cidr: 198.51.100.0/24, ports: [5432] }", "- { cidr: 198.51.100.0/24, host: db.example.com, ports: [5432] }"));
+    expect(bad.ok).toBe(false);
+    if (bad.ok) return;
+    const messages = bad.issues.map((i) => i.message).join(" | ");
+    expect(messages).toMatch(/"mailer" is not a service/);
+    expect(messages).toMatch(/either cidr or host/);
+  });
+});
