@@ -85,14 +85,14 @@ describe("issues explain how to fix them", () => {
 
   it("names the Launchpad field for fields borrowed from Compose or Kubernetes", () => {
     const found = issues("services:\n  - { name: web, image: x, ports: [8080], depends_on: [api], healthcheck: { path: /h } }\n");
-    expect(found.find((i) => i.path === "services[0].ports")?.fix).toMatch(/^use port/);
+    expect(found.find((i) => i.path === "services[0].ports[0]")?.fix).toMatch(/^use port: <number>/);
     expect(found.find((i) => i.path === "services[0].depends_on")?.fix).toMatch(/http:\/\/<name>/);
     expect(found.find((i) => i.path === "services[0].healthcheck")?.fix).toMatch(/^use healthCheck\. fields here: name, image, port/);
   });
 
   it("suggests close spellings and lists the allowed fields", () => {
     const found = issues("services:\n  - name: web\n    image: x\n    port: 80\n    ingress: { pth: /app }\n");
-    expect(found[0]).toEqual({ path: "services[0].ingress.pth", message: 'unknown field "pth"', fix: "use path. fields here: path, host" });
+    expect(found[0]).toEqual({ path: "services[0].ingress.pth", message: 'unknown field "pth"', fix: "use path. fields here: path, host, stripPath" });
   });
 
   it("says which keys the platform sets instead of calling them unsupported", () => {

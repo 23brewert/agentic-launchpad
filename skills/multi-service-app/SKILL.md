@@ -33,9 +33,9 @@ Choose A unless the user asks otherwise: the browser calls `/api` on the same or
 
 - `ingress: { path: /api, host: app }` serves the service at `https://app-<project>-<tier>.<cluster domain>/api` (no `-<tier>` in prod). `host` defaults to the service name.
 - HTTPS, certificates and the HTTP to HTTPS redirect are set by the platform for each cluster, never in launchpad.yaml: there is no `tls` field, and `get_policy` `routing.clusters` says whether a cluster serves HTTPS. The URL scheme in `get_environments` is the real one.
-- `path` is a prefix and reaches the app unchanged. A service on `/api` must handle `/api/...` itself, health check included (`healthCheck.path: /api/healthz`), or set the framework's base path. There is no rewrite.
+- `path` is a prefix and reaches the app unchanged. A service on `/api` must handle `/api/...` itself, health check included (`healthCheck.path: /api/healthz`), or set the framework's base path. `stripPath: true` removes the prefix instead, on clusters where `get_policy` shows `stripPath: true`.
 - Two services may share a host with different paths; the longest path wins. They may not claim the same host and path.
-- Only HTTP(S) is exposed, and LoadBalancer and NodePort are not allowed.
+- Only HTTP(S) goes through the ingress. Other TCP or UDP ports go under `ports`, and `public: true` needs a cluster that allows load balancers. NodePort is never allowed.
 
 ## 4. Front end specifics
 
@@ -83,9 +83,16 @@ Each service is its own image: register and promote each image (`register_image`
 2. `check_compliance` with the Dockerfiles of every service and launchpad.yaml.
 3. After the first deploy to dev, `get_environments` shows each service's public URL, and `get_connections` shows which service actually called which, so you can confirm the wiring.
 
-## Not supported yet
+## Other shapes
 
-Scheduled jobs (CronJobs), exposing TCP or UDP ports outside the cluster, path rewriting, and sharing a database between two apps. If the user needs one of these, say so plainly and offer the closest option: a worker that runs the job on a timer, an HTTP endpoint, a base path in the app, or one app with both services.
+- **Scheduled work**: a `jobs` entry with a cron `schedule`, not a worker with a timer.
+- **Migrations before start**: an `initContainers` entry on the service, usually the same image with migrate arguments.
+- **A proxy or log shipper beside the app**: a `sidecars` entry; the app calls it at `localhost`.
+- **gRPC, AMQP or UDP ports**: `ports` on the service. `public: true` exposes one outside the cluster only where `get_policy` shows `loadBalancers: true` for the cluster; otherwise tell the user an admin must allow it.
+- **One database used by two projects**: the owner adds the other project to the dependency's `shareWith` and deploys first; the other declares the dependency with `from`. Same environment name, same cluster, PostgreSQL only.
+- Every image (sidecars, init containers, jobs) must be registered and pass the gates like a service image.
+
+Not supported: sharing Redis or buckets between projects. Say so plainly and offer one project with both services.
 
 ## Long-lived connections
 

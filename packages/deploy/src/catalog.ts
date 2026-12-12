@@ -5,6 +5,7 @@ import {
   type RenderContext,
 } from "./context.js";
 import { LABELS, commonLabels, envPrefix, namespaceName } from "./labels.js";
+import { ESO_API } from "./secrets.js";
 import { forTier, type CatalogKind, type Dependency, type LaunchpadSpec } from "./spec.js";
 import { ENVIRONMENT_TIERS } from "@launchpad/core";
 
@@ -27,6 +28,10 @@ export interface GeneratedSecret {
    * MinIO reads its root credentials from a config.env file in this form.
    */
   templates?: Record<string, string>;
+  /** Secret type. Agents before 0.3 ignore it and create Opaque secrets. */
+  type?: string;
+  /** Extra labels on the secret, for example cnpg.io/reload. */
+  labels?: Record<string, string>;
 }
 
 export interface EnvFromSecret {
@@ -134,6 +139,19 @@ function pvcTemplate(storage: string, ctx: RenderContext) {
   };
 }
 
+/** PostgreSQL role a consuming project logs in as: share_<project>, underscores for hyphens. */
+export function sharedRoleName(project: string): string {
+  return `share_${project.replace(/-/g, "_")}`;
+}
+
+/** Secret in the owner's namespace that holds one consumer's credentials. */
+export function sharedSecretName(dep: string, consumer: string): string {
+  return `${dep}-share-${consumer}`;
+}
+
+/** ServiceAccount in a consumer namespace that reads shared credentials from the owner's. */
+export const SHARED_READER = "launchpad-shared-reader";
+
 function renderPostgres(dep: Dependency, ctx: RenderContext, out: CatalogRender) {
   const image = catalogImage("postgres", dep.version, ctx);
   if (dep.version && !image) {
@@ -143,6 +161,59 @@ function renderPostgres(dep: Dependency, ctx: RenderContext, out: CatalogRender)
     );
   }
   const instances = replicasFor(dep, ctx);
+  const ns = namespaceName(ctx);
+  // Each consuming project gets its own login role, a member of app, with a
+  // password the cluster agent generates here. Its namespace's reader account
+  // may get that one secret, nothing else.
+  const shares = dep.shareWith.map((consumer) => ({
+    consumer,
+    role: sharedRoleName(consumer),
+    secret: sharedSecretName(dep.name, consumer),
+    namespace: namespaceName({ ...ctx, project: consumer }),
+  }));
+  for (const share of shares) {
+    out.secrets.push({
+      name: share.secret,
+      keys: ["password"],
+      templates: {
+        username: share.role,
+        uri: `postgresql://${share.role}:\${password}@${dep.name}-rw.${ns}.svc:5432/app`,
+      },
+      type: "kubernetes.io/basic-auth",
+      labels: { "cnpg.io/reload": "true" },
+    });
+    const labels = { ...commonLabels(ctx), [LABELS.dependency]: dep.name };
+    out.objects.push(
+      {
+        apiVersion: "rbac.authorization.k8s.io/v1",
+        kind: "Role",
+        metadata: { name: `read-${share.secret}`, namespace: ns, labels },
+        rules: [{ apiGroups: [""], resources: ["secrets"], resourceNames: [share.secret], verbs: ["get"] }],
+      },
+      {
+        apiVersion: "rbac.authorization.k8s.io/v1",
+        kind: "RoleBinding",
+        metadata: { name: `read-${share.secret}`, namespace: ns, labels },
+        roleRef: { apiGroup: "rbac.authorization.k8s.io", kind: "Role", name: `read-${share.secret}` },
+        subjects: [{ kind: "ServiceAccount", name: SHARED_READER, namespace: share.namespace }],
+      },
+      {
+        apiVersion: "networking.k8s.io/v1",
+        kind: "NetworkPolicy",
+        metadata: { name: `allow-share-${dep.name}-${share.consumer}`, namespace: ns, labels },
+        spec: {
+          podSelector: { matchLabels: { "cnpg.io/cluster": dep.name } },
+          policyTypes: ["Ingress"],
+          ingress: [
+            {
+              from: [{ namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": share.namespace } } }],
+              ports: [{ protocol: "TCP", port: 5432 }],
+            },
+          ],
+        },
+      },
+    );
+  }
   out.objects.push({
     apiVersion: "postgresql.cnpg.io/v1",
     kind: "Cluster",
@@ -157,6 +228,20 @@ function renderPostgres(dep: Dependency, ctx: RenderContext, out: CatalogRender)
         ...(ctx.storageClassName ? { storageClass: ctx.storageClassName } : {}),
       },
       bootstrap: { initdb: { database: "app", owner: "app" } },
+      ...(shares.length
+        ? {
+            managed: {
+              roles: shares.map((share) => ({
+                name: share.role,
+                ensure: "present",
+                comment: `Launchpad project ${share.consumer}`,
+                login: true,
+                inRoles: ["app"],
+                passwordSecret: { name: share.secret },
+              })),
+            },
+          }
+        : {}),
       inheritedMetadata: { labels: { ...commonLabels(ctx), [LABELS.dependency]: dep.name } },
     },
   });
@@ -328,10 +413,76 @@ function compareQuantity(a: string, b: string): number {
   return parseQuantity(a) - parseQuantity(b);
 }
 
+/**
+ * A PostgreSQL that another project owns. External Secrets reads this
+ * project's credentials from the owner's namespace with the reader account,
+ * which the owner's Role lets get that one secret; a network policy lets the
+ * pods reach the owner's database.
+ */
+function renderSharedPostgres(dep: Dependency, ctx: RenderContext, out: CatalogRender) {
+  const from = dep.from!;
+  const ns = namespaceName(ctx);
+  const ownerNs = namespaceName({ ...ctx, project: from.project });
+  const labels = { ...commonLabels(ctx), [LABELS.dependency]: dep.name };
+  const store = `shared-${dep.name}`;
+  if (!out.objects.some((o) => o.kind === "ServiceAccount" && o.metadata.name === SHARED_READER)) {
+    out.objects.push({ apiVersion: "v1", kind: "ServiceAccount", metadata: { name: SHARED_READER, namespace: ns, labels: commonLabels(ctx) }, automountServiceAccountToken: false });
+  }
+  out.objects.push(
+    {
+      apiVersion: ESO_API,
+      kind: "SecretStore",
+      metadata: { name: store, namespace: ns, labels },
+      spec: {
+        provider: {
+          kubernetes: {
+            remoteNamespace: ownerNs,
+            server: { url: "https://kubernetes.default.svc", caProvider: { type: "ConfigMap", name: "kube-root-ca.crt", key: "ca.crt" } },
+            auth: { serviceAccount: { name: SHARED_READER } },
+          },
+        },
+      },
+    },
+    {
+      apiVersion: ESO_API,
+      kind: "ExternalSecret",
+      metadata: { name: store, namespace: ns, labels },
+      spec: {
+        refreshInterval: "1h",
+        secretStoreRef: { kind: "SecretStore", name: store },
+        target: { name: store, creationPolicy: "Owner" },
+        data: [{ secretKey: "uri", remoteRef: { key: sharedSecretName(from.dependency, ctx.project), property: "uri" } }],
+      },
+    },
+    {
+      apiVersion: "networking.k8s.io/v1",
+      kind: "NetworkPolicy",
+      metadata: { name: `allow-shared-${dep.name}`, namespace: ns, labels },
+      spec: {
+        podSelector: {},
+        policyTypes: ["Egress"],
+        egress: [
+          {
+            to: [
+              {
+                namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": ownerNs } },
+                podSelector: { matchLabels: { "cnpg.io/cluster": from.dependency } },
+              },
+            ],
+            ports: [{ protocol: "TCP", port: 5432 }],
+          },
+        ],
+      },
+    },
+  );
+  out.connections[dep.name] = [{ name: `${envPrefix(dep.name)}_URL`, valueFrom: { secretKeyRef: { name: store, key: "uri" } } }];
+}
+
 export function renderCatalog(deps: Dependency[], ctx: RenderContext): CatalogRender {
   const out: CatalogRender = { objects: [], secrets: [], connections: {} };
   for (const dep of deps) {
-    if (dep.kind === "postgres") renderPostgres(dep, ctx, out);
+    if (dep.from) renderSharedPostgres(dep, ctx, out);
+    else if (dep.kind === "postgres") renderPostgres(dep, ctx, out);
     else if (dep.kind === "redis") renderRedis(dep, ctx, out);
   }
   renderBuckets(

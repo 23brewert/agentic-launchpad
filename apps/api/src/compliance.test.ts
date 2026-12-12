@@ -38,8 +38,8 @@ describe("policy and compliance API", () => {
     await post("/api/v1/clusters/rke2-lab/tls", { mode: "off" }, "PUT");
     const policy = (await t.app.inject({ method: "GET", url: "/api/v1/policy", headers: { cookie } })).json();
     expect(policy.routing.clusters).toEqual([
-      { name: "rke2-dev", baseDomain: "apps.example.internal", ingressClass: "traefik", https: true, redirect: true },
-      { name: "rke2-lab", baseDomain: "lab.example.internal", ingressClass: null, https: false, redirect: false },
+      { name: "rke2-dev", baseDomain: "apps.example.internal", ingressClass: "traefik", https: true, redirect: true, stripPath: true, loadBalancers: false },
+      { name: "rke2-lab", baseDomain: "lab.example.internal", ingressClass: null, https: false, redirect: false, stripPath: false, loadBalancers: false },
     ]);
   });
 
@@ -68,7 +68,7 @@ describe("policy and compliance API", () => {
       headers: { cookie },
       payload: { text: "apiVersion: launchpad/v1alpha1\nkind: App\nmetadata: { name: shop }\nservices:\n  - { name: web, image: x, ports: [8080] }\n" },
     });
-    expect(typo.json().issues[0]).toMatchObject({ path: "services[0].ports", fix: expect.stringMatching(/^use port/) });
+    expect(typo.json().issues[0]).toMatchObject({ path: "services[0].ports[0]", fix: expect.stringMatching(/^use port: <number>/) });
 
     const routed = await t.app.inject({
       method: "POST",

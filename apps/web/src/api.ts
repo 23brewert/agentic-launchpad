@@ -228,6 +228,8 @@ export interface ClusterNetwork {
   monitoringNamespaces: string[] | null;
   /** IngressClass environments render; null uses the cluster's default. Left out keeps it. */
   ingressClassName?: string | null;
+  /** Let apps expose TCP and UDP ports through LoadBalancer Services. Left out keeps it. */
+  loadBalancers?: boolean;
 }
 
 /** A cluster's own HTTPS setting; null uses the install default. */
@@ -248,6 +250,7 @@ export interface Cluster {
   ingressClassName: string | null;
   ingressNamespaces?: string[] | null;
   monitoringNamespaces?: string[] | null;
+  loadBalancers?: boolean;
   tls?: ClusterTls | null;
   effectiveTls?: EffectiveTls;
   agentVersion: string | null;

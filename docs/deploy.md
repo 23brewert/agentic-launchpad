@@ -45,9 +45,10 @@ Kubernetes Service named after it on port 80, so other services call
 `LAUNCHPAD_<NAME>_PUBLIC_URL` for each service of the app, so nothing is
 hard-coded per tier. Two services can share an ingress `host` with different
 paths, such as a front end on `/` and an API on `/api`; the path reaches the
-app unchanged. See
+app unchanged unless `ingress.stripPath` is set. See
 [`packages/deploy/examples/fullstack.launchpad.yaml`](../packages/deploy/examples/fullstack.launchpad.yaml).
-Scheduled jobs, TCP or UDP exposure and path rewrites are not supported yet.
+Sidecars, init containers, scheduled jobs, TCP and UDP ports, path stripping
+and shared PostgreSQL are described below.
 
 ## What each environment gets
 
@@ -88,6 +89,101 @@ services:
 - `host` rules need Cilium: they render as a CiliumNetworkPolicy with a DNS rule through kube-dns, because a plain NetworkPolicy cannot match names. On a cluster without Cilium, the operator check refuses the deploy with the missing CRD. `*.example.com` matches one label.
 
 Check the result on the project's connection map ([runtime.md](runtime.md)): blocked flows show as denied.
+
+## Sidecars and init containers
+
+A service can run more containers in its pod:
+
+```yaml
+services:
+  - name: api
+    image: ghcr.io/example/shop-api
+    port: 8080
+    uses: [orders-db]
+    initContainers:
+      - name: migrate
+        image: ghcr.io/example/shop-api   # often the same image
+        args: [migrate, up]
+    sidecars:
+      - name: log-shipper
+        image: ghcr.io/example/vector
+        resources: { cpu: 100m, memory: 128Mi }
+```
+
+- `initContainers` run in order, each to completion, before the service starts. A failing one stops the rollout, so a broken migration never reaches traffic.
+- `sidecars` run for the pod's whole life. They render as Kubernetes native sidecars (init containers with `restartPolicy: Always`, Kubernetes 1.29 and later), start before the init containers and the app, and stop after the app. They share the pod's network: the app calls them at `localhost`.
+- Both get the service's dependency variables (`ORDERS_DB_URL` above), the `LAUNCHPAD_*_URL` variables and the private CA when `trustCA` is on, plus their own `env` and `secretEnv`. They run with the same hardening as the service: non-root, read-only root filesystem with a writable `/tmp`.
+- Every image must pass the gates for the environment, like a service image. The deploy pins each one by digest and refuses with `images_not_admitted`, naming `api/migrate` style slots, when one has not passed.
+
+## Scheduled jobs
+
+```yaml
+jobs:
+  - name: nightly-report
+    image: ghcr.io/example/shop-jobs
+    schedule: "15 2 * * *"
+    timeZone: Europe/Berlin
+    args: [report, --yesterday]
+    uses: [orders-db]
+    suspend: { dev: true }      # only runs outside dev
+```
+
+Each job is a CronJob with the same hardening as a service and its own ServiceAccount without an API token. `concurrency` (default `Forbid`), `timeoutSeconds` (default 3600), `retries` (default 1), `secretEnv`, `inputEnv`, `trustCA` and per-job `egress` work as on services. Finished runs are kept for a day. Job images pass the gates like any other.
+
+## TCP and UDP ports
+
+`port` is the HTTP port. List others under `ports`:
+
+```yaml
+services:
+  - name: broker
+    image: ghcr.io/example/broker
+    port: 8080
+    ports:
+      - { name: amqp, port: 5672 }                    # in-cluster only: broker:5672
+      - name: syslog
+        port: 5514
+        protocol: UDP
+        public: true                                   # outside the cluster
+        sourceRanges: [203.0.113.0/24]
+```
+
+Ports without `public` are added to the service's ClusterIP Service: other services in the environment reach them at `<service>:<port>`.
+
+`public: true` creates a LoadBalancer Service `<service>-public` with those ports, `externalTrafficPolicy: Local` so the app sees client addresses, and a network policy that lets clients in on those ports only (from `sourceRanges`, or anywhere). Get its address from `kubectl get svc <service>-public` or the cluster's load balancer. Load balancers are off by default: a platform admin turns on **Allow load balancers** on the cluster's **Network** tab (`PUT /api/v1/clusters/:name/network` with `loadBalancers: true`). The cluster needs a load balancer implementation such as MetalLB, kube-vip or the cloud's. Deploys with public ports to other clusters are refused with `load_balancers_not_allowed`. NodePort Services stay blocked.
+
+## Path stripping
+
+`ingress.stripPath: true` removes the path prefix before the request reaches the app, so a service on `/api` receives `/api/orders` as `/orders`. On Traefik it renders a `<service>-strip-path` Middleware; on ingress-nginx a regex path with `rewrite-target`. Other ingress classes refuse the deploy with `strip_path_unsupported`. `get_policy` shows `stripPath: true` for clusters where it works.
+
+## Sharing a PostgreSQL between projects
+
+One project owns the database and names who may use it; the others point at it.
+
+```yaml
+# orders/launchpad.yaml (the owner)
+dependencies:
+  - name: orders-db
+    kind: postgres
+    shareWith: [billing]
+
+# billing/launchpad.yaml (a consumer)
+services:
+  - { name: web, image: ghcr.io/example/billing, port: 8080, uses: [orders] }
+dependencies:
+  - name: orders
+    kind: postgres
+    from: { project: orders, dependency: orders-db }
+```
+
+- The environments share by name: billing's `dev` uses orders' `dev`. Both must run on the same cluster.
+- The owner deploys first. A consumer deploy is refused with `dependency_not_shared` until the owner's last successful deploy of that environment lists the consumer.
+- Each consumer gets its own PostgreSQL login role, `share_<project>`, a member of the owner's `app` role, so it can read and write the owner's tables. CloudNativePG creates the role (a managed role) with a password the cluster agent generates in the owner's namespace.
+- The consumer reads its credentials with External Secrets: a `SecretStore` with the Kubernetes provider and the service account `launchpad-shared-reader`, which a Role in the owner's namespace lets read that one secret. Services see `<NAME>_URL` as with their own database.
+- Network policies let the consumer's pods reach the owner's database pods on 5432, and nothing else in the owner's namespace.
+- Removing a consumer from `shareWith` and deploying the owner revokes its access: the Role goes, and the consumer's External Secret stops refreshing. Drop the role in PostgreSQL if you want it gone at once.
+- The owner's schema changes now affect other projects. Treat the tables they use as an API.
+- Only PostgreSQL can be shared. Cluster agents must be this release or newer, so the password secret gets the type and label CloudNativePG needs.
 
 ## Private CA for hosted apps
 

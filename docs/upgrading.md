@@ -249,6 +249,16 @@ need nothing beyond this guide.
 
 ### Unreleased
 
+- **Workload shapes.** launchpad.yaml gains `services[].sidecars`,
+  `services[].initContainers`, `services[].ports` (TCP and UDP, optionally
+  `public` through a LoadBalancer), `services[].ingress.stripPath`, top-level
+  `jobs` (CronJobs), and `dependencies[].shareWith` / `dependencies[].from`
+  for sharing a PostgreSQL between projects. Existing files render as before.
+  Migration 0024 adds `clusters.load_balancers` (default false); turn it on per
+  cluster on the **Network** tab before apps can use public ports. Upgrade the
+  cluster agents before any project uses `shareWith`: older agents create the
+  password secret without the type and label CloudNativePG needs. See
+  [deploy.md](deploy.md#sidecars-and-init-containers).
 - **SCIM provisioning, spend caps.** Migration 0023 adds `scim_tokens`,
   `scim_groups` and `scim_group_members`, the users columns `scim_managed`,
   `external_id`, `scim_user_name` and `scim_groups`, `budgets.hard_cap`

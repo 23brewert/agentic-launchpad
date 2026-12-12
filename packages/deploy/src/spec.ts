@@ -85,7 +85,7 @@ export const Ingress = z
       .startsWith("/")
       .default("/")
       .meta({
-        description: "Path prefix this service serves. Passed to the app unchanged (no rewrite); the longest matching prefix wins.",
+        description: "Path prefix this service serves. Passed to the app unchanged unless stripPath is true; the longest matching prefix wins.",
         allowed: "a path starting with /",
         examples: ["/", "/api"],
       }),
@@ -97,6 +97,10 @@ export const Ingress = z
       description:
         "Host label. The public host is <host>-<project>-<tier>.<base-domain> (no tier in prod). Defaults to the service name, so services that should share one origin need the same host.",
       examples: ["app"],
+    }),
+    stripPath: z.boolean().default(false).meta({
+      description:
+        "Remove path from the request before it reaches the app, so a request for /api/orders arrives as /orders. Works on Traefik and ingress-nginx clusters; deploys to other ingress classes are refused.",
     }),
   })
   .strict()
@@ -238,6 +242,76 @@ export const ServiceNetwork = z
   .meta({ description: "Network rules for one service: who may call it and what else it may call." });
 export type ServiceNetwork = z.infer<typeof ServiceNetwork>;
 
+/** A container port beyond the main one: another TCP or UDP port, optionally reachable from outside the cluster. */
+export const ServicePort = z
+  .object({
+    name: Name.meta({ description: "Port name, unique in the service. http is taken by the main port.", examples: ["grpc", "syslog"] }),
+    port: Port.meta({ description: "Port the container listens on. Other services reach it at <service>:<port>.", examples: [9000, 5514] }),
+    protocol: z.enum(["TCP", "UDP"]).default("TCP").meta({ description: "TCP or UDP." }),
+    public: z.boolean().default(false).meta({
+      description:
+        "Reachable from outside the cluster through a LoadBalancer Service named <service>-public, on the same port. Only on clusters where an admin allows load balancers; other deploys are refused. HTTP belongs on ingress instead.",
+    }),
+    sourceRanges: z
+      .array(z.string().regex(/^[0-9a-fA-F:.]+\/[0-9]{1,3}$/, { message: "use CIDR notation such as 203.0.113.0/24" }))
+      .optional()
+      .meta({ description: "With public: only these client networks may connect. Leave it out to allow any address.", examples: [["203.0.113.0/24"]] }),
+  })
+  .strict()
+  .refine((p) => p.public || p.sourceRanges === undefined, { message: "sourceRanges needs public: true" })
+  .meta({ description: "An extra TCP or UDP port." });
+export type ServicePort = z.infer<typeof ServicePort>;
+
+/** A helper container in a service's pod: a sidecar that runs beside it, or an init container that runs to completion first. */
+export const HelperContainer = z
+  .object({
+    name: Name.meta({ description: "Container name, unique in the pod and different from the service name.", examples: ["proxy", "migrate"] }),
+    image: z.string().min(1).meta({
+      description: "Image repository. Like a service image, it must pass the gates for the environment: register and promote it, and the platform pins the digest.",
+      examples: ["ghcr.io/acme/shop-api"],
+    }),
+    command: z.array(z.string()).optional().meta({ description: "Overrides the image's entrypoint." }),
+    args: z.array(z.string()).optional().meta({ description: "Overrides the image's arguments.", examples: [["migrate", "up"]] }),
+    env: z.record(EnvVarName, z.string()).default({}).meta({ description: "Plain settings. The service's catalog connections and LAUNCHPAD_*_URL variables are set too." }),
+    secretEnv: z.record(EnvVarName, z.string()).default({}).meta({ description: "Variables filled from secrets, as on a service." }),
+    resources: Resources.prefault({}),
+  })
+  .strict()
+  .meta({ description: "A container that shares the service's pod: same network, its own image and resources." });
+export type HelperContainer = z.infer<typeof HelperContainer>;
+
+/** A scheduled job: a container that runs to completion on a cron schedule. */
+export const Job = z
+  .object({
+    name: Name.meta({ description: "Unique in the app, across services, jobs and dependencies.", examples: ["nightly-report"] }),
+    image: z.string().min(1).meta({ description: "Image repository. Must pass the gates for the environment, like a service image.", examples: ["ghcr.io/acme/shop-jobs"] }),
+    schedule: z
+      .string()
+      .regex(/^(@(yearly|annually|monthly|weekly|daily|midnight|hourly)|(\S+\s+){4}\S+)$/, { message: "use a five-field cron expression such as \"15 2 * * *\", or @daily" })
+      .meta({ description: "Cron schedule, five fields, in timeZone.", examples: ["15 2 * * *", "@hourly"] }),
+    timeZone: z.string().min(1).max(64).optional().meta({ description: "IANA time zone for the schedule. Defaults to UTC.", examples: ["Europe/Berlin"] }),
+    command: z.array(z.string()).optional().meta({ description: "Overrides the image's entrypoint." }),
+    args: z.array(z.string()).optional().meta({ description: "Overrides the image's arguments.", examples: [["report", "--yesterday"]] }),
+    env: z.record(EnvVarName, z.string()).default({}).meta({ description: "Plain settings." }),
+    secretEnv: z.record(EnvVarName, z.string()).default({}).meta({ description: "Variables filled from secrets, as on a service." }),
+    inputEnv: z.record(EnvVarName, Name).default({}).meta({ description: "Variables filled from inputs, as on a service." }),
+    uses: z.array(Name).default([]).meta({ description: "Dependencies the job connects to, by name." }),
+    resources: Resources.prefault({}),
+    tmpSize: Quantity.default("64Mi").meta({ description: "Size of the writable /tmp." }),
+    trustCA: z.boolean().default(false).meta({ description: "Also trust the org's private CA, as on a service." }),
+    concurrency: z
+      .enum(["Forbid", "Replace", "Allow"])
+      .default("Forbid")
+      .meta({ description: "When a run is still going at the next scheduled time: Forbid skips the new run, Replace stops the old one, Allow runs both." }),
+    timeoutSeconds: z.number().int().min(30).max(86400).default(3600).meta({ description: "Stop a run that takes longer than this." }),
+    retries: z.number().int().min(0).max(10).default(1).meta({ description: "Times a failed run is retried before it counts as failed." }),
+    suspend: perTier(z.boolean()).optional().meta({ description: "Do not start new runs. Set per environment to run a job only in some.", examples: [{ dev: true }] }),
+    egress: z.array(EgressRule).default([]).meta({ description: "External networks or hosts only this job may call, on top of the app-wide egress." }),
+  })
+  .strict()
+  .meta({ description: "A container that runs on a schedule and exits." });
+export type Job = z.infer<typeof Job>;
+
 export const Service = z
   .object({
     name: Name.meta({
@@ -321,6 +395,13 @@ export const Service = z
       description: "Also trust the org's private CA: mounts it at /etc/launchpad/ca and sets NODE_EXTRA_CA_CERTS and SSL_CERT_DIR.",
     }),
     network: ServiceNetwork.optional(),
+    ports: z.array(ServicePort).default([]).meta({ description: "More TCP or UDP ports beyond port, for gRPC, syslog, game servers and the like." }),
+    sidecars: z.array(HelperContainer).default([]).meta({
+      description: "Containers that run beside the service in the same pod for its whole life, such as a proxy or log shipper. They start before the service and stop after it.",
+    }),
+    initContainers: z.array(HelperContainer).default([]).meta({
+      description: "Containers that run to completion, in order, before the service starts, such as database migrations. A failure stops the rollout.",
+    }),
   })
   .strict()
   .meta({ description: "A container the app runs." });
@@ -353,6 +434,26 @@ export const Dependency = z
     replicas: perTier(z.number().int().min(1).max(9).meta({ allowed: "a whole number from 1 to 9" }))
       .optional()
       .meta({ description: "Instances. Defaults to 1 in dev and test and a replicated set in stage and prod; org admins can change the defaults." }),
+    shareWith: z
+      .array(Name)
+      .default([])
+      .meta({
+        description:
+          "Other projects (by name) whose environment of the same name may connect to this PostgreSQL. They declare it with from. Only postgres can be shared, and both environments must run on the same cluster.",
+        examples: [["billing"]],
+      }),
+    from: z
+      .object({
+        project: Name.meta({ description: "Project that owns the database." }),
+        dependency: Name.meta({ description: "The dependency's name in that project." }),
+      })
+      .strict()
+      .optional()
+      .meta({
+        description:
+          "Use another project's PostgreSQL instead of running one. The owner must list this project in shareWith. version, storage and replicas are the owner's; leave them out.",
+        examples: [{ project: "orders", dependency: "orders-db" }],
+      }),
   })
   .strict()
   .meta({ description: "A managed service from the catalog, run by an operator in the environment's namespace." });
@@ -369,6 +470,7 @@ export const LaunchpadSpec = z
       .strict()
       .meta({ description: "About the app." }),
     services: z.array(Service).min(1).meta({ description: "The containers the app runs, at least one." }),
+    jobs: z.array(Job).default([]).meta({ description: "Containers that run on a schedule and exit (CronJobs)." }),
     dependencies: z.array(Dependency).default([]).meta({ description: "Managed PostgreSQL, Redis and buckets from the service catalog." }),
     /**
      * Outbound traffic is denied by default (zero trust). List the external
@@ -386,17 +488,49 @@ export const LaunchpadSpec = z
   .strict()
   .superRefine((spec, ctx) => {
     const seen = new Set<string>();
-    for (const [i, item] of [...spec.services, ...spec.dependencies].entries()) {
-      if (seen.has(item.name)) {
-        const inServices = i < spec.services.length;
-        ctx.addIssue({
-          code: "custom",
-          path: inServices ? ["services", i, "name"] : ["dependencies", i - spec.services.length, "name"],
-          message: `"${item.name}" is used twice; service and dependency names must be unique`,
+    const named: [string, number, string][] = [
+      ...spec.services.map((s, i): [string, number, string] => ["services", i, s.name]),
+      ...spec.jobs.map((j, i): [string, number, string] => ["jobs", i, j.name]),
+      ...spec.dependencies.map((d, i): [string, number, string] => ["dependencies", i, d.name]),
+    ];
+    for (const [list, i, name] of named) {
+      if (seen.has(name)) {
+        ctx.addIssue({ code: "custom", path: [list, i, "name"], message: `"${name}" is used twice; service, job and dependency names must be unique` });
+      }
+      seen.add(name);
+    }
+    spec.dependencies.forEach((dep, i) => {
+      if (dep.from) {
+        if (dep.kind !== "postgres") ctx.addIssue({ code: "custom", path: ["dependencies", i, "from"], message: "only postgres can be shared between projects" });
+        for (const key of ["version", "storage", "replicas"] as const) {
+          if (dep[key] !== undefined) ctx.addIssue({ code: "custom", path: ["dependencies", i, key], message: `${key} is set by the project that owns the database; remove it` });
+        }
+        if (dep.shareWith.length) ctx.addIssue({ code: "custom", path: ["dependencies", i, "shareWith"], message: "only the owner of a database can share it" });
+        if (dep.from.project === spec.metadata.name) ctx.addIssue({ code: "custom", path: ["dependencies", i, "from", "project"], message: "that is this project; use the dependency directly" });
+      } else if (dep.shareWith.length && dep.kind !== "postgres") {
+        ctx.addIssue({ code: "custom", path: ["dependencies", i, "shareWith"], message: "only postgres can be shared between projects" });
+      }
+    });
+    spec.services.forEach((svc, i) => {
+      const containers = new Set([svc.name]);
+      for (const list of ["sidecars", "initContainers"] as const) {
+        svc[list].forEach((c, j) => {
+          if (containers.has(c.name)) ctx.addIssue({ code: "custom", path: ["services", i, list, j, "name"], message: `container name "${c.name}" is used twice in "${svc.name}"` });
+          containers.add(c.name);
         });
       }
-      seen.add(item.name);
-    }
+      const ports = new Set<string>(svc.port !== undefined ? [`TCP/${svc.port}`] : []);
+      const portNames = new Set(["http"]);
+      svc.ports.forEach((p, j) => {
+        if (portNames.has(p.name)) ctx.addIssue({ code: "custom", path: ["services", i, "ports", j, "name"], message: `port name "${p.name}" is used twice` });
+        if (ports.has(`${p.protocol}/${p.port}`)) ctx.addIssue({ code: "custom", path: ["services", i, "ports", j, "port"], message: `${p.protocol} port ${p.port} is listed twice` });
+        portNames.add(p.name);
+        ports.add(`${p.protocol}/${p.port}`);
+      });
+      if (svc.ingress?.stripPath && svc.ingress.path === "/") {
+        ctx.addIssue({ code: "custom", path: ["services", i, "ingress", "stripPath"], message: "stripPath needs a path other than /" });
+      }
+    });
     spec.dependencies.forEach((dep, i) => {
       if (dep.kind === "bucket" && dep.name.length < 3) {
         ctx.addIssue({
@@ -508,6 +642,31 @@ export const LaunchpadSpec = z
       }
     });
     const deps = new Set(spec.dependencies.map((d) => d.name));
+    spec.jobs.forEach((job, i) => {
+      job.uses.forEach((use, j) => {
+        if (!deps.has(use)) ctx.addIssue({ code: "custom", path: ["jobs", i, "uses", j], message: `"${use}" is not declared under dependencies` });
+      });
+      for (const input of Object.values(job.inputEnv)) {
+        if (!inputs.has(input)) ctx.addIssue({ code: "custom", path: ["jobs", i, "inputEnv"], message: `"${input}" is not declared under inputs` });
+      }
+    });
+    const checkSecretUses = (uses: Record<string, string>, path: (string | number)[]) => {
+      for (const [envName, use] of Object.entries(uses)) {
+        const [secretName, property] = use.split(/\.(.*)/s, 2) as [string, string | undefined];
+        const secret = secrets.get(secretName);
+        if (!secret) ctx.addIssue({ code: "custom", path: [...path, envName], message: `"${secretName}" is not declared under secrets` });
+        else if (secret.properties && (!property || !secret.properties.includes(property))) {
+          ctx.addIssue({ code: "custom", path: [...path, envName], message: `use one of ${secret.properties.map((p) => `${secretName}.${p}`).join(", ")}` });
+        } else if (!secret.properties && property) {
+          ctx.addIssue({ code: "custom", path: [...path, envName], message: `"${secretName}" is a single value; list properties on it to read fields` });
+        }
+      }
+    };
+    spec.jobs.forEach((job, i) => checkSecretUses(job.secretEnv, ["jobs", i, "secretEnv"]));
+    spec.services.forEach((svc, i) => {
+      svc.sidecars.forEach((c, j) => checkSecretUses(c.secretEnv, ["services", i, "sidecars", j, "secretEnv"]));
+      svc.initContainers.forEach((c, j) => checkSecretUses(c.secretEnv, ["services", i, "initContainers", j, "secretEnv"]));
+    });
     spec.services.forEach((svc, i) => {
       svc.uses.forEach((use, j) => {
         if (!deps.has(use)) {
@@ -528,14 +687,32 @@ export type LaunchpadSpec = z.infer<typeof LaunchpadSpec>;
  * secretEnv, never in a file that lives in Git.
  */
 export function credentialEnvIssues(spec: LaunchpadSpec): SpecIssue[] {
-  return spec.services.flatMap((svc, i) =>
-    Object.entries(svc.env)
+  const check = (env: Record<string, string>, path: string): SpecIssue[] =>
+    Object.entries(env)
       .filter(([name, value]) => value && CREDENTIAL_NAME.test(name))
       .map(([name]) => ({
-        path: `services[${i}].env.${name}`,
+        path: `${path}.env.${name}`,
         message: `${name} looks like a credential; declare it under secrets and read it with secretEnv, never as a plain value`,
-      })),
-  );
+      }));
+  return [
+    ...spec.services.flatMap((svc, i) => [
+      ...check(svc.env, `services[${i}]`),
+      ...svc.sidecars.flatMap((c, j) => check(c.env, `services[${i}].sidecars[${j}]`)),
+      ...svc.initContainers.flatMap((c, j) => check(c.env, `services[${i}].initContainers[${j}]`)),
+    ]),
+    ...spec.jobs.flatMap((job, i) => check(job.env, `jobs[${i}]`)),
+  ];
+}
+
+/** Every image the app runs, keyed as the deploy pins them: service, service/container, or job name. */
+export function imageSlots(spec: LaunchpadSpec): { key: string; image: string }[] {
+  return [
+    ...spec.services.flatMap((svc) => [
+      { key: svc.name, image: svc.image },
+      ...[...svc.sidecars, ...svc.initContainers].map((c) => ({ key: `${svc.name}/${c.name}`, image: c.image })),
+    ]),
+    ...spec.jobs.map((job) => ({ key: job.name, image: job.image })),
+  ];
 }
 
 export interface SpecIssue {
@@ -576,6 +753,15 @@ const FIELDS: Record<string, readonly string[]> = {
   egress: Object.keys(EgressRule.shape),
   "services.network": Object.keys(ServiceNetwork.shape),
   "services.network.egress": Object.keys(EgressRule.shape),
+  "services.ports": Object.keys(ServicePort.shape),
+  "services.sidecars": Object.keys(HelperContainer.shape),
+  "services.initContainers": Object.keys(HelperContainer.shape),
+  "services.sidecars.resources": Object.keys(Resources.shape),
+  "services.initContainers.resources": Object.keys(Resources.shape),
+  jobs: Object.keys(Job.shape),
+  "jobs.resources": Object.keys(Resources.shape),
+  "jobs.egress": Object.keys(EgressRule.shape),
+  "dependencies.from": ["project", "dependency"],
   secrets: Object.keys(SecretRef.shape),
   inputs: Object.keys(InputRef.shape),
 };
@@ -583,7 +769,8 @@ const FIELDS: Record<string, readonly string[]> = {
 /** Field names agents often borrow from Compose, Kubernetes or other platforms, and what Launchpad calls them. */
 const ALIASES: Record<string, Record<string, string>> = {
   services: {
-    ports: "port (one number)",
+    containers: "sidecars or initContainers",
+    initcontainers: "initContainers",
     containerPort: "port",
     targetPort: "port",
     expose: "ingress",
@@ -619,10 +806,13 @@ const ALIASES: Record<string, Record<string, string>> = {
     name: "metadata.name",
     version: "apiVersion",
     databases: "dependencies",
+    cronjobs: "jobs",
+    cronJobs: "jobs",
+    cron: "jobs",
     env: "services[].env",
     ingress: "services[].ingress",
   },
-  "services.ingress": { hostname: "host", domain: "host", prefix: "path", port: "the service's port (ingress always targets it)" },
+  "services.ingress": { hostname: "host", domain: "host", prefix: "path", port: "the service's port (ingress always targets it)", rewrite: "stripPath", rewriteTarget: "stripPath", stripPrefix: "stripPath" },
   "services.healthCheck": { url: "path", endpoint: "path", httpGet: "path", readinessPath: "path", liveness: "livenessPath", livenessProbe: "livenessPath" },
   dependencies: { type: "kind", image: "kind and version (the platform picks the image)", size: "storage" },
 };
@@ -704,6 +894,10 @@ const TYPE_FIXES: Record<string, (value: unknown) => string | undefined> = {
   "services.uses": (v) => (typeof v === "string" ? `uses is a list: write uses: [${v}]` : undefined),
   "services.healthCheck": (v) => (typeof v === "string" ? `write healthCheck: { path: ${v} }` : undefined),
   services: (v) => (v && typeof v === "object" && !Array.isArray(v) ? "services is a list: start each service with - name: <name>" : undefined),
+  "services.ports": (v) =>
+    typeof v === "number" || typeof v === "string"
+      ? "use port: <number> for the port the app serves HTTP on; ports lists extra TCP or UDP ports as { name, port, protocol }"
+      : undefined,
   dependencies: (v) => (v && typeof v === "object" && !Array.isArray(v) ? "dependencies is a list: start each with - name: <name>" : undefined),
 };
 

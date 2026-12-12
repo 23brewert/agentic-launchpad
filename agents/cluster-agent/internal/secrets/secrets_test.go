@@ -79,3 +79,17 @@ func TestReconcileCreatesMissingAndKeepsExisting(t *testing.T) {
 		t.Fatalf("second pass created %v", again.Created)
 	}
 }
+
+func TestReconcileSetsTypeAndLabels(t *testing.T) {
+	client := fake.NewClientset(listing("shop-dev", `[{"name":"orders-db-share-billing","keys":["password"],"templates":{"username":"share_billing"},"type":"kubernetes.io/basic-auth","labels":{"cnpg.io/reload":"true","app.kubernetes.io/managed-by":"someone-else"}}]`))
+	if res := Reconcile(context.Background(), client); len(res.Errors) != 0 {
+		t.Fatal(res.Errors)
+	}
+	got, _ := client.CoreV1().Secrets("shop-dev").Get(context.Background(), "orders-db-share-billing", metav1.GetOptions{})
+	if got.Type != corev1.SecretTypeBasicAuth || got.Labels["cnpg.io/reload"] != "true" || got.Labels[ManagedByLabel] != managedBy {
+		t.Fatalf("type %q labels %v", got.Type, got.Labels)
+	}
+	if string(got.Data["username"]) != "share_billing" || len(got.Data["password"]) == 0 {
+		t.Fatalf("data %v", got.Data)
+	}
+}

@@ -19,6 +19,8 @@ examples: replace `example.internal`, the namespaces and addresses with your own
 | Secret store shows `permission denied` or `invalid audience` from Vault | [Vault as a secret store](#vault-as-a-secret-store) |
 | Notification channel fails with `ENOENT ... /etc/launchpad/channels/...` | [Notification channel secret key](#notification-channel-secret-key) |
 | Ingress IP changes after a reboot, or app hostnames do not resolve | [MetalLB address and wildcard DNS](#metallb-address-and-wildcard-dns) |
+| Deploy refused with `load_balancers_not_allowed` or `strip_path_unsupported` | [Ports and path stripping](#ports-and-path-stripping) |
+| Deploy refused with `dependency_not_shared`, or a shared database's `_URL` is empty | [Shared PostgreSQL](#shared-postgresql) |
 | Deploy refused with `budget_cap_exceeded` | [Budget hard cap](#budget-hard-cap) |
 | OIDC sign-in fails with `not_provisioned`, or the IdP's SCIM test fails | [SCIM provisioning](#scim-provisioning) |
 | Backup job fails | [Database backup job](#database-backup-job) |
@@ -344,3 +346,14 @@ kubectl -n launchpad logs job/<job> -c upload
 - **`Permission denied` writing `/backup`**: the volume does not honor `fsGroup`. Set `backup.runAsUser` to the UID that owns the volume, or use `persistence.existingClaim`.
 - **Timeout or `Could not connect`** in `upload`: with `networkPolicy.egress` set, add a rule for the S3 endpoint. With a private CA, set `trustedCA` so the upload trusts it.
 - **`AccessDenied`**: the keys in `backup.s3.secretName` need `s3:PutObject` on the bucket and prefix.
+
+## Ports and path stripping
+
+- **`load_balancers_not_allowed`**: the app marks a port `public` and the cluster does not allow load balancers. A platform admin turns on **Allow load balancers** on the cluster's **Network** tab, once the cluster has a load balancer implementation (MetalLB, kube-vip or the cloud's). Without one, the `<service>-public` Service stays `Pending` with no external address.
+- **`strip_path_unsupported`**: `ingress.stripPath` works on Traefik and ingress-nginx. On other ingress classes, serve the prefix in the app and leave `stripPath` out.
+
+## Shared PostgreSQL
+
+- **`dependency_not_shared`**: the message says which step is missing. The owner project must list the consumer in the dependency's `shareWith` and deploy the same environment first, on the same cluster.
+- **The consumer's pods fail with a missing secret `shared-<name>`**: check the External Secret, `kubectl -n <consumer>-<env> describe externalsecret shared-<name>`. `forbidden` means the owner's Role is missing (the owner has not deployed with `shareWith`); `not found` means the cluster agent has not created the password secret in the owner's namespace yet.
+- **CloudNativePG does not create the role**: the password secret `<dependency>-share-<consumer>` must be `kubernetes.io/basic-auth` with the label `cnpg.io/reload: "true"`. Agents older than this release create it as Opaque; upgrade the agent, delete the secret, and the agent creates it again.

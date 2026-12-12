@@ -396,3 +396,156 @@ egress:
     expect(messages).toMatch(/either cidr or host/);
   });
 });
+
+describe("workload shapes", () => {
+  const D = (c: string) => "sha256:" + c.repeat(64);
+  const YAML = `
+apiVersion: launchpad/v1alpha1
+kind: App
+metadata: { name: shop }
+services:
+  - name: api
+    image: ghcr.io/example/shop-api
+    port: 9000
+    uses: [orders-db]
+    ingress: { path: /api, stripPath: true }
+    ports:
+      - { name: grpc, port: 9090 }
+      - { name: syslog, port: 5514, protocol: UDP, public: true, sourceRanges: [203.0.113.0/24] }
+    sidecars:
+      - { name: proxy, image: ghcr.io/example/proxy, args: [--port, "15000"] }
+    initContainers:
+      - { name: migrate, image: ghcr.io/example/shop-api, args: [migrate] }
+jobs:
+  - name: nightly
+    image: ghcr.io/example/shop-jobs
+    schedule: "15 2 * * *"
+    timeZone: Europe/Berlin
+    uses: [orders-db]
+    suspend: { dev: true }
+    egress: [{ cidr: 198.51.100.0/24, ports: [443] }]
+dependencies:
+  - name: orders-db
+    kind: postgres
+    shareWith: [billing]
+`;
+  const images = {
+    api: `ghcr.io/example/shop-api@${D("a")}`,
+    "api/proxy": `ghcr.io/example/proxy@${D("b")}`,
+    "api/migrate": `ghcr.io/example/shop-api@${D("a")}`,
+    nightly: `ghcr.io/example/shop-jobs@${D("c")}`,
+  };
+  const base = { project: "shop", tier: "dev" as const, images, baseDomain: "apps.example.com", ingressClassName: "traefik", loadBalancers: true };
+  const parsedSpec = () => {
+    const p = parseSpec(YAML);
+    if (!p.ok) throw new Error(JSON.stringify(p.issues));
+    return p.spec;
+  };
+
+  it("runs sidecars as native sidecars before init containers, with the service's connections", () => {
+    const { objects } = renderEnvironment(parsedSpec(), base);
+    const pod = find(objects, "Deployment", "api")[0].spec.template.spec;
+    expect(pod.initContainers.map((c: any) => [c.name, c.restartPolicy])).toEqual([["proxy", "Always"], ["migrate", undefined]]);
+    expect(pod.initContainers[1].image).toBe(images["api/migrate"]);
+    expect(pod.initContainers[1].env.map((e: any) => e.name)).toContain("ORDERS_DB_URL");
+    expect(pod.initContainers[0].securityContext.readOnlyRootFilesystem).toBe(true);
+  });
+
+  it("adds extra ports, and a LoadBalancer only for public ones", () => {
+    const { objects } = renderEnvironment(parsedSpec(), base);
+    expect(find(objects, "Service", "api")[0].spec.ports.map((p: any) => `${p.name}/${p.protocol}/${p.port}`)).toEqual(["http/TCP/80", "grpc/TCP/9090", "syslog/UDP/5514"]);
+    const lb = find(objects, "Service", "api-public")[0];
+    expect(lb.spec.type).toBe("LoadBalancer");
+    expect(lb.spec.ports).toEqual([{ name: "syslog", port: 5514, targetPort: "syslog", protocol: "UDP" }]);
+    expect(lb.spec.loadBalancerSourceRanges).toEqual(["203.0.113.0/24"]);
+    expect(find(objects, "ResourceQuota")[0].spec.hard["services.loadbalancers"]).toBe("1");
+    expect(find(objects, "NetworkPolicy", "allow-public-api")[0].spec.ingress[0]).toEqual({ from: [{ ipBlock: { cidr: "203.0.113.0/24" } }], ports: [{ protocol: "UDP", port: 5514 }] });
+  });
+
+  it("refuses public ports on clusters without load balancers", () => {
+    expect(() => renderEnvironment(parsedSpec(), { ...base, loadBalancers: false })).toThrow(/does not allow load balancers/);
+  });
+
+  it("strips the path with a Traefik middleware, or an nginx rewrite, and refuses other classes", () => {
+    const traefik = renderEnvironment(parsedSpec(), base).objects;
+    expect(find(traefik, "Middleware", "api-strip-path")[0].spec.stripPrefix.prefixes).toEqual(["/api"]);
+    expect(find(traefik, "Ingress", "api")[0].metadata.annotations["traefik.ingress.kubernetes.io/router.middlewares"]).toBe("shop-dev-api-strip-path@kubernetescrd");
+    const nginx = renderEnvironment(parsedSpec(), { ...base, ingressClassName: "nginx" }).objects;
+    const ing = find(nginx, "Ingress", "api")[0];
+    expect(ing.metadata.annotations["nginx.ingress.kubernetes.io/rewrite-target"]).toBe("/$2");
+    expect(ing.spec.rules[0].http.paths[0]).toMatchObject({ path: "/api(/|$)(.*)", pathType: "ImplementationSpecific" });
+    expect(() => renderEnvironment(parsedSpec(), { ...base, ingressClassName: "haproxy" })).toThrow(/stripPath/);
+  });
+
+  it("renders jobs as hardened CronJobs with their own egress", () => {
+    const { objects } = renderEnvironment(parsedSpec(), base);
+    const cron = find(objects, "CronJob", "nightly")[0];
+    expect(cron.spec).toMatchObject({ schedule: "15 2 * * *", timeZone: "Europe/Berlin", concurrencyPolicy: "Forbid", suspend: true });
+    const pod = cron.spec.jobTemplate.spec.template.spec;
+    expect(pod.automountServiceAccountToken).toBe(false);
+    expect(pod.containers[0].image).toBe(images.nightly);
+    expect(pod.containers[0].env.map((e: any) => e.name)).toContain("ORDERS_DB_URL");
+    expect(find(objects, "NetworkPolicy", "allow-egress-nightly")).toHaveLength(1);
+    expect((renderEnvironment(parsedSpec(), { ...base, tier: "prod" }).objects.find((o) => o.kind === "CronJob") as any).spec.suspend).toBe(false);
+  });
+
+  it("shares a PostgreSQL: a role and secret per consumer, readable only from its namespace", () => {
+    const { objects, generatedSecrets } = renderEnvironment(parsedSpec(), base);
+    const cluster = find(objects, "Cluster", "orders-db")[0];
+    expect(cluster.spec.managed.roles).toEqual([
+      { name: "share_billing", ensure: "present", comment: "Launchpad project billing", login: true, inRoles: ["app"], passwordSecret: { name: "orders-db-share-billing" } },
+    ]);
+    expect(generatedSecrets.find((s) => s.name === "orders-db-share-billing")).toMatchObject({ type: "kubernetes.io/basic-auth", labels: { "cnpg.io/reload": "true" }, templates: { username: "share_billing" } });
+    expect(find(objects, "Role", "read-orders-db-share-billing")[0].rules[0].resourceNames).toEqual(["orders-db-share-billing"]);
+    expect(find(objects, "RoleBinding", "read-orders-db-share-billing")[0].subjects[0]).toEqual({ kind: "ServiceAccount", name: "launchpad-shared-reader", namespace: "billing-dev" });
+    expect(find(objects, "NetworkPolicy", "allow-share-orders-db-billing")[0].spec.ingress[0].from[0].namespaceSelector.matchLabels["kubernetes.io/metadata.name"]).toBe("billing-dev");
+  });
+
+  it("connects a consumer to the owner's PostgreSQL through External Secrets", () => {
+    const consumer = parseSpec(`
+apiVersion: launchpad/v1alpha1
+kind: App
+metadata: { name: billing }
+services:
+  - { name: web, image: ghcr.io/example/billing, port: 8080, uses: [orders] }
+dependencies:
+  - { name: orders, kind: postgres, from: { project: shop, dependency: orders-db } }
+`);
+    if (!consumer.ok) throw new Error(JSON.stringify(consumer.issues));
+    const { objects } = renderEnvironment(consumer.spec, { project: "billing", tier: "dev", images: { web: `ghcr.io/example/billing@${D("d")}` }, baseDomain: "apps.example.com" });
+    expect(find(objects, "Cluster")).toHaveLength(0);
+    const store = find(objects, "SecretStore", "shared-orders")[0];
+    expect(store.spec.provider.kubernetes.remoteNamespace).toBe("shop-dev");
+    expect(find(objects, "ExternalSecret", "shared-orders")[0].spec.data[0].remoteRef).toEqual({ key: "orders-db-share-billing", property: "uri" });
+    const env = find(objects, "Deployment", "web")[0].spec.template.spec.containers[0].env;
+    expect(env.find((e: any) => e.name === "ORDERS_URL").valueFrom.secretKeyRef).toEqual({ name: "shared-orders", key: "uri" });
+    expect(find(objects, "NetworkPolicy", "allow-shared-orders")[0].spec.egress[0].to[0].namespaceSelector.matchLabels["kubernetes.io/metadata.name"]).toBe("shop-dev");
+  });
+
+  it("rejects shapes that cannot work", () => {
+    const bad = parseSpec(`
+apiVersion: launchpad/v1alpha1
+kind: App
+metadata: { name: billing }
+services:
+  - name: web
+    image: x
+    port: 8080
+    ingress: { path: /, stripPath: true }
+    ports: [{ name: http, port: 8080 }, { name: a, port: 53, protocol: UDP, sourceRanges: [198.51.100.0/24] }]
+    sidecars: [{ name: web, image: y }]
+dependencies:
+  - { name: cache, kind: redis, shareWith: [shop] }
+  - { name: orders, kind: postgres, version: "18", from: { project: shop, dependency: orders-db } }
+`);
+    expect(bad.ok).toBe(false);
+    if (bad.ok) return;
+    const messages = bad.issues.map((i) => i.message).join("\n");
+    expect(messages).toMatch(/stripPath needs a path other than \//);
+    expect(messages).toMatch(/port name "http" is used twice/);
+    expect(messages).toMatch(/sourceRanges needs public: true/);
+    expect(messages).toMatch(/container name "web" is used twice/);
+    expect(messages).toMatch(/only postgres can be shared/);
+    expect(messages).toMatch(/version is set by the project that owns the database/);
+  });
+});

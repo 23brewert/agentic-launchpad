@@ -10,7 +10,7 @@ import {
   type RenderContext,
 } from "./context.js";
 import { LABELS, commonLabels, envPrefix, namespaceName } from "./labels.js";
-import { type EgressRule, forTier, type LaunchpadSpec, type Service } from "./spec.js";
+import { type EgressRule, forTier, type HelperContainer, imageSlots, type Job, type LaunchpadSpec, type Service } from "./spec.js";
 import { credentialsFor, registryPullSecretName, secretEnvVars, secretObjects } from "./secrets.js";
 
 /**
@@ -35,14 +35,15 @@ export const GENERATED_SECRETS_CONFIGMAP = "launchpad-generated-secrets";
 
 const DIGEST_REF = /^[^\s@]+@sha256:[a-f0-9]{64}$/;
 
-function resolveImage(svc: Service, ctx: RenderContext): string {
-  const image = ctx.images[svc.name] ?? svc.image;
-  if (!DIGEST_REF.test(image)) {
+/** The pinned image for one slot: a service name, service/container, or a job name (see imageSlots). */
+function resolveImage(key: string, image: string, ctx: RenderContext): string {
+  const pinned = ctx.images[key] ?? image;
+  if (!DIGEST_REF.test(pinned)) {
     throw new RenderError(
-      `service "${svc.name}" has no image pinned by digest for ${ctx.tier}; images must pass the gates and be referenced as repository@sha256:<digest>`,
+      `"${key}" has no image pinned by digest for ${ctx.tier}; images must pass the gates and be referenced as repository@sha256:<digest>`,
     );
   }
-  return image;
+  return pinned;
 }
 
 /** Env var prefix for one service's URLs, for example LAUNCHPAD_WEB_APP for service web-app. */
@@ -67,6 +68,11 @@ export function redirectStyle(ingressClassName: string | undefined): "traefik" |
   if (name.includes("traefik")) return "traefik";
   if (name.includes("nginx")) return "nginx";
   return undefined;
+}
+
+/** Traefik Middleware that removes a service's path prefix (ingress.stripPath). */
+export function stripMiddlewareName(service: string): string {
+  return `${service}-strip-path`;
 }
 
 /** Name of the Traefik Middleware that redirects plain HTTP in each environment namespace. */
@@ -103,8 +109,9 @@ function hostFor(svc: Service, ctx: RenderContext): string {
   return `${label}-${suffix}.${ctx.baseDomain}`;
 }
 
-function namespaceObjects(ctx: RenderContext, ns: string): K8sObject[] {
+function namespaceObjects(spec: LaunchpadSpec, ctx: RenderContext, ns: string): K8sObject[] {
   const labels = commonLabels(ctx);
+  const publicServices = spec.services.filter((s) => s.ports.some((p) => p.public)).length;
   const quota = ctx.quota ?? DEFAULT_QUOTAS[ctx.tier]!;
   return [
     {
@@ -133,7 +140,7 @@ function namespaceObjects(ctx: RenderContext, ns: string): K8sObject[] {
           "requests.storage": quota.storage,
           persistentvolumeclaims: String(quota.persistentVolumeClaims),
           pods: String(quota.pods),
-          "services.loadbalancers": "0",
+          "services.loadbalancers": String(ctx.loadBalancers ? publicServices : 0),
           "services.nodeports": "0",
         },
       },
@@ -236,6 +243,21 @@ function networkPolicies(spec: LaunchpadSpec, ctx: RenderContext, ns: string): K
     );
   }
 
+  // TCP and UDP ports exposed through a load balancer: clients come from
+  // anywhere, or only from the listed networks.
+  for (const svc of spec.services) {
+    const open = svc.ports.filter((p) => p.public);
+    if (open.length === 0) continue;
+    const ranges = [...new Set(open.flatMap((p) => p.sourceRanges ?? ["0.0.0.0/0", "::/0"]))];
+    policies.push(
+      np(`allow-public-${svc.name}`, {
+        podSelector: { matchLabels: { [LABELS.service]: svc.name } },
+        policyTypes: ["Ingress"],
+        ingress: [{ from: ranges.map((cidr) => ({ ipBlock: { cidr } })), ports: open.map((p) => ({ protocol: p.protocol, port: p.port })) }],
+      }),
+    );
+  }
+
   // Prometheus and other scrapers read metrics from services and catalog
   // exporters (Redis 9121, PostgreSQL 9187) on ports Launchpad does not know.
   if (ctx.monitoringNamespaces?.length) {
@@ -289,8 +311,8 @@ function networkPolicies(spec: LaunchpadSpec, ctx: RenderContext, ns: string): K
       }),
     );
   }
-  for (const svc of spec.services) {
-    const own = cidrRules(svc.network?.egress ?? []);
+  for (const svc of [...spec.services.map((s) => ({ name: s.name, egress: s.network?.egress ?? [] })), ...spec.jobs]) {
+    const own = cidrRules(svc.egress);
     if (own.length === 0) continue;
     policies.push(
       np(`allow-egress-${svc.name}`, {
@@ -331,15 +353,15 @@ function hostEgressPolicies(spec: LaunchpadSpec, ctx: RenderContext, ns: string)
   const out: K8sObject[] = [];
   const appWide = toFqdns(spec.egress);
   if (appWide.length) out.push(cnp("allow-declared-hosts", { matchExpressions: [{ key: LABELS.service, operator: "Exists" }] }, appWide));
-  for (const svc of spec.services) {
-    const own = toFqdns(svc.network?.egress ?? []);
+  for (const svc of [...spec.services.map((s) => ({ name: s.name, egress: s.network?.egress ?? [] })), ...spec.jobs]) {
+    const own = toFqdns(svc.egress);
     if (own.length) out.push(cnp(`allow-hosts-${svc.name}`, { matchLabels: { [LABELS.service]: svc.name } }, own));
   }
   return out;
 }
 
 /** Env vars from inputs. Deploy checks first that every needed input is set; a gap here is a bug. Inputs not needed in this tier are left out. */
-function inputEnvVars(svc: Service, ctx: RenderContext, spec: LaunchpadSpec): EnvVar[] {
+function inputEnvVars(svc: Pick<Service, "inputEnv">, ctx: RenderContext, spec: LaunchpadSpec): EnvVar[] {
   return Object.entries(svc.inputEnv).flatMap(([name, input]) => {
     const def = spec.inputs.find((i) => i.name === input);
     if (def?.tiers && !def.tiers.includes(ctx.tier)) return [];
@@ -347,6 +369,38 @@ function inputEnvVars(svc: Service, ctx: RenderContext, spec: LaunchpadSpec): En
     if (value === undefined) throw new RenderError(`input "${input}" has no value for ${ctx.tier}; set it before deploying`);
     return [{ name, value }];
   });
+}
+
+const CONTAINER_SECURITY = {
+  allowPrivilegeEscalation: false,
+  readOnlyRootFilesystem: true,
+  runAsNonRoot: true,
+  capabilities: { drop: ["ALL"] },
+};
+
+/** A sidecar or init container: the pod's /tmp and CA, the service's connections, its own image and settings. */
+function helperContainer(
+  svc: Service,
+  c: HelperContainer,
+  ctx: RenderContext,
+  spec: LaunchpadSpec,
+  shared: EnvVar[],
+  sidecar: boolean,
+): Record<string, unknown> {
+  const env: EnvVar[] = [...Object.entries(c.env).map(([name, value]) => ({ name, value })), ...secretEnvVars(c, spec), ...shared.filter((e) => !(e.name in c.env) && !(e.name in c.secretEnv))];
+  return {
+    name: c.name,
+    image: resolveImage(`${svc.name}/${c.name}`, c.image, ctx),
+    imagePullPolicy: "IfNotPresent",
+    // A native sidecar: an init container that keeps running beside the app.
+    ...(sidecar ? { restartPolicy: "Always" } : {}),
+    ...(c.command ? { command: c.command } : {}),
+    ...(c.args ? { args: c.args } : {}),
+    ...(env.length ? { env } : {}),
+    resources: { requests: { cpu: c.resources.cpu, memory: c.resources.memory }, limits: { cpu: c.resources.cpu, memory: c.resources.memory } },
+    securityContext: CONTAINER_SECURITY,
+    volumeMounts: [{ name: "tmp", mountPath: "/tmp" }, ...(svc.trustCA ? [{ name: "trusted-ca", mountPath: CA_BUNDLE_MOUNT, readOnly: true }] : [])],
+  };
 }
 
 function serviceObjects(
@@ -387,8 +441,29 @@ function serviceObjects(
   const liveness =
     probe && svc.healthCheck?.livenessPath && probePort !== undefined ? { httpGet: { path: svc.healthCheck.livenessPath, port: probePort } } : probe;
 
-  // Private registries: the service account pulls with every credential that covers this image.
-  const pullSecrets = credentialsFor([resolveImage(svc, ctx)], ctx).map((c) => registryPullSecretName(c.name));
+  // Private registries: the service account pulls with every credential that covers an image in the pod.
+  const podImages = [resolveImage(svc.name, svc.image, ctx), ...[...svc.sidecars, ...svc.initContainers].map((c) => resolveImage(`${svc.name}/${c.name}`, c.image, ctx))];
+  const pullSecrets = credentialsFor(podImages, ctx).map((c) => registryPullSecretName(c.name));
+  // Helpers share the service's catalog connections, CA settings and URLs, not its own env.
+  const sharedEnv: EnvVar[] = [
+    ...svc.uses.flatMap((dep) => connections[dep] ?? []),
+    ...serviceUrlEnv(spec, ctx),
+    ...(svc.trustCA
+      ? [
+          { name: "NODE_EXTRA_CA_CERTS", value: `${CA_BUNDLE_MOUNT}/ca.crt` },
+          { name: "SSL_CERT_DIR", value: `/etc/ssl/certs:${CA_BUNDLE_MOUNT}` },
+        ]
+      : []),
+  ];
+  // Sidecars first, so they are up before init containers that may need them (a database proxy for migrations).
+  const initContainers = [
+    ...svc.sidecars.map((c) => helperContainer(svc, c, ctx, spec, sharedEnv, true)),
+    ...svc.initContainers.map((c) => helperContainer(svc, c, ctx, spec, sharedEnv, false)),
+  ];
+  const containerPorts = [
+    ...(svc.port !== undefined ? [{ name: "http", containerPort: svc.port, protocol: "TCP" }] : []),
+    ...svc.ports.map((p) => ({ name: p.name, containerPort: p.port, protocol: p.protocol })),
+  ];
   const objects: K8sObject[] = [
     {
       apiVersion: "v1",
@@ -425,14 +500,15 @@ function serviceObjects(
                   ],
                 }
               : {}),
+            ...(initContainers.length ? { initContainers } : {}),
             containers: [
               {
                 name: svc.name,
-                image: resolveImage(svc, ctx),
+                image: resolveImage(svc.name, svc.image, ctx),
                 imagePullPolicy: "IfNotPresent",
                 ...(svc.command ? { command: svc.command } : {}),
                 ...(svc.args ? { args: svc.args } : {}),
-                ...(svc.port !== undefined ? { ports: [{ name: "http", containerPort: svc.port, protocol: "TCP" }] } : {}),
+                ...(containerPorts.length ? { ports: containerPorts } : {}),
                 ...(env.length > 0 ? { env } : {}),
                 resources: {
                   requests: { cpu: svc.resources.cpu, memory: svc.resources.memory },
@@ -445,12 +521,7 @@ function serviceObjects(
                       startupProbe: { ...probe, periodSeconds: 2, failureThreshold: 60 },
                     }
                   : {}),
-                securityContext: {
-                  allowPrivilegeEscalation: false,
-                  readOnlyRootFilesystem: true,
-                  runAsNonRoot: true,
-                  capabilities: { drop: ["ALL"] },
-                },
+                securityContext: CONTAINER_SECURITY,
                 volumeMounts: [
                   { name: "tmp", mountPath: "/tmp" },
                   ...(svc.trustCA ? [{ name: "trusted-ca", mountPath: CA_BUNDLE_MOUNT, readOnly: true }] : []),
@@ -477,7 +548,7 @@ function serviceObjects(
       },
     },
   ];
-  if (svc.port !== undefined) {
+  if (svc.port !== undefined || svc.ports.length) {
     objects.push({
       apiVersion: "v1",
       kind: "Service",
@@ -485,7 +556,33 @@ function serviceObjects(
       spec: {
         type: "ClusterIP",
         selector,
-        ports: [{ name: "http", port: 80, targetPort: "http", protocol: "TCP" }],
+        ports: [
+          ...(svc.port !== undefined ? [{ name: "http", port: 80, targetPort: "http", protocol: "TCP" }] : []),
+          ...svc.ports.map((p) => ({ name: p.name, port: p.port, targetPort: p.name, protocol: p.protocol })),
+        ],
+      },
+    });
+  }
+  const open = svc.ports.filter((p) => p.public);
+  if (open.length) {
+    if (!ctx.loadBalancers) {
+      throw new RenderError(
+        `"${svc.name}" exposes ${open.map((p) => `${p.protocol} ${p.port}`).join(", ")} outside the cluster, but this cluster does not allow load balancers; an admin allows them on the cluster's Network tab, or remove public`,
+        "load_balancers_not_allowed",
+      );
+    }
+    const ranges = [...new Set(open.flatMap((p) => p.sourceRanges ?? []))];
+    objects.push({
+      apiVersion: "v1",
+      kind: "Service",
+      metadata: { name: `${svc.name}-public`, namespace: ns, labels },
+      spec: {
+        type: "LoadBalancer",
+        // Keep the client address, so network policies and logs see who connected.
+        externalTrafficPolicy: "Local",
+        selector,
+        ports: open.map((p) => ({ name: p.name, port: p.port, targetPort: p.name, protocol: p.protocol })),
+        ...(ranges.length && open.every((p) => p.sourceRanges) ? { loadBalancerSourceRanges: ranges } : {}),
       },
     });
   }
@@ -503,12 +600,35 @@ function serviceObjects(
     const host = hostFor(svc, ctx);
     const tls = ingressTls(ctx);
     const annotations: Record<string, string> = {};
+    const middlewares: string[] = [];
+    const style = redirectStyle(ctx.ingressClassName);
     if (tls) {
       annotations[tls.issuerKind === "Issuer" ? "cert-manager.io/issuer" : "cert-manager.io/cluster-issuer"] = tls.issuer;
-      const style = tls.redirect ? redirectStyle(ctx.ingressClassName) : undefined;
-      if (style === "traefik") annotations["traefik.ingress.kubernetes.io/router.middlewares"] = `${ns}-${HTTPS_REDIRECT_MIDDLEWARE}@kubernetescrd`;
-      if (style === "nginx") annotations["nginx.ingress.kubernetes.io/force-ssl-redirect"] = "true";
+      if (tls.redirect && style === "traefik") middlewares.push(`${ns}-${HTTPS_REDIRECT_MIDDLEWARE}@kubernetescrd`);
+      if (tls.redirect && style === "nginx") annotations["nginx.ingress.kubernetes.io/force-ssl-redirect"] = "true";
     }
+    const strip = svc.ingress.stripPath ? svc.ingress.path.replace(/\/+$/, "") : undefined;
+    if (strip) {
+      if (style === "traefik") {
+        middlewares.push(`${ns}-${stripMiddlewareName(svc.name)}@kubernetescrd`);
+        objects.push({
+          apiVersion: "traefik.io/v1alpha1",
+          kind: "Middleware",
+          metadata: { name: stripMiddlewareName(svc.name), namespace: ns, labels },
+          spec: { stripPrefix: { prefixes: [strip] } },
+        });
+      } else if (style === "nginx") {
+        annotations["nginx.ingress.kubernetes.io/use-regex"] = "true";
+        annotations["nginx.ingress.kubernetes.io/rewrite-target"] = "/$2";
+      } else {
+        throw new RenderError(
+          `"${svc.name}" sets ingress.stripPath, which Launchpad supports on Traefik and ingress-nginx; this cluster's ingress class is ${ctx.ingressClassName ?? "the default"}. Serve the path in the app instead, or leave stripPath out`,
+          "strip_path_unsupported",
+        );
+      }
+    }
+    if (middlewares.length) annotations["traefik.ingress.kubernetes.io/router.middlewares"] = middlewares.join(",");
+    const nginxRegex = strip && style === "nginx";
     objects.push({
       apiVersion: "networking.k8s.io/v1",
       kind: "Ingress",
@@ -527,8 +647,9 @@ function serviceObjects(
             http: {
               paths: [
                 {
-                  path: svc.ingress.path,
-                  pathType: "Prefix",
+                  // ingress-nginx strips with a regex path and rewrite-target /$2.
+                  path: nginxRegex ? `${strip}(/|$)(.*)` : svc.ingress.path,
+                  pathType: nginxRegex ? "ImplementationSpecific" : "Prefix",
                   backend: { service: { name: svc.name, port: { name: "http" } } },
                 },
               ],
@@ -539,6 +660,83 @@ function serviceObjects(
     });
   }
   return objects;
+}
+
+/** A CronJob with the same hardening as a service: no API token, non-root, read-only root, pinned digest. */
+function jobObjects(job: Job, ctx: RenderContext, ns: string, connections: Record<string, EnvVar[]>, spec: LaunchpadSpec): K8sObject[] {
+  const labels = { ...commonLabels(ctx), [LABELS.service]: job.name, "app.kubernetes.io/name": job.name };
+  const image = resolveImage(job.name, job.image, ctx);
+  const pullSecrets = credentialsFor([image], ctx).map((c) => registryPullSecretName(c.name));
+  const env: EnvVar[] = [
+    ...Object.entries(job.env).map(([name, value]) => ({ name, value })),
+    ...job.uses.flatMap((dep) => connections[dep] ?? []),
+    ...secretEnvVars(job, spec),
+    ...inputEnvVars(job, ctx, spec),
+    ...serviceUrlEnv(spec, ctx),
+    ...(job.trustCA
+      ? [
+          { name: "NODE_EXTRA_CA_CERTS", value: `${CA_BUNDLE_MOUNT}/ca.crt` },
+          { name: "SSL_CERT_DIR", value: `/etc/ssl/certs:${CA_BUNDLE_MOUNT}` },
+        ]
+      : []),
+  ];
+  return [
+    {
+      apiVersion: "v1",
+      kind: "ServiceAccount",
+      metadata: { name: job.name, namespace: ns, labels },
+      automountServiceAccountToken: false,
+      ...(pullSecrets.length ? { imagePullSecrets: pullSecrets.map((name) => ({ name })) } : {}),
+    },
+    {
+      apiVersion: "batch/v1",
+      kind: "CronJob",
+      metadata: { name: job.name, namespace: ns, labels },
+      spec: {
+        schedule: job.schedule,
+        ...(job.timeZone ? { timeZone: job.timeZone } : {}),
+        concurrencyPolicy: job.concurrency,
+        suspend: forTier(job.suspend, ctx.tier, false),
+        successfulJobsHistoryLimit: 3,
+        failedJobsHistoryLimit: 3,
+        jobTemplate: {
+          metadata: { labels },
+          spec: {
+            backoffLimit: job.retries,
+            activeDeadlineSeconds: job.timeoutSeconds,
+            ttlSecondsAfterFinished: 86400,
+            template: {
+              metadata: { labels },
+              spec: {
+                serviceAccountName: job.name,
+                automountServiceAccountToken: false,
+                enableServiceLinks: false,
+                restartPolicy: "Never",
+                securityContext: { runAsNonRoot: true, seccompProfile: { type: "RuntimeDefault" } },
+                containers: [
+                  {
+                    name: job.name,
+                    image,
+                    imagePullPolicy: "IfNotPresent",
+                    ...(job.command ? { command: job.command } : {}),
+                    ...(job.args ? { args: job.args } : {}),
+                    ...(env.length ? { env } : {}),
+                    resources: { requests: { cpu: job.resources.cpu, memory: job.resources.memory }, limits: { cpu: job.resources.cpu, memory: job.resources.memory } },
+                    securityContext: CONTAINER_SECURITY,
+                    volumeMounts: [{ name: "tmp", mountPath: "/tmp" }, ...(job.trustCA ? [{ name: "trusted-ca", mountPath: CA_BUNDLE_MOUNT, readOnly: true }] : [])],
+                  },
+                ],
+                volumes: [
+                  { name: "tmp", emptyDir: { sizeLimit: job.tmpSize } },
+                  ...(job.trustCA ? [{ name: "trusted-ca", configMap: { name: CA_BUNDLE_CONFIGMAP, items: [{ key: "ca.crt", path: "ca.crt" }], optional: true } }] : []),
+                ],
+              },
+            },
+          },
+        },
+      },
+    },
+  ];
 }
 
 /**
@@ -553,7 +751,7 @@ export function renderEnvironment(spec: LaunchpadSpec, ctx: RenderContext): Rend
   }
   const ns = namespaceName(ctx);
   const catalog = renderCatalog(spec.dependencies, ctx);
-  const objects: K8sObject[] = [...namespaceObjects(ctx, ns), ...networkPolicies(spec, ctx, ns)];
+  const objects: K8sObject[] = [...namespaceObjects(spec, ctx, ns), ...networkPolicies(spec, ctx, ns)];
 
   if (catalog.secrets.length > 0) {
     objects.push({
@@ -568,7 +766,7 @@ export function renderEnvironment(spec: LaunchpadSpec, ctx: RenderContext): Rend
     });
   }
   objects.push(...catalog.objects);
-  objects.push(...secretObjects(spec, ctx, ns, spec.services.map((svc) => resolveImage(svc, ctx))));
+  objects.push(...secretObjects(spec, ctx, ns, imageSlots(spec).map((slot) => resolveImage(slot.key, slot.image, ctx))));
 
   const tls = ingressTls(ctx);
   if (tls?.redirect && redirectStyle(ctx.ingressClassName) === "traefik" && spec.services.some((svc) => svc.ingress)) {
@@ -587,6 +785,7 @@ export function renderEnvironment(spec: LaunchpadSpec, ctx: RenderContext): Rend
       urls[svc.name] = `${ingressTls(ctx) ? "https" : "http"}://${hostFor(svc, ctx)}${svc.ingress.path}`;
     }
   }
+  for (const job of spec.jobs) objects.push(...jobObjects(job, ctx, ns, catalog.connections, spec));
   return { namespace: ns, objects, generatedSecrets: catalog.secrets, urls };
 }
 

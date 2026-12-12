@@ -41,7 +41,10 @@ Call `check_compliance` with the projectId and the current Dockerfile(s), .docke
 | An nginx or Traefik container that routes `/` and `/api` | drop it: give both services the same `ingress.host` with paths `/` and `/api` |
 | `depends_on`, `links`, `networks` | nothing; services in an environment reach each other, and should retry until a dependency is ready |
 | Compose volumes | `/tmp` for scratch space (`tmpSize`), a `bucket` or a database for anything that must survive a restart |
-| A cron or scheduler container | not supported yet; tell the user, and offer a worker that runs the job on a timer |
+| A cron or scheduler container | a `jobs` entry with the same image, a `schedule` and the command it runs |
+| A migration step or init script before the app starts | an `initContainers` entry on the service |
+| A proxy, log shipper or other helper container next to the app | a `sidecars` entry on the service |
+| Compose ports that are not HTTP (gRPC, AMQP, UDP) | `ports` on the service; `public: true` only where the cluster allows load balancers |
 | Compose postgres or mysql container | `kind: postgres` dependency (MySQL apps need a port to PostgreSQL or a platform request; ask the user) |
 | Compose redis container | `kind: redis` dependency |
 | Local disk uploads, S3, MinIO | `kind: bucket` dependency |

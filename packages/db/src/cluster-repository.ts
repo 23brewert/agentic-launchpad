@@ -15,6 +15,8 @@ export interface ClusterNetworkSettings {
   monitoringNamespaces: string[] | null;
   /** The IngressClass environments render; left out keeps the current one, null uses the cluster's default class. */
   ingressClassName?: string | null;
+  /** Let apps expose TCP and UDP ports through LoadBalancer Services; left out keeps the current setting. */
+  loadBalancers?: boolean;
 }
 export interface ClusterFleetSettings {
   mode: ClusterRow["fleetMode"];
@@ -122,6 +124,7 @@ export function createClusterRepository(db: Database) {
             ingressNamespaces: network.ingressNamespaces,
             monitoringNamespaces: network.monitoringNamespaces,
             ...(network.ingressClassName !== undefined ? { ingressClassName: network.ingressClassName } : {}),
+            ...(network.loadBalancers !== undefined ? { loadBalancers: network.loadBalancers } : {}),
           })
           .where(eq(clusters.name, name))
           .returning();

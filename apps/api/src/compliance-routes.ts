@@ -59,7 +59,7 @@ export function registerComplianceRoutes(
     const clusters = options.clusters ? await options.clusters.listClusters() : [];
     return {
       note:
-        "HTTPS, hostnames and the ingress class are set by the platform for each cluster, never in launchpad.yaml. On a cluster with https: true every exposed service gets a cert-manager certificate; redirect: true also sends plain HTTP to HTTPS.",
+        "HTTPS, hostnames and the ingress class are set by the platform for each cluster, never in launchpad.yaml. On a cluster with https: true every exposed service gets a cert-manager certificate; redirect: true also sends plain HTTP to HTTPS. stripPath: true means ingress.stripPath works there; loadBalancers: true means services[].ports[].public works there.",
       clusters: clusters.map((c) => {
         const tls = renderTls(effectiveTls(c.tls, options.tls));
         return {
@@ -68,6 +68,9 @@ export function registerComplianceRoutes(
           ingressClass: c.ingressClassName,
           https: !!tls,
           redirect: !!tls?.redirect,
+          // ingress.stripPath works on Traefik and ingress-nginx; ports[].public needs loadBalancers.
+          stripPath: /traefik|nginx/i.test(c.ingressClassName ?? ""),
+          loadBalancers: c.loadBalancers,
         };
       }),
     };
