@@ -1,6 +1,6 @@
 import { roleAllows, type Role } from "@launchpad/core";
 import { type FormEvent, useState } from "react";
-import { ApiError, api, type Cluster, type EnvironmentDefinition, type EnvironmentRuntime, type EnvironmentView, type ProjectDetail } from "../api.js";
+import { ApiError, api, type Cluster, type RolloutAction, type ServiceStatus, type EnvironmentDefinition, type EnvironmentRuntime, type EnvironmentView, type ProjectDetail } from "../api.js";
 import { formatDateTime } from "../lib/model.js";
 import { Link } from "../lib/router.js";
 import { Badge, describeError, Field, FormDialog, type Tone, useLoad } from "../lib/ui.js";
@@ -8,6 +8,7 @@ import { LogsDialog } from "./LogsDialog.js";
 import { DeployDialog } from "./DeployDialog.js";
 import { type FitView, capacityApi } from "../capacity/capacity.js";
 import { useSession } from "../lib/session.js";
+import { rolloutSummary } from "./rollout.js";
 import { coverageText, ruleLabel, runtimeBadge, trafficSummary } from "./runtime.js";
 
 /** Badge for an environment: phase from the cluster agent, or why there is none. */
@@ -244,6 +245,8 @@ function Card(props: {
   /** Offered when the person may change the project and it has more than one environment. */
   onRemove?: () => void;
   canReadLogs?: boolean;
+  canDeploy?: boolean;
+  canApprove?: boolean;
 }) {
   const { env } = props;
   const [deploying, setDeploying] = useState(false);
@@ -300,6 +303,11 @@ function Card(props: {
               ))}
             </ul>
           )}
+          {env.status.services
+            .filter((s) => s.rollout)
+            .map((s) => (
+              <RolloutRow key={`rollout-${s.name}`} project={props.project} env={env} service={s} canDeploy={props.canDeploy ?? false} canApprove={props.canApprove ?? false} onDone={props.onPlaced} />
+            ))}
           <PodProblems items={[...env.status.services, ...env.status.dependencies]} />
           <RuntimeFacts tier={env.tier} traffic={env.status.traffic} runtime={env.status.runtime} />
           {urls.map(([service, url]) => (
@@ -443,6 +451,8 @@ export function EnvironmentCards({
   const session = useSession();
   const canEdit = session.isPlatformAdmin || session.bindings.some((b) => roleAllows(b.role as Role, "project.update"));
   const canReadLogs = session.isPlatformAdmin || session.bindings.some((b) => roleAllows(b.role as Role, "project.logs"));
+  const canDeploy = session.isPlatformAdmin || session.bindings.some((b) => roleAllows(b.role as Role, "project.deploy"));
+  const canApprove = session.isPlatformAdmin || session.bindings.some((b) => roleAllows(b.role as Role, "promotion.approve"));
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<EnvironmentView | undefined>();
   const changed = () => {
@@ -492,12 +502,78 @@ export function EnvironmentCards({
             onPlaced={reload}
             onRemove={canEdit && env.id && project.environments.length > 1 ? () => setRemoving(env) : undefined}
             canReadLogs={canReadLogs}
+            canDeploy={canDeploy}
+            canApprove={canApprove}
           />
         ))}
       </div>
       {adding && <AddEnvironmentDialog project={project} onClose={() => setAdding(false)} onDone={changed} />}
       {removing && <RemoveEnvironmentDialog project={project} env={removing} onClose={() => setRemoving(undefined)} onDone={changed} />}
     </section>
+  );
+}
+
+/** A canary or blue-green release, with promote and abort. */
+function RolloutRow(props: { project: ProjectDetail; env: EnvironmentView; service: ServiceStatus; canDeploy: boolean; canApprove: boolean; onDone: () => void }) {
+  const r = props.service.rollout!;
+  const [busy, setBusy] = useState<RolloutAction | undefined>();
+  const [error, setError] = useState<string | undefined>();
+  const prod = props.env.tier === "prod";
+  const canPromote = prod ? props.canApprove : props.canDeploy;
+  const inProgress = !r.aborted && !(r.phase === "Healthy" && (r.strategy === "blueGreen" || r.weight === 100));
+  async function run(action: RolloutAction) {
+    setBusy(action);
+    setError(undefined);
+    try {
+      await api.controlRollout(props.project.id, props.env.name ?? props.env.tier, props.service.name, action);
+      props.onDone();
+    } catch (failure) {
+      setError(describeError(failure));
+    } finally {
+      setBusy(undefined);
+    }
+  }
+  const label = r.strategy === "canary" ? "Canary" : "Blue-green";
+  return (
+    <div className="env-rollout" role="group" aria-label={`${props.service.name} ${label.toLowerCase()} release`}>
+      <div className="env-rollout-head">
+        <span>
+          <span className="mono">{props.service.name}</span> <span className="hint">{label}</span>
+        </span>
+        <span className={r.aborted || r.phase === "Degraded" ? "error-text" : r.paused ? "warn-text" : "muted"}>{rolloutSummary(r)}</span>
+      </div>
+      {r.strategy === "canary" && r.steps > 0 && (
+        <div className="meter" role="meter" aria-label="Traffic on the new version" aria-valuemin={0} aria-valuemax={100} aria-valuenow={r.weight}>
+          <span className="meter-fill" style={{ width: `${r.weight}%` }} />
+        </div>
+      )}
+      {(inProgress || r.aborted) && props.canDeploy && (
+        <div className="row">
+          {r.paused && canPromote && (
+            <button type="button" className="button button-small" disabled={!!busy} onClick={() => void run("promote")}>
+              {busy === "promote" ? "Promoting" : r.strategy === "blueGreen" ? "Switch traffic" : "Promote"}
+            </button>
+          )}
+          {r.strategy === "canary" && !r.aborted && canPromote && (
+            <button type="button" className="button button-small" disabled={!!busy} onClick={() => void run("promoteFull")}>
+              {busy === "promoteFull" ? "Promoting" : "Promote fully"}
+            </button>
+          )}
+          {!r.aborted && (
+            <button type="button" className="button button-small button-danger" disabled={!!busy} onClick={() => void run("abort")}>
+              {busy === "abort" ? "Aborting" : "Abort"}
+            </button>
+          )}
+          {r.aborted && (
+            <button type="button" className="button button-small" disabled={!!busy} onClick={() => void run("retry")}>
+              {busy === "retry" ? "Retrying" : "Retry release"}
+            </button>
+          )}
+          {prod && r.paused && !props.canApprove && <span className="hint">Promoting in prod needs an approver</span>}
+        </div>
+      )}
+      {error && <p className="hint error-text">{error}</p>}
+    </div>
   );
 }
 

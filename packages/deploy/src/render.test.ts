@@ -549,3 +549,66 @@ dependencies:
     expect(messages).toMatch(/version is set by the project that owns the database/);
   });
 });
+
+describe("progressive delivery", () => {
+  const D = "sha256:" + "e".repeat(64);
+  const yaml = (rollout: string) => `
+apiVersion: launchpad/v1alpha1
+kind: App
+metadata: { name: shop }
+services:
+  - name: web
+    image: ghcr.io/example/shop-web
+    port: 8080
+    replicas: 4
+    ingress: { path: / }
+    rollout: ${rollout}
+`;
+  const render = (rollout: string, extra: Partial<RenderContext> = {}) => {
+    const p = parseSpec(yaml(rollout));
+    if (!p.ok) throw new Error(JSON.stringify(p.issues));
+    return renderEnvironment(p.spec, { project: "shop", tier: "prod", images: { web: `ghcr.io/example/shop-web@${D}` }, baseDomain: "apps.example.com", ...extra }).objects;
+  };
+
+  it("replaces the Deployment with a canary Rollout, splitting at the ingress on nginx", () => {
+    const objects = render("{ strategy: canary, steps: [{ weight: 10 }, { weight: 50, pause: 10m }] }", { ingressClassName: "nginx" });
+    expect(find(objects, "Deployment")).toHaveLength(0);
+    const rollout = find(objects, "Rollout", "web")[0];
+    expect(rollout.spec.replicas).toBe(4);
+    expect(rollout.spec.template.spec.containers[0].image).toBe(`ghcr.io/example/shop-web@${D}`);
+    expect(rollout.spec.strategy.canary).toEqual({
+      steps: [{ setWeight: 10 }, { pause: {} }, { setWeight: 50 }, { pause: { duration: "10m" } }],
+      canaryService: "web-canary",
+      stableService: "web",
+      trafficRouting: { nginx: { stableIngress: "web" } },
+    });
+    expect(find(objects, "Service", "web-canary")).toHaveLength(1);
+  });
+
+  it("splits by pods on other ingress classes, and only in the listed levels", () => {
+    const canary = find(render("{ strategy: canary }", { ingressClassName: "traefik" }), "Rollout", "web")[0].spec.strategy.canary;
+    expect(canary.trafficRouting).toBeUndefined();
+    expect(canary.steps).toHaveLength(4);
+    const dev = parseSpec(yaml("{ strategy: canary, tiers: [prod] }"));
+    if (!dev.ok) throw new Error("bad spec");
+    const objects = renderEnvironment(dev.spec, { project: "shop", tier: "dev", images: { web: `ghcr.io/example/shop-web@${D}` }, baseDomain: "apps.example.com" }).objects;
+    expect(find(objects, "Rollout")).toHaveLength(0);
+    expect(find(objects, "Deployment", "web")).toHaveLength(1);
+  });
+
+  it("runs blue-green with a preview Service and host", () => {
+    const objects = render("{ strategy: blueGreen, preview: true, autoPromote: 10m }", { tls: { issuer: "corp", issuerKind: "ClusterIssuer", redirect: false } });
+    expect(find(objects, "Rollout", "web")[0].spec.strategy.blueGreen).toEqual({ activeService: "web", previewService: "web-preview", autoPromotionEnabled: true, autoPromotionSeconds: 600, scaleDownDelaySeconds: 30 });
+    expect(find(objects, "Service", "web-preview")).toHaveLength(1);
+    const preview = find(objects, "Ingress", "web-preview")[0];
+    expect(preview.spec.rules[0].host).toBe("web-preview-shop.apps.example.com");
+    expect(preview.spec.rules[0].http.paths[0].backend.service.name).toBe("web-preview");
+    expect(preview.spec.tls).toEqual([{ hosts: ["web-preview-shop.apps.example.com"], secretName: "web-preview-tls" }]);
+  });
+
+  it("rejects options of the other strategy", () => {
+    const bad = parseSpec(yaml("{ strategy: blueGreen, steps: [{ weight: 10 }] }"));
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect(bad.issues[0]!.message).toMatch(/steps are for canary/);
+  });
+});

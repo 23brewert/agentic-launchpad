@@ -54,9 +54,12 @@ export function reservationFromObjects(objects: K8sObject[]): Reservation {
     const spec = o.spec ?? {};
     switch (o.kind) {
       case "Deployment":
-      case "StatefulSet": {
+      case "StatefulSet":
+      case "Rollout": {
         const replicas = typeof spec.replicas === "number" ? spec.replicas : 1;
-        for (const c of spec.template?.spec?.containers ?? []) addRequests(resources, c.resources?.requests, replicas);
+        // Native sidecars (init containers with restartPolicy Always) run beside the app and count like containers.
+        const sidecars = (spec.template?.spec?.initContainers ?? []).filter((c: { restartPolicy?: string }) => c.restartPolicy === "Always");
+        for (const c of [...(spec.template?.spec?.containers ?? []), ...sidecars]) addRequests(resources, c.resources?.requests, replicas);
         add(resources, "pods", replicas);
         for (const t of spec.volumeClaimTemplates ?? []) {
           add(storage, t.spec?.storageClassName ?? "", quantity(t.spec?.resources?.requests?.storage) * replicas);

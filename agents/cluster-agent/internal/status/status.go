@@ -134,6 +134,9 @@ type Service struct {
 	// PodProblem says why pods are not ready (unschedulable, image pull,
 	// crash loop, failing health check), when the service is not ready.
 	PodProblem string `json:"podProblem,omitempty"`
+	// Rollout is set for services released with a canary or blue-green
+	// strategy (Argo Rollouts); older agents leave it out.
+	Rollout *RolloutState `json:"rollout,omitempty"`
 }
 
 // Dependency is one catalog service instance.
@@ -264,6 +267,11 @@ func (c *Collector) environment(ctx context.Context, ns corev1.Namespace) (Envir
 		}
 		env.Services = append(env.Services, svc)
 	}
+	rolled, err := c.rolloutServices(ctx, ns.Name, listPods)
+	if err != nil {
+		return env, err
+	}
+	env.Services = append(env.Services, rolled...)
 	for _, ck := range catalogKinds {
 		list, err := c.Dynamic.Resource(ck.gvr).Namespace(ns.Name).List(ctx, metav1.ListOptions{})
 		if err != nil {

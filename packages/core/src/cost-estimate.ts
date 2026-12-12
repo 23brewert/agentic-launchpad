@@ -62,7 +62,9 @@ interface Obj {
 const DEFAULT_REQUEST = { cpu: 0.1, memory: 128 * 2 ** 20 };
 
 function podRequests(podSpec: Record<string, unknown> | undefined): { cpu: number; memory: number } {
-  const containers = [...((podSpec?.containers as unknown[]) ?? [])] as { resources?: { requests?: Record<string, unknown> } }[];
+  // Native sidecars (init containers that keep running) count like containers.
+  const sidecars = ((podSpec?.initContainers as { restartPolicy?: string }[] | undefined) ?? []).filter((c) => c.restartPolicy === "Always");
+  const containers = [...((podSpec?.containers as unknown[]) ?? []), ...sidecars] as { resources?: { requests?: Record<string, unknown> } }[];
   let cpu = 0;
   let memory = 0;
   for (const c of containers) {
@@ -89,7 +91,7 @@ export function estimateMonthlyCost(objects: readonly Obj[], rates: CostRates = 
     let cpu = 0;
     let mem = 0;
     let storage = 0;
-    if (o.kind === "Deployment" || o.kind === "StatefulSet") {
+    if (o.kind === "Deployment" || o.kind === "StatefulSet" || o.kind === "Rollout") {
       const replicas = typeof spec.replicas === "number" ? spec.replicas : 1;
       const template = spec.template as { spec?: Record<string, unknown> } | undefined;
       const r = podRequests(template?.spec);

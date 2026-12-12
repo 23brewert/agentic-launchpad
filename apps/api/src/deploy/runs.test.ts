@@ -34,7 +34,7 @@ async function admit(digest: string, version: string) {
 }
 
 /** What the cluster agent reports for shop-dev. */
-async function report(digest: string, ready: boolean, failed = false) {
+async function report(digest: string, ready: boolean, failed = false, extra: Record<string, unknown> = {}) {
   const res = await call(
     "POST",
     "/api/v1/clusters/rke2-dev/status",
@@ -58,6 +58,7 @@ async function report(digest: string, ready: boolean, failed = false) {
               ready,
               failed,
               ...(failed ? { message: "CrashLoopBackOff" } : {}),
+              ...extra,
             },
           ],
           dependencies: [],
@@ -226,6 +227,26 @@ describe("deployment runs", () => {
     // Deploying again changes nothing in Git; the answer says so.
     const again = await call("POST", `/api/v1/projects/${projectId}/environments/dev/deploy`, { spec: SPEC });
     expect(again.body).toMatchObject({ unchanged: true, note: expect.stringContaining("Fleet tab") });
+  });
+
+  it("finishes when a canary waits for a person, and fails when it is aborted", async () => {
+    await admit(D1, "1.0.0");
+    const canary = { strategy: "canary", phase: "Paused", step: 1, steps: 4, weight: 20, paused: true, aborted: false };
+    const first = (await call("POST", `/api/v1/projects/${projectId}/environments/dev/deploy`, { spec: SPEC })).body.runId;
+    await report(D1, false, false, { rollout: canary });
+    let run = (await call("GET", `/api/v1/deployments/${first}`)).body;
+    expect(run.state).toBe("succeeded");
+    expect(run.steps.find((s: { name: string }) => s.name === "rollout").message).toContain("api canary at 20%, waiting to be promoted");
+    const envs = (await call("GET", `/api/v1/projects/${projectId}/environments`)).body.items;
+    expect(envs.find((e: { name: string }) => e.name === "dev").status.services[0].rollout).toMatchObject({ weight: 20, paused: true });
+
+    await admit(D2, "1.1.0");
+    const second = (await call("POST", `/api/v1/projects/${projectId}/environments/dev/deploy`, { spec: SPEC })).body.runId;
+    await report(D2, false, false, { rollout: { ...canary, phase: "Progressing", paused: false } });
+    await report(D2, false, true, { rollout: { ...canary, phase: "Degraded", paused: false, aborted: true } });
+    run = (await call("GET", `/api/v1/deployments/${second}`)).body;
+    expect(run.state).toBe("failed");
+    expect(run.error).toContain("release aborted");
   });
 
   it("marks a failed deploy and lets it be retried", async () => {

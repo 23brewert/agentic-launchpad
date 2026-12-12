@@ -524,7 +524,9 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
         "by the cluster agent. When runtime monitoring is on it also has traffic (source, lastRequestAt, requests24h) " +
         "and runtime: Tetragon findings by severity and rule over the window, coverageHours watched, and Hubble " +
         "policy drops. Missing traffic or runtime means unknown, not idle or clean. Prod gates can require a clean " +
-        "runtime soak in stage (reliability.runtime_soak_hours, security.runtime_findings_high).",
+        "runtime soak in stage (reliability.runtime_soak_hours, security.runtime_findings_high). A service with a canary " +
+        "or blue-green rollout has rollout: strategy, phase, step of steps, weight (share of traffic or pods on the new " +
+        "version), paused and aborted; promote or abort it with control_rollout.",
       inputSchema: { projectId: PROJECT },
       annotations: { readOnlyHint: true },
     },
@@ -808,6 +810,34 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
       inputSchema: { runId: RUN },
     },
     async ({ runId }) => fromApi(await api.post(`/api/v1/deployments/${runId}/retry`, {})),
+  );
+
+  server.registerTool(
+    "control_rollout",
+    {
+      title: "Promote or abort a canary or blue-green release",
+      description:
+        "Moves a service with rollout in launchpad.yaml along, through the cluster agent and Argo Rollouts. promote " +
+        "finishes the current pause and goes to the next canary step (or switches blue-green traffic to the new version); " +
+        "promoteFull skips every remaining step; abort sends all traffic back to the stable version; retry starts an " +
+        "aborted release again. Read get_environments first: rollout shows the step, weight and whether it is paused. " +
+        "Promoting in a prod-level environment needs a person with promotion.approve, so agents get 403 there and should " +
+        "ask a person. Abort when error rates or logs look worse than the stable version, and tell the user. Audited.",
+      inputSchema: {
+        projectId: PROJECT,
+        tier: TIER,
+        service: z.string().min(1).max(63).describe("The service from launchpad.yaml"),
+        action: z.enum(["promote", "promoteFull", "abort", "retry"]),
+      },
+      annotations: { destructiveHint: true },
+    },
+    async ({ projectId, tier, service, action }) =>
+      fromApi(
+        await api.post(
+          `/api/v1/projects/${projectId}/environments/${encodeURIComponent(tier)}/rollouts/${encodeURIComponent(service)}/${action}`,
+          {},
+        ),
+      ),
   );
 
   server.registerTool(

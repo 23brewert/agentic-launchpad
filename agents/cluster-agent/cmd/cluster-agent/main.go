@@ -69,6 +69,7 @@ import (
 	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/health"
 	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/logs"
 	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/report"
+	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/rollout"
 	lpruntime "github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/runtime"
 	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/secrets"
 	"github.com/23brewert/agentic-launchpad/agents/cluster-agent/internal/status"
@@ -196,6 +197,7 @@ func run(log *slog.Logger, once, printJSON bool) error {
 				Repositories: splitList(os.Getenv("LAUNCHPAD_UPGRADE_REPOSITORIES")),
 			}).Handle
 		}
+		handlers["rollout"] = (&rollout.Controller{Client: client, Dynamic: dyn}).Handle
 		poller := &work.Poller{Client: sender, Handlers: handlers, Log: log}
 		go poller.Run(ctx)
 	}

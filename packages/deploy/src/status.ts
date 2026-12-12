@@ -22,6 +22,20 @@ export const ServiceStatus = z.object({
   podProblem: z.string().max(500).optional(),
   /** When the current version's ReplicaSet was created; runtime soak counts from here. */
   runningSince: z.iso.datetime({ offset: true }).optional(),
+  /** Canary or blue-green progress, for services released with Argo Rollouts. Reported by agents from this release. */
+  rollout: z
+    .object({
+      strategy: z.enum(["canary", "blueGreen"]),
+      phase: z.string().max(40),
+      message: z.string().max(500).optional(),
+      step: z.number().int().min(0),
+      steps: z.number().int().min(0),
+      weight: z.number().int().min(0).max(100),
+      paused: z.boolean(),
+      aborted: z.boolean(),
+      stableImage: z.string().optional(),
+    })
+    .optional(),
 });
 export type ServiceStatus = z.infer<typeof ServiceStatus>;
 

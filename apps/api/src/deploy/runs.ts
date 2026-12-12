@@ -11,6 +11,12 @@ interface ReportedService {
   message?: string;
   readyReplicas?: number;
   desiredReplicas?: number;
+  rollout?: { strategy?: string; weight?: number; paused?: boolean; aborted?: boolean };
+}
+
+/** A canary or blue-green release waiting for a person counts as rolled out: the run is done, the release is not. */
+function waitingForPromotion(s: ReportedService | undefined): boolean {
+  return Boolean(s?.rollout?.paused && !s.rollout.aborted && !s.failed);
 }
 
 const digestOf = (ref: string | undefined) => /sha256:[0-9a-f]+/.exec(ref ?? "")?.[0];
@@ -55,10 +61,24 @@ export async function observeRuns(
         await runs.setStep(run.id, "rollout", "running", rolloutMessage);
         rolloutRunning = true;
       }
-      if (current.every((c) => c.applied && c.s?.ready)) {
+      if (current.every((c) => c.applied && (c.s?.ready || waitingForPromotion(c.s)))) {
+        const waiting = current.filter((c) => !c.s?.ready);
+        const message = waiting.length
+          ? `${current.length - waiting.length} of ${current.length} services ready; ` +
+            waiting
+              .map((c) => (c.s?.rollout?.strategy === "blueGreen" ? `${c.name} waits to switch traffic` : `${c.name} canary at ${c.s?.rollout?.weight ?? 0}%, waiting to be promoted`))
+              .join("; ")
+          : `${current.length} of ${current.length} services ready`;
         await runs.setStep(run.id, "sync", "done");
-        await runs.setStep(run.id, "rollout", "done", `${current.length} of ${current.length} services ready`);
+        await runs.setStep(run.id, "rollout", "done", message);
         await runs.finish(run.id, "succeeded");
+        continue;
+      }
+      const aborted = current.filter((c) => c.applied && c.s?.rollout?.aborted);
+      if (aborted.length && rolloutRunning) {
+        const message = aborted.map((c) => `${c.name}: release aborted, the stable version serves all traffic`).join("; ");
+        await runs.setStep(run.id, "rollout", "failed", message);
+        await runs.finish(run.id, "failed", { error: message });
         continue;
       }
       const failing = current.filter((c) => c.applied && c.s?.failed);

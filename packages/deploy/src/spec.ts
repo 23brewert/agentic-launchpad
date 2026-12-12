@@ -280,6 +280,53 @@ export const HelperContainer = z
   .meta({ description: "A container that shares the service's pod: same network, its own image and resources." });
 export type HelperContainer = z.infer<typeof HelperContainer>;
 
+const Duration = z
+  .string()
+  .regex(/^[0-9]+(s|m|h)$/, { message: 'use a duration such as "30s", "5m" or "1h"' })
+  .meta({ allowed: "a whole number followed by s, m or h" });
+
+/** One canary step: send this share of traffic to the new version, then wait. */
+export const CanaryStep = z
+  .object({
+    weight: z.number().int().min(1).max(100).meta({ description: "Percent of traffic (or of pods, without a traffic router) the new version gets.", examples: [10, 50] }),
+    pause: z
+      .union([Duration, z.literal("manual")])
+      .default("manual")
+      .meta({ description: "How long to wait before the next step, or manual to wait until a person promotes it in the portal.", examples: ["5m", "manual"] }),
+  })
+  .strict()
+  .meta({ description: "One canary step." });
+
+/** How a new version replaces the old one. Without it, a rolling update. */
+export const RolloutStrategy = z
+  .object({
+    strategy: z.enum(["canary", "blueGreen"]).meta({
+      description:
+        "canary moves traffic to the new version in steps; blueGreen starts the new version beside the old one and switches all traffic at once when promoted. Both need Argo Rollouts on the cluster.",
+    }),
+    steps: z
+      .array(CanaryStep)
+      .min(1)
+      .max(10)
+      .optional()
+      .meta({ description: "Canary steps, in order. Defaults to 20% then wait for a person, then 50% for 5 minutes. After the last step the new version gets all traffic.", examples: [[{ weight: 10, pause: "manual" }, { weight: 50, pause: "10m" }]] }),
+    preview: z.boolean().default(false).meta({
+      description: "blueGreen only: serve the waiting new version at <host>-preview-<project>-<tier>.<base domain> so people can check it before promoting. Needs ingress.",
+    }),
+    autoPromote: Duration.optional().meta({ description: "blueGreen only: switch traffic automatically after the new version has been ready this long. Without it, a person promotes.", examples: ["10m"] }),
+    tiers: z.array(EnvironmentTier).optional().meta({
+      description: "Environment levels that use this strategy. Others keep a rolling update. Defaults to every level.",
+      examples: [["stage", "prod"]],
+    }),
+  })
+  .strict()
+  .superRefine((r, ctx) => {
+    if (r.strategy === "blueGreen" && r.steps) ctx.addIssue({ code: "custom", path: ["steps"], message: "steps are for canary; blueGreen switches all traffic at once" });
+    if (r.strategy === "canary" && (r.preview || r.autoPromote)) ctx.addIssue({ code: "custom", path: [r.preview ? "preview" : "autoPromote"], message: "preview and autoPromote are for blueGreen; canary uses steps" });
+  })
+  .meta({ description: "Release a new version gradually (canary) or side by side (blueGreen) instead of a rolling update." });
+export type RolloutStrategy = z.infer<typeof RolloutStrategy>;
+
 /** A scheduled job: a container that runs to completion on a cron schedule. */
 export const Job = z
   .object({
@@ -399,6 +446,7 @@ export const Service = z
     sidecars: z.array(HelperContainer).default([]).meta({
       description: "Containers that run beside the service in the same pod for its whole life, such as a proxy or log shipper. They start before the service and stop after it.",
     }),
+    rollout: RolloutStrategy.optional(),
     initContainers: z.array(HelperContainer).default([]).meta({
       description: "Containers that run to completion, in order, before the service starts, such as database migrations. A failure stops the rollout.",
     }),
@@ -527,6 +575,12 @@ export const LaunchpadSpec = z
         portNames.add(p.name);
         ports.add(`${p.protocol}/${p.port}`);
       });
+      if (svc.rollout?.preview && !svc.ingress) {
+        ctx.addIssue({ code: "custom", path: ["services", i, "rollout", "preview"], message: "preview needs ingress on the service" });
+      }
+      if (svc.rollout && svc.port === undefined && svc.rollout.strategy === "blueGreen") {
+        ctx.addIssue({ code: "custom", path: ["services", i, "rollout"], message: "blueGreen switches a Service between versions; the service needs a port" });
+      }
       if (svc.ingress?.stripPath && svc.ingress.path === "/") {
         ctx.addIssue({ code: "custom", path: ["services", i, "ingress", "stripPath"], message: "stripPath needs a path other than /" });
       }
@@ -754,6 +808,8 @@ const FIELDS: Record<string, readonly string[]> = {
   "services.network": Object.keys(ServiceNetwork.shape),
   "services.network.egress": Object.keys(EgressRule.shape),
   "services.ports": Object.keys(ServicePort.shape),
+  "services.rollout": Object.keys(RolloutStrategy.shape),
+  "services.rollout.steps": Object.keys(CanaryStep.shape),
   "services.sidecars": Object.keys(HelperContainer.shape),
   "services.initContainers": Object.keys(HelperContainer.shape),
   "services.sidecars.resources": Object.keys(Resources.shape),
@@ -798,6 +854,9 @@ const ALIASES: Record<string, Record<string, string>> = {
     cpu: "resources.cpu",
     memory: "resources.memory",
     entrypoint: "command",
+    strategy: "rollout.strategy",
+    canary: "rollout: { strategy: canary }",
+    blueGreen: "rollout: { strategy: blueGreen }",
     dockerfile: "build.dockerfile",
     context: "build.context",
     volumes: "a catalog dependency (postgres, redis or bucket); /tmp is writable scratch space sized by tmpSize",

@@ -357,3 +357,11 @@ kubectl -n launchpad logs job/<job> -c upload
 - **`dependency_not_shared`**: the message says which step is missing. The owner project must list the consumer in the dependency's `shareWith` and deploy the same environment first, on the same cluster.
 - **The consumer's pods fail with a missing secret `shared-<name>`**: check the External Secret, `kubectl -n <consumer>-<env> describe externalsecret shared-<name>`. `forbidden` means the owner's Role is missing (the owner has not deployed with `shareWith`); `not found` means the cluster agent has not created the password secret in the owner's namespace yet.
 - **CloudNativePG does not create the role**: the password secret `<dependency>-share-<consumer>` must be `kubernetes.io/basic-auth` with the label `cnpg.io/reload: "true"`. Agents older than this release create it as Opaque; upgrade the agent, delete the secret, and the agent creates it again.
+
+## Canary and blue-green releases
+
+- **`operators_missing` naming Argo Rollouts**: install it on the cluster with the commands in the message, then deploy again.
+- **Promote or Abort answers `agent_unavailable`**: the cluster agent is older than this release or lacks the rollouts permissions. Upgrade it and re-apply `deploy/cluster-agent/rbac.yaml`.
+- **Promote answers 403 in prod**: promoting there needs `promotion.approve`. Ask a project maintainer, or abort instead.
+- **The canary weight does not match the traffic you see**: off ingress-nginx, the split follows the share of pods. With 2 replicas a 20% step still runs one new pod out of 2 or 3. Raise `replicas` for finer steps.
+- **The preview host does not answer**: `preview: true` only applies to `blueGreen` with an ingress, and the preview host needs DNS like the main one (a wildcard on the base domain covers it).

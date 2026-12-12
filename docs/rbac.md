@@ -53,6 +53,8 @@ Scopes inherit downward: global covers everything, a company covers its departme
 | `context.manage` | `POST /api/v1/context-documents`, `PUT`, `DELETE /api/v1/context-documents/:id`: company context documents for agents (see [company-context.md](company-context.md)) | The document's scope: global, the org unit or the project |
 | `agent.manage` | `GET`, `PUT /api/v1/admin/agent-policy` (kill switch, limits, approval tiers), `POST /api/v1/admin/agent-tokens/revoke-all` | Global (platform and security admins) |
 | `project.deploy` | Also: `POST /api/v1/projects/:id/repo-check` (check the source repository again) | The project |
+| `project.deploy` | Also: `POST /api/v1/projects/:id/environments/:env/rollouts/:service/:action` and the `control_rollout` MCP tool: abort or retry a canary or blue-green release, and promote it outside prod | The project |
+| `promotion.approve` | Also: promoting a canary or blue-green release in a prod-level environment | The project |
 | `project.deploy` | Also: approving or rejecting an agent's held deploy (`POST /api/v1/agent-approvals/:id/approve`, `/reject`), setting environment inputs | The project |
 
 ### Actions only a person can take
