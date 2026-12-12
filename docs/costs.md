@@ -67,6 +67,26 @@ Who can do what:
 
 A project page lists every budget that governs the project: its own, its team's, the units above, and its cost center's. Budgets above the caller's reach show only the state and percentages, not the amounts.
 
+## Estimates before a deploy
+
+Every deploy estimates what the environment will cost a month from what it asks for: CPU and memory requests times replicas, persistent volumes, and the requests of catalog instances (PostgreSQL, Redis, MinIO). The deploy answer carries it as `costEstimate`, next to `previousMonthly`, the estimate of the last deploy of that environment. Agents can ask first, without deploying, with the `estimate_cost` MCP tool or `POST /api/v1/projects/:id/environments/:tier/estimate` with `{ "spec": "<launchpad.yaml>" }`.
+
+Estimates use the company's prices: CPU per core hour, memory per GiB hour, and storage per GiB month, over 730 hours. Until an admin sets them on the Spend page (**Estimate rates**, or `PUT /api/v1/admin/cost-rates`), Launchpad uses OpenCost's default on-demand prices. Set them to what your clusters really cost (OpenCost's custom pricing, or your cloud bill divided by capacity) so estimates and OpenCost agree.
+
+An estimate is what an environment asks for, not what it uses. OpenCost measures the real spend afterwards; the two differ when pods use more or less than they request, and estimates leave out network, GPUs and load balancers.
+
+## Hard caps
+
+A budget is an alert by default. Tick **Hard cap** on a budget (`"hardCap": true`) to also refuse deploys that would take it over:
+
+1. Launchpad takes the deploy's estimated monthly cost minus the environment's previous estimate. A deploy that costs the same or less is never refused, so scaling down, fixing a bug or rolling back always works.
+2. It charges that increase for the rest of the month (an increase on the 20th of a 30-day month adds a third of a month).
+3. If this month's forecast plus that amount goes over any hard-capped budget that covers the project (its own, its cost center's, its team's or any unit above), the deploy is refused with `409 budget_cap_exceeded`. The answer lists each breached budget with its amount and projected spend, and how to fix it.
+
+A person who has `budget.manage` on every breached budget can deploy anyway from the portal with a reason (at least 10 characters), or with `budgetOverride: { "reason": "..." }` in the deploy request. Agents never can: an agent sending `budgetOverride` gets `403 human_only`. Refusals (`budget.cap_refused`) and overrides (`budget.cap_override`, with the reason) are written to the audit log.
+
+A hard cap uses estimates, so it only sees what deploys ask for. Spend that grows without a deploy, such as an autoscaler adding nodes, still shows only as an alert.
+
 ## API
 
 | Call | Returns |
@@ -74,8 +94,11 @@ A project page lists every budget that governs the project: its own, its team's,
 | `GET /api/v1/costs/summary?month=YYYY-MM` | Month-to-date spend and forecast per org unit, cost center and project the caller can see, each with its budget status. `total` is set only for callers who can see the company. |
 | `GET /api/v1/projects/:id/costs?month=YYYY-MM` | The project's spend, spend per tier and per day, the governing budgets, and `overBudget` and `atRisk` flags. |
 | `GET /api/v1/budgets` | Budgets the caller can see, with this month's status. |
-| `POST /api/v1/budgets` | `{ "scopeType": "org_unit" \| "cost_center" \| "project", "scopeId": "<uuid>", "amount": 5000, "thresholds": [80, 100] }` |
-| `PATCH /api/v1/budgets/:id` | `{ "amount": 6000, "thresholds": [50, 90, 100] }`, either field optional |
+| `POST /api/v1/budgets` | `{ "scopeType": "org_unit" \| "cost_center" \| "project", "scopeId": "<uuid>", "amount": 5000, "thresholds": [80, 100], "hardCap": false }` |
+| `PATCH /api/v1/budgets/:id` | `{ "amount": 6000, "thresholds": [50, 90, 100], "hardCap": true }`, every field optional |
+| `GET /api/v1/cost-rates` | The prices estimates use, and OpenCost's defaults |
+| `PUT /api/v1/admin/cost-rates` | `{ "cpuCoreHour": 0.03, "memoryGiBHour": 0.004, "storageGiBMonth": 0.08 }`, needs `budget.manage` on the company |
+| `POST /api/v1/projects/:id/environments/:tier/estimate` | `{ "spec": "<launchpad.yaml>" }`: the monthly estimate, per workload, without deploying |
 | `DELETE /api/v1/budgets/:id` | Removes the budget |
 | `PUT /api/v1/clusters/:name/opencost` | `{ "url": "http://opencost.example.internal:9003" }`, or `null` to stop collecting |
 | `POST /api/v1/costs/collect` | Collects now and returns the result per cluster |

@@ -464,6 +464,8 @@ export interface DeployResult {
   /** Secrets the cluster could not read at its last report. */
   secretsWaiting?: string[];
   secretsMessage?: string;
+  /** What the environment costs a month at its requests. */
+  costEstimate?: { monthly: number; previousMonthly: number; currency?: string; budgetOverridden?: boolean };
 }
 
 export interface EnvironmentInput extends InputRequest {
@@ -647,8 +649,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify(note ? { note } : {}),
     }),
-  deploy: (projectId: string, tier: string, spec: string) =>
-    request<DeployResult>(`/api/v1/projects/${projectId}/environments/${tier}/deploy`, { method: "POST", body: JSON.stringify({ spec }) }),
+  deploy: (projectId: string, tier: string, spec: string, budgetOverride?: { reason: string }) =>
+    request<DeployResult>(`/api/v1/projects/${projectId}/environments/${tier}/deploy`, { method: "POST", body: JSON.stringify({ spec, ...(budgetOverride ? { budgetOverride } : {}) }) }),
   clusters: () => request<{ items: Cluster[]; controlPlaneVersion?: string }>("/api/v1/clusters"),
   clusterFleet: (name: string) => request<ClusterFleet>(`/api/v1/clusters/${encodeURIComponent(name)}/fleet`),
   saveClusterFleet: (name: string, settings: FleetSettings) =>
@@ -741,6 +743,8 @@ export interface Budget {
   amount: number;
   currency: string;
   thresholds: number[];
+  /** Deploys that would take the month over the amount are refused. */
+  hardCap?: boolean;
   spent: number;
   forecast: number;
   percentUsed: number;
@@ -789,9 +793,9 @@ export const costApi = {
   summary: (month?: string) => request<SpendSummary>(`/api/v1/costs/summary${month ? `?month=${month}` : ""}`),
   project: (projectId: string, month?: string) =>
     request<ProjectSpend>(`/api/v1/projects/${projectId}/costs${month ? `?month=${month}` : ""}`),
-  createBudget: (input: { scopeType: BudgetScope; scopeId: string; amount: number; thresholds: number[] }) =>
+  createBudget: (input: { scopeType: BudgetScope; scopeId: string; amount: number; thresholds: number[]; hardCap?: boolean }) =>
     request<Budget>("/api/v1/budgets", { method: "POST", body: JSON.stringify(input) }),
-  updateBudget: (id: string, input: { amount: number; thresholds: number[] }) =>
+  updateBudget: (id: string, input: { amount: number; thresholds: number[]; hardCap?: boolean }) =>
     request<Budget>(`/api/v1/budgets/${id}`, { method: "PATCH", body: JSON.stringify(input) }),
   deleteBudget: (id: string) => request<void>(`/api/v1/budgets/${id}`, { method: "DELETE" }),
   setOpencostUrl: (cluster: string, url: string | null) =>
@@ -1144,4 +1148,40 @@ export const agentUpgradeApi = {
     request<{ upgrade: AgentUpgrade }>(`/api/v1/clusters/${encodeURIComponent(cluster)}/agent/upgrade`, { method: "POST", body: "{}" }),
   cancel: (cluster: string, id: string) =>
     request<{ upgrade: AgentUpgrade }>(`/api/v1/clusters/${encodeURIComponent(cluster)}/agent/upgrade/${id}/cancel`, { method: "POST", body: "{}" }),
+};
+
+// ---------------------------------------------------------------- SCIM
+
+export interface ScimTokenView {
+  id: string;
+  name: string;
+  createdBy: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+}
+
+export const scimApi = {
+  tokens: () => request<{ tokens: ScimTokenView[]; baseUrl: string }>("/api/v1/admin/scim-tokens"),
+  createToken: (name: string) =>
+    request<{ id: string; name: string; token: string; baseUrl: string }>("/api/v1/admin/scim-tokens", { method: "POST", body: JSON.stringify({ name }) }),
+  revokeToken: (id: string) => request<void>(`/api/v1/admin/scim-tokens/${id}`, { method: "DELETE" }),
+};
+
+// ---------------------------------------------------------------- cost rates
+
+export interface CostRatesView {
+  currency: string;
+  cpuCoreHour: number;
+  memoryGiBHour: number;
+  storageGiBMonth: number;
+  hoursPerMonth: number;
+  custom: boolean;
+  defaults: { cpuCoreHour: number; memoryGiBHour: number; storageGiBMonth: number };
+}
+
+export const costRatesApi = {
+  get: () => request<CostRatesView>("/api/v1/cost-rates"),
+  save: (rates: { cpuCoreHour: number; memoryGiBHour: number; storageGiBMonth: number }) =>
+    request<CostRatesView>("/api/v1/admin/cost-rates", { method: "PUT", body: JSON.stringify(rates) }),
 };

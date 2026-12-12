@@ -110,6 +110,8 @@ export const environments = pgTable(
     namespace: text("namespace").notNull(),
     clusterId: text("cluster_id"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    /** Estimated monthly cost of what the last deploy asked for (requests and storage). */
+    estimatedMonthlyCost: numeric("estimated_monthly_cost", { precision: 14, scale: 2, mode: "number" }),
   },
   (t) => [
     // Several environments may share a level (qa and sit on test); names are unique per project.
@@ -167,12 +169,54 @@ export const users = pgTable(
     disabled: timestamp("disabled_at", { withTimezone: true }),
     lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    /** Created or kept up to date by the IdP over SCIM. */
+    scimManaged: boolean("scim_managed").notNull().default(false),
+    /** The IdP's own id for the user (SCIM externalId). The first OIDC sign-in links on it or on the email. */
+    externalId: text("external_id"),
+    /** SCIM userName, usually the email. */
+    scimUserName: text("scim_user_name"),
+    /** Names of the SCIM groups the user is in; role bindings on a group match these as well as the token's groups claim. */
+    scimGroups: jsonb("scim_groups").$type<string[]>().notNull().default([]),
   },
   (t) => [
     uniqueIndex("users_issuer_subject_idx").on(t.issuer, t.subject),
+    uniqueIndex("users_scim_user_name_idx").on(t.scimUserName).where(sql`${t.scimUserName} is not null`),
     uniqueIndex("users_local_email_idx").on(t.email).where(sql`${t.source} = 'local'`),
   ],
 );
+
+/** Groups the IdP pushes over SCIM. Role bindings name them by displayName. */
+export const scimGroups = pgTable("scim_groups", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  displayName: text("display_name").notNull().unique(),
+  externalId: text("external_id"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const scimGroupMembers = pgTable(
+  "scim_group_members",
+  {
+    groupId: uuid("group_id")
+      .notNull()
+      .references(() => scimGroups.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.groupId, t.userId] }), index("scim_group_members_user_idx").on(t.userId)],
+);
+
+/** Bearer tokens the IdP uses for SCIM. Only a SHA-256 is stored. */
+export const scimTokens = pgTable("scim_tokens", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  tokenHash: text("token_hash").notNull().unique(),
+  createdBy: text("created_by").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+});
 
 /** Server-side sessions. Only a SHA-256 of the cookie token is stored. */
 export const sessions = pgTable(
@@ -565,6 +609,8 @@ export const budgets = pgTable(
     currency: text("currency").notNull(),
     /** Alert thresholds in percent, ascending. */
     thresholds: jsonb("thresholds").$type<number[]>().notNull().default([80, 100]),
+    /** Refuse deploys that would push the month's projected spend over the amount. */
+    hardCap: boolean("hard_cap").notNull().default(false),
     createdBy: text("created_by").notNull(),
     updatedBy: text("updated_by").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

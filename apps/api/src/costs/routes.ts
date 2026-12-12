@@ -2,7 +2,10 @@ import {
   type Action,
   type BudgetStatus,
   budgetStatus,
+  CostRates,
   CreateBudgetInput,
+  DEFAULT_COST_RATES,
+  HOURS_PER_MONTH,
   forecastMonthEnd,
   Month,
   monthBounds,
@@ -21,11 +24,13 @@ import {
   type CostRepository,
   type RbacRepository,
   type Repository,
+  type SettingsRepository,
   type Resource,
 } from "@launchpad/db";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { collectCosts } from "./collector.js";
+import { costRates } from "./budget-gate.js";
 
 export interface CostOptions {
   repo: CostRepository;
@@ -43,6 +48,7 @@ export interface CostRouteDeps {
   repo: Repository;
   rbac: RbacRepository;
   costs: CostOptions;
+  settings?: SettingsRepository;
   authorize(request: FastifyRequest, action: Action, resource: Resource): Promise<void>;
   actorOf(request: FastifyRequest): Actor;
 }
@@ -71,6 +77,7 @@ export interface BudgetView extends BudgetStatus {
   scopeId: string;
   currency: string;
   thresholds: number[];
+  hardCap: boolean;
 }
 
 export function registerCostRoutes(app: FastifyInstance, deps: CostRouteDeps): void {
@@ -129,6 +136,7 @@ export function registerCostRoutes(app: FastifyInstance, deps: CostRouteDeps): v
         ...target,
         currency: budget.currency,
         thresholds: budget.thresholds,
+        hardCap: budget.hardCap,
         ...budgetStatus({ amount: budget.amount, thresholds: budget.thresholds }, spent, forecast(spent)),
       });
     }
@@ -288,6 +296,7 @@ export function registerCostRoutes(app: FastifyInstance, deps: CostRouteDeps): v
       amount: input.amount,
       currency,
       thresholds: input.thresholds ?? [80, 100],
+      ...(input.hardCap !== undefined ? { hardCap: input.hardCap } : {}),
     });
     return reply.code(201).send(row);
   });
@@ -314,6 +323,21 @@ export function registerCostRoutes(app: FastifyInstance, deps: CostRouteDeps): v
     if (!budget) return reply.code(404).send({ error: "not_found" });
     await costs.deleteBudget(actorOf(request), budget.id);
     return reply.code(204).send();
+  });
+
+  // Prices used for deploy estimates. Anyone signed in may read them, so agents can explain an estimate.
+  app.get("/api/v1/cost-rates", async () => {
+    const stored = await deps.settings?.getSetting("cost_rates");
+    return { currency, ...(await costRates(deps.settings)), hoursPerMonth: HOURS_PER_MONTH, custom: !!stored, defaults: DEFAULT_COST_RATES };
+  });
+  app.put("/api/v1/admin/cost-rates", async (request, reply) => {
+    const company = await repo.getCompany();
+    await authorize(request, "budget.manage", company ? { type: "org_unit", id: company.id } : { type: "global" });
+    if (!deps.settings) return reply.code(503).send({ error: "settings_unavailable" });
+    const parsed = CostRates.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "invalid_request", issues: parsed.error.issues });
+    await deps.settings.putSetting(actorOf(request), "cost_rates", parsed.data);
+    return { currency, ...parsed.data, hoursPerMonth: HOURS_PER_MONTH, custom: true, defaults: DEFAULT_COST_RATES };
   });
 
   // Where the collector reads a cluster's costs. Platform admins only, like the rest of cluster setup.

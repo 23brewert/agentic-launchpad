@@ -74,6 +74,17 @@ export const OPERATORS: Operator[] = [
     ].join("\n"),
     optional: true,
   },
+  {
+    name: "Cilium",
+    apiVersion: "cilium.io/v2",
+    usedFor: "egress rules that name a host instead of a CIDR",
+    install: [
+      "# Cilium is the cluster's network plugin; it cannot be added beside another one.",
+      "# New RKE2 clusters: set cni: cilium in /etc/rancher/rke2/config.yaml before the first start.",
+      "# Existing clusters: see docs/cilium-migration.md (risky), or use cidr egress rules instead.",
+    ].join("\n"),
+    optional: true,
+  },
 ];
 
 export interface MissingApi {

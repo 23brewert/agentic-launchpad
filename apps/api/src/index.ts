@@ -11,6 +11,7 @@ import {
   createCostRepository,
   createLifecycleRepository,
   createRegistryCredentialRepository,
+  createScimRepository,
   createSecretStoreRepository,
   createContextRepository,
   createDeployRepository,
@@ -124,6 +125,7 @@ const app = await buildApp({
   upgradePolicies: createUpgradePolicyRepository(db),
   secretStores: createSecretStoreRepository(db),
   registryCredentials: createRegistryCredentialRepository(db),
+  scim: createScimRepository(db),
   ...sourceCheckFromEnv(env),
   context: createContextRepository(db),
   ...(env.LAUNCHPAD_ESO_NAMESPACE ? { secretsNamespace: env.LAUNCHPAD_ESO_NAMESPACE } : {}),
@@ -141,6 +143,7 @@ const app = await buildApp({
     cookieSecure: env.LAUNCHPAD_COOKIE_SECURE !== "false",
     sessionHours: Number(env.LAUNCHPAD_SESSION_HOURS ?? 12),
     sessionIdleMinutes: Number(env.LAUNCHPAD_SESSION_IDLE_MINUTES ?? 60),
+    scimRequired: env.LAUNCHPAD_SCIM_REQUIRED === "true",
   },
 });
 app.addHook("onClose", close);

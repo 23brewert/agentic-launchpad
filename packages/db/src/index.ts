@@ -21,3 +21,4 @@ export * from "./deployment-run-repository.js";
 export type { DeploymentStep, RepoAccessRecord } from "./schema.js";
 export * from "./context-repository.js";
 export * from "./registry-credential-repository.js";
+export * from "./scim-repository.js";

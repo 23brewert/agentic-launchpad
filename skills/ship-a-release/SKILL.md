@@ -147,6 +147,8 @@ Every build gets a version tag: a semantic version such as `1.4.2`, `1.5.0-rc.1`
 
 Call `get_budget_status` first. If `overBudget` is true, or `atRisk` is true and the change adds replicas, resources or a new environment, tell the user which budget (project, team, department, company or cost center) is affected and let them decide before deploying.
 
+Before a change that adds replicas, resources, storage or a catalog instance, call `estimate_cost` with the new launchpad.yaml and tell the user the monthly estimate and how it compares with `previousMonthly`. A deploy refused with `budget_cap_exceeded` hit a hard-capped budget: report the breached budgets and the `fix` text. You cannot override a cap; only a person with `budget.manage` can, in the portal.
+
 Then call `check_placement` with the tier and the full launchpad.yaml. If the result is `refuse`, the deploy will be refused too: follow the `check-capacity-before-deploy` skill.
 
 `deploy` with the tier and the full launchpad.yaml. Each service runs the newest image admitted to that tier, pinned by digest. Launchpad commits the manifests to the GitOps repository and Fleet applies them.
