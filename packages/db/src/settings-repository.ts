@@ -4,7 +4,7 @@ import { type Actor, DomainError } from "./repository.js";
 import { auditEvents, registryMirrors, settings } from "./schema.js";
 
 export type RegistryMirror = typeof registryMirrors.$inferSelect;
-export type SettingKey = "branding" | "upgrade_policy" | "lifecycle_policy" | "capacity_policy" | "agent_policy" | "catalog_images" | "environments";
+export type SettingKey = "branding" | "upgrade_policy" | "lifecycle_policy" | "capacity_policy" | "agent_policy" | "catalog_images" | "environments" | "cost_rates";
 
 function isUniqueViolation(error: unknown): boolean {
   const e = error as { code?: string; cause?: { code?: string } };

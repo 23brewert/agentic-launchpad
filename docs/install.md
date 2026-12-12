@@ -231,7 +231,7 @@ web container serves only the portal and never proxies:
 
 | Path prefix | Service |
 | --- | --- |
-| `/api`, `/auth`, `/oauth`, `/.well-known/oauth-authorization-server` | API (port 8080) |
+| `/api`, `/auth`, `/oauth`, `/scim`, `/.well-known/oauth-authorization-server` | API (port 8080) |
 | `/mcp`, `/.well-known/oauth-protected-resource` | MCP server (port 8081) |
 | `/` | Web (port 8080) |
 

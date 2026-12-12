@@ -54,9 +54,40 @@ Scheduled jobs, TCP or UDP exposure and path rewrites are not supported yet.
 - A namespace `<project>-<tier>` enforcing the restricted Pod Security Standard, labelled with project, tier, team and cost center for usage and cost reports.
 - A ResourceQuota (per-tier defaults, overridable by org admins) and a LimitRange with container defaults. LoadBalancer and NodePort services are blocked.
 - Network policies: deny all, then allow traffic inside the namespace, DNS, the ingress controller to exposed services, catalog operators to their instances, Kubernetes API access for PostgreSQL and MinIO pods, the declared egress, and the cluster's monitoring namespaces to every pod when set. Set the ingress controller and monitoring namespaces on the cluster's **Network** tab (`PUT /api/v1/clusters/:name/network` with `ingressNamespaces` and `monitoringNamespaces`). The ingress default is `kube-system`, where RKE2's bundled Traefik runs; a Traefik or ingress-nginx you installed yourself usually runs in its own namespace, and requests from it time out until you add that namespace.
+  A service can narrow this with `network` in launchpad.yaml, below.
 - HTTPS on every Ingress when the cluster has an issuer: the cluster's own setting on its **Network** tab (`PUT /api/v1/clusters/:name/tls` with `{ mode: "on", issuer, issuerKind, redirect }`, `{ mode: "off" }`, or `null` for the install default), else the chart's `tls.clusterIssuer`. The Ingress gets the cert-manager annotation and a `<service>-tls` secret; with `redirect`, a Traefik class also gets a `launchpad-https-redirect` Middleware and ingress-nginx gets `force-ssl-redirect`. launchpad.yaml has no TLS field.
 - For declared secrets: a ClusterSecretStore per store, usable only from this namespace, and an ExternalSecret per secret whose keys sit under the store's prefix for the project and tier.
 - Per service: a ServiceAccount without a token, a Deployment (non-root, read-only root filesystem, all capabilities dropped, image pinned by digest), a Service, an Ingress when asked, and a PodDisruptionBudget when it runs more than one replica.
+
+## Per-service network rules
+
+By default every pod in an environment can reach every other pod in it. To lock a service down, give it `network`:
+
+```yaml
+services:
+  - name: web
+    image: ghcr.io/example/web
+    port: 8080
+    expose: true
+  - name: api
+    image: ghcr.io/example/api
+    port: 8080
+    network:
+      from: [web]            # only web may connect to api
+      egress:
+        - cidr: 203.0.113.0/24
+          ports: [443]
+        - host: api.stripe.com   # needs Cilium
+          ports: [443]
+        - host: "*.s3.amazonaws.com"
+          ports: [443]
+```
+
+- `from` lists the services in the same environment that may connect. Once any service sets it, same-namespace traffic is split: services without `from` still accept everyone, and each restricted service gets its own `allow-to-<service>` policy. The ingress controller, monitoring namespaces and catalog operators keep their access. Environments where no service sets `from` render exactly as before.
+- `egress` rules apply to that service only (`allow-egress-<service>`), next to the environment-wide `egress` list. Give either `cidr` or `host`, plus ports.
+- `host` rules need Cilium: they render as a CiliumNetworkPolicy with a DNS rule through kube-dns, because a plain NetworkPolicy cannot match names. On a cluster without Cilium, the operator check refuses the deploy with the missing CRD. `*.example.com` matches one label.
+
+Check the result on the project's connection map ([runtime.md](runtime.md)): blocked flows show as denied.
 
 ## Private CA for hosted apps
 

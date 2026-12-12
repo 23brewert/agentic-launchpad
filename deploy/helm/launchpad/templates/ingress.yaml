@@ -7,6 +7,7 @@
   (list "/api" $api 8080)
   (list "/auth" $api 8080)
   (list "/oauth" $api 8080)
+  (list "/scim" $api 8080)
   (list "/.well-known/oauth-authorization-server" $api 8080)
 }}
 {{- if .Values.mcp.enabled }}

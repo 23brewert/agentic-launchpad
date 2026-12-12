@@ -249,6 +249,26 @@ need nothing beyond this guide.
 
 ### Unreleased
 
+- **SCIM provisioning, spend caps.** Migration 0023 adds `scim_tokens`,
+  `scim_groups` and `scim_group_members`, the users columns `scim_managed`,
+  `external_id`, `scim_user_name` and `scim_groups`, `budgets.hard_cap`
+  (default false) and `environments.estimated_monthly_cost`. Nothing changes
+  until you create a SCIM token or tick **Hard cap** on a budget. New chart
+  value `auth.scimRequired` (env `LAUNCHPAD_SCIM_REQUIRED`, default false):
+  turn it on only after your IdP's first full sync, or OIDC sign-in is refused
+  for everyone not yet provisioned. Route `/scim/v2` on your ingress to the API
+  if you front Launchpad with your own ingress rules. See [scim.md](scim.md)
+  and [costs.md](costs.md#hard-caps).
+- **Deploy estimates.** Every deploy answer now carries `costEstimate`; new MCP
+  tool `estimate_cost`. Set your own prices under **Spend > Estimate rates**,
+  or estimates use OpenCost's default on-demand prices.
+- **Per-service network rules.** New launchpad.yaml field `services[].network`
+  (`from`, `egress` with `cidr` or `host`). Environments that do not use
+  `from` render the same policies as before. `host` rules need Cilium.
+- **Database backups.** New chart values under `backup` (off by default): a
+  nightly `pg_dump` CronJob with retention and optional upload to S3. See
+  [backup-restore.md](backup-restore.md) and the restore script
+  `deploy/helm/restore-launchpad-db.sh`.
 - **Private registry credentials.** Migration 0022 adds the
   `registry_credentials` table and the `projects.repo_access` column. Admins
   add credentials under **Admin > Secret stores > Private registries**; deploys

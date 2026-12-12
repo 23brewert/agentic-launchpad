@@ -94,6 +94,7 @@ what each workload cluster needs.
 | `auth.localLogin` | `true` | Built-in local admin for first setup and break-glass access (MFA enforced). |
 | `auth.adminEmail` | `""` | Email of the built-in local admin. Required when localLogin is true and secrets.adminPassword is set. |
 | `auth.adminGroup` | `""` | IdP group whose members become platform admins. |
+| `auth.scimRequired` | `false` | Refuse OIDC sign-in for people the IdP has not provisioned over SCIM. Turn on only after SCIM provisioning runs. See docs/scim.md. |
 | `auth.oauthMetadataDocuments` | `true` | Allow agents to identify with a Client ID Metadata Document URL. |
 
 ## `oidc`
@@ -251,6 +252,38 @@ what each workload cluster needs.
 | `worker.resources` |  | Requests and limits for each worker pod. Scans need the memory. |
 | `worker.resources.requests` | `{ cpu: 250m, memory: 1Gi }` |  |
 | `worker.resources.limits` | `{ cpu: "2", memory: 4Gi }` |  |
+
+## `backup`
+
+| Value | Default | Meaning |
+| --- | --- | --- |
+| `backup` |  | Scheduled backups of Launchpad's own PostgreSQL database (pg_dump), kept on a volume and optionally copied to an S3-compatible bucket. Restore with deploy/scripts/restore-launchpad-db.sh. See docs/backup-restore.md. If the database runs on CloudNativePG, its own backups (Barman to object storage) give point-in-time recovery; use those instead or as well. |
+| `backup.enabled` | `false` |  |
+| `backup.schedule` | `"15 2 * * *"` | Cron schedule, in timeZone (empty: the cluster's, usually UTC). |
+| `backup.timeZone` | `""` |  |
+| `backup.retentionDays` | `14` | Dumps older than this are deleted from the volume (not from the bucket: use a bucket lifecycle rule there). |
+| `backup.activeDeadlineSeconds` | `3600` | Stop a backup that runs longer than this. |
+| `backup.image` |  | pg_dump must be the same major version as the server, or newer. |
+| `backup.image.repository` | `docker.io/library/postgres` |  |
+| `backup.image.tag` | `18-alpine` |  |
+| `backup.runAsUser` | `70` | UID of the postgres user in that image. |
+| `backup.persistence` |  |  |
+| `backup.persistence.enabled` | `true` | A PersistentVolumeClaim for the dumps, kept when the release is uninstalled. Disabled, dumps live only until the job ends, so set s3. |
+| `backup.persistence.existingClaim` | `""` | Use this claim instead of creating one. |
+| `backup.persistence.storageClassName` | `""` | Storage class for the created claim. Empty uses the cluster default. |
+| `backup.persistence.size` | `20Gi` | Size of the created claim. Room for retentionDays dumps. |
+| `backup.s3` |  |  |
+| `backup.s3.bucket` | `""` | Copy each dump to this bucket. Empty keeps dumps on the volume only. |
+| `backup.s3.endpoint` | `""` | S3 API endpoint, for example https://minio.example.internal or https://s3.amazonaws.com. |
+| `backup.s3.prefix` | `launchpad/` | Key prefix inside the bucket. |
+| `backup.s3.region` | `us-east-1` | Region for the S3 API. MinIO accepts any. |
+| `backup.s3.secretName` | `""` | Secret in the release namespace with keys accessKey and secretKey. |
+| `backup.s3.image` |  | Uploads with the AWS CLI, which speaks to any S3-compatible endpoint. |
+| `backup.s3.image.repository` | `public.ecr.aws/aws-cli/aws-cli` |  |
+| `backup.s3.image.tag` | `2.43.7` |  |
+| `backup.resources` |  | Requests and limits for the dump and upload containers. |
+| `backup.resources.requests` | `{ cpu: 100m, memory: 256Mi }` |  |
+| `backup.resources.limits` | `{ cpu: "1", memory: 1Gi }` |  |
 
 ## `mcp`
 

@@ -1,5 +1,6 @@
 import { type Action, environmentNameOf, formatImageRef, parseImageRef, resolveEnvironment } from "@launchpad/core";
-import type { Actor, CapacityRepository, ClusterRepository, DeployRepository, DeploymentRunRepository, GuardrailsRepository, LifecycleRepository, RegistryCredentialRepository, Repository, Resource, SecretStoreRepository, SettingsRepository } from "@launchpad/db";
+import type { Actor, CapacityRepository, CostRepository, ClusterRepository, DeployRepository, DeploymentRunRepository, GuardrailsRepository, LifecycleRepository, RegistryCredentialRepository, Repository, Resource, SecretStoreRepository, SettingsRepository } from "@launchpad/db";
+import { estimateMonthlyCost } from "@launchpad/core";
 import { credentialEnvIssues, type EnvironmentStatus, type IngressTls, ingressClassProblem, inputsFor, missingApis, type ReportedIngressClass, RenderError, type RenderContext, parseSpec, renderEnvironment, renderFleet } from "@launchpad/deploy";
 import { effectiveTls, renderTls } from "./tls.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -7,6 +8,7 @@ import { z } from "zod";
 import { GitOpsError, type GitOpsWriter } from "./gitops.js";
 import { RegistryCredentialError, resolvedRegistryCredentialsFor, resolvedStoresFor } from "../secrets/routes.js";
 import { CapacityOverride, capacityGate } from "../capacity/gate.js";
+import { BudgetOverride, budgetGate, costRates } from "../costs/budget-gate.js";
 import { reservationFromObjects } from "../capacity/placement.js";
 import type { AgentPolicySource } from "../security/guardrails.js";
 import { fleetTargetFor, staleGitRepoPaths } from "./fleet-target.js";
@@ -29,6 +31,8 @@ export interface DeployRouteDeps {
   secretsNamespace?: string;
   /** Private registry credentials; services whose image one covers get a pull secret. */
   registryCredentials?: RegistryCredentialRepository;
+  /** Spend data for hard-capped budgets. Without it, deploys are estimated but never refused for cost. */
+  budgets?: { costs: CostRepository; currency: string; now?: () => Date };
   /** In require mode, a project whose repository Launchpad could not read does not deploy. */
   sourceCheck?: RepoAccessChecker;
   authorize(request: FastifyRequest, action: Action, resource: Resource): Promise<void>;
@@ -70,6 +74,8 @@ const DeployInput = z
   .object({
     spec: z.string().min(1).max(256 * 1024),
     capacityOverride: CapacityOverride.optional(),
+    /** A person going over a hard-capped budget, with why. Agents cannot. */
+    budgetOverride: BudgetOverride.optional(),
     /** Exact images per service, for a retry or rollback. Each must still be admitted to the environment. */
     images: z.record(z.string(), z.string().min(1)).optional(),
   })
@@ -375,6 +381,41 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
         if (!outcome.ok) return reply.code(outcome.status).send(outcome.body);
         if (outcome.fit.result !== "fits") capacityFit = outcome.fit;
       }
+      // What this environment will cost a month at its requests, and whether
+      // the increase breaks a hard-capped budget.
+      const costEstimate = estimateMonthlyCost(rendered.objects, await costRates(deps.settings));
+      const previousMonthly = env.estimatedMonthlyCost ?? 0;
+      let budgetOverridden = false;
+      if (deps.budgets) {
+        const centers = await repo.listCostCenters();
+        const gate = await budgetGate(
+          {
+            repo,
+            costs: deps.budgets.costs,
+            now: deps.budgets.now ?? (() => new Date()),
+            canManage: async (b) => {
+              if (!deps.can) return false;
+              const resource: Resource =
+                b.scopeType === "project"
+                  ? { type: "project", id: b.scopeId }
+                  : { type: "org_unit", id: b.scopeType === "org_unit" ? b.scopeId : (centers.find((c) => c.id === b.scopeId)?.ownerUnitId ?? "") };
+              return deps.can(request, "budget.manage", resource);
+            },
+          },
+          actor,
+          {
+            project,
+            environment: envName,
+            estimate: costEstimate,
+            previousMonthly,
+            currency: deps.budgets.currency,
+            viaAgent,
+            ...(input.data.budgetOverride ? { override: input.data.budgetOverride } : {}),
+          },
+        );
+        if (!gate.ok) return reply.code(gate.status).send(gate.body);
+        budgetOverridden = gate.overridden;
+      }
       const message = [
         `Deploy ${project.slug} to ${envName} on ${cluster.name}`,
         "",
@@ -406,6 +447,7 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
         await runs.setStep(tracked.id, "sync", "running", `waiting for Fleet on ${cluster.name} to apply it`);
         await runs.supersede(env.id, tracked.id);
       }
+      await deps.budgets?.costs.setEnvironmentEstimate(env.id, costEstimate.monthly);
       // A deploy is activity, and its files are what a wake restores.
       await deps.lifecycle?.recordActive(env.id, fleet.files);
       await deploys.recordDeploy(actor, project.id, {
@@ -433,6 +475,7 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
         generatedSecrets: rendered.generatedSecrets.map((s) => s.name),
         externalSecrets: spec.secrets.map((s) => s.name),
         ...(capacityFit ? { capacity: capacityFit } : {}),
+        costEstimate: { ...costEstimate, previousMonthly, ...(deps.budgets ? { currency: deps.budgets.currency } : {}), ...(budgetOverridden ? { budgetOverridden } : {}) },
         ...(secretsWaiting.length
           ? {
               secretsWaiting,
@@ -452,6 +495,45 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
             }),
       });
   };
+
+  // What a spec would cost a month in an environment, without deploying it.
+  app.post<{ Params: { id: string; tier: string } }>("/api/v1/projects/:id/environments/:tier/estimate", async (request, reply) => {
+    const project = UUID.test(request.params.id) ? await repo.getProject(request.params.id) : undefined;
+    const env = project ? resolveEnvironment(project.environments, request.params.tier) : undefined;
+    if (!project || !env) return reply.code(404).send({ error: "not_found" });
+    await authorize(request, "project.read", { type: "project", id: project.id });
+    const body = z.object({ spec: z.string().min(1).max(256 * 1024) }).strict().safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: "invalid_request", issues: body.error.issues });
+    const parsed = parseSpec(body.data.spec);
+    if (!parsed.ok) return reply.code(400).send({ error: "invalid_spec", issues: parsed.issues });
+    const envName = environmentNameOf(env);
+    const placeholder = "sha256:" + "0".repeat(64);
+    let rendered;
+    try {
+      rendered = renderEnvironment(parsed.spec, {
+        project: project.slug,
+        tier: env.tier,
+        environment: envName,
+        images: Object.fromEntries(parsed.spec.services.map((s) => [s.name, `${s.image.split("@")[0]}@${placeholder}`])),
+        baseDomain: "estimate.invalid",
+        ...(deps.catalogImages ? { catalogImages: await deps.catalogImages() } : {}),
+        // Inputs and secrets do not change the price; render without their values.
+        inputs: Object.fromEntries(parsed.spec.inputs.map((i) => [i.name, ""])),
+        secretStores: Object.fromEntries(parsed.spec.secrets.map((s) => [s.store, { provider: {}, keyPrefix: "", refreshInterval: "1h" }])),
+      });
+    } catch (error) {
+      if (error instanceof RenderError) return reply.code(422).send({ error: error.code ?? "render_failed", message: error.message });
+      throw error;
+    }
+    const estimate = estimateMonthlyCost(rendered.objects, await costRates(deps.settings));
+    return {
+      environment: envName,
+      ...estimate,
+      previousMonthly: env.estimatedMonthlyCost ?? null,
+      ...(deps.budgets ? { currency: deps.budgets.currency } : {}),
+      basis: "Resource requests, replicas and storage times the company's rates, for a full month. Actual spend comes from OpenCost.",
+    };
+  });
 
   app.post<{ Params: { id: string; tier: string } }>("/api/v1/projects/:id/environments/:tier/deploy", (request, reply) =>
     run(request, reply, { projectId: request.params.id, tier: request.params.tier, body: request.body }),

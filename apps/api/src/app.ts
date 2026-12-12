@@ -25,6 +25,7 @@ import {
   type GuardrailsRepository,
   type LifecycleRepository,
   type RegistryCredentialRepository,
+  type ScimRepository,
   type SecretStoreRepository,
   type ContextRepository,
   type OAuthRepository,
@@ -54,6 +55,7 @@ import { registerLifecycleRoutes } from "./lifecycle/routes.js";
 import { registerSecretRoutes } from "./secrets/routes.js";
 import { blocksInRequireMode, type RepoAccessChecker } from "./source/repo-access.js";
 import { registerSourceRoutes, repoNotAccessible } from "./source/routes.js";
+import { registerScimRoutes } from "./scim/routes.js";
 import { registerContextRoutes } from "./context-routes.js";
 import type { IngressTls, RenderContext } from "@launchpad/deploy";
 import { describeEnvironment, environmentCatalog, registerEnvironmentRoutes } from "./environments-routes.js";
@@ -114,6 +116,8 @@ export interface AppOptions {
   secretsNamespace?: string;
   /** Private registry credentials kept in secret stores. Needs secretStores; the routes are left out when unset. */
   registryCredentials?: RegistryCredentialRepository;
+  /** SCIM 2.0 users, groups and tokens. The routes are left out when unset. */
+  scim?: ScimRepository;
   /** Checks that Launchpad can read each project's source repository. Off when unset. */
   sourceCheck?: RepoAccessChecker;
   /** Company context documents for agents. The routes are left out when unset. */
@@ -427,6 +431,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     ...(options.secretsNamespace ? { secretsNamespace: options.secretsNamespace } : {}),
     ...(options.registryCredentials ? { registryCredentials: options.registryCredentials } : {}),
     ...(options.sourceCheck ? { sourceCheck: options.sourceCheck } : {}),
+    ...(options.costs ? { budgets: { costs: options.costs.repo, currency: options.costs.currency ?? "USD", ...(options.costs.now ? { now: options.costs.now } : {}) } } : {}),
     ...capacityDeps,
     ...guardrailDeps,
     agentPolicy,
@@ -466,7 +471,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   registerSettingsRoutes(app, { repo, settings: options.settings, envBranding: branding, authorize, actorOf });
   registerEnvironmentRoutes(app, { repo, settings: options.settings, authorize, actorOf });
   registerCatalogImageRoutes(app, { settings: options.settings, seed: options.catalogImages, source: catalogImages, authorize, actorOf });
-  if (options.costs) registerCostRoutes(app, { repo, rbac, costs: options.costs, authorize, actorOf });
+  if (options.costs) registerCostRoutes(app, { repo, rbac, costs: options.costs, ...(options.settings ? { settings: options.settings } : {}), authorize, actorOf });
   if (options.lifecycle) {
     registerLifecycleRoutes(app, {
       repo,
@@ -491,6 +496,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       actorOf,
     });
   }
+  if (options.scim) registerScimRoutes(app, { scim: options.scim, appUrl: options.auth.appUrl, authorize, actorOf });
   registerSourceRoutes(app, { repo, ...(options.sourceCheck ? { sourceCheck: options.sourceCheck } : {}), authorize, actorOf });
   if (options.context) registerContextRoutes(app, { repo, context: options.context, authorize, can, actorOf });
 

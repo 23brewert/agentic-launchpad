@@ -532,6 +532,24 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
   );
 
   server.registerTool(
+    "estimate_cost",
+    {
+      title: "Estimate cost",
+      description:
+        "What launchpad.yaml would cost a month in one environment, from its resource requests, replicas and storage at the " +
+        "company's rates, without deploying. Use it before raising replicas or resources, and when a deploy is refused with " +
+        "budget_cap_exceeded. previousMonthly is the estimate of what the environment runs now.",
+      inputSchema: {
+        projectId: UUID.describe("Project id from list_projects"),
+        tier: z.string().min(1).describe("Environment name, for example dev or uat, or its level"),
+        spec: z.string().min(1).describe("The full launchpad.yaml"),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ projectId, tier, spec }) => fromApi(await api.post(`/api/v1/projects/${projectId}/environments/${encodeURIComponent(tier)}/estimate`, { spec })),
+  );
+
+  server.registerTool(
     "deploy",
     {
       title: "Deploy environment",
@@ -542,6 +560,8 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
         "Deploys to tiers in the agent policy (prod by default) are held for a person's approval: the answer then holds an " +
         "approval id and link instead of a commit. Refused with inputs_required when a person must first set values the spec declares under inputs, " +
         "and with operators_missing (plus Helm install commands for a cluster admin) when the cluster lacks an operator a dependency needs. " +
+        "The answer has costEstimate, the monthly cost at the spec's requests. Refused with budget_cap_exceeded when the increase " +
+        "would take a hard-capped budget over this month: lower replicas or resources, or tell the user; only a person can go over a cap. " +
         "The answer has a runId: follow it with get_deployment until the rollout succeeds or fails. unchanged true means Git " +
         "already had these files, so Fleet has nothing new to apply.",
       inputSchema: {

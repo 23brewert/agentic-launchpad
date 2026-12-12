@@ -21,6 +21,7 @@ import { ImagesPage } from "./settings/ImagesPage.js";
 import { UpgradePolicyPage } from "./settings/UpgradePolicyPage.js";
 import { SignIn } from "./SignIn.js";
 import { SpendPage } from "./spend/SpendPage.js";
+import { ProvisioningPage } from "./identity/ProvisioningPage.js";
 import { TeardownPolicyPage } from "./lifecycle/TeardownPolicyPage.js";
 import { SecretStoresPage } from "./secrets/SecretStoresPage.js";
 import { ContextPage } from "./context/ContextPage.js";
@@ -105,6 +106,7 @@ const NAV: { head: string; items: NavItem[] }[] = [
       { path: "/admin/upgrade-policy", label: "Upgrade policy" },
       { path: "/admin/agents", label: "AI agents", agentManagers: true },
       { path: "/admin/teardown", label: "Auto-teardown", adminOnly: true },
+      { path: "/admin/provisioning", label: "Identity provisioning", adminOnly: true },
       { path: "/admin/branding", label: "Branding", adminOnly: true },
     ],
   },
@@ -158,6 +160,7 @@ function Page({ path, session, onBrandingChanged }: { path: string; session: Por
   if (path === "/admin/upgrade-policy") return <UpgradePolicyPage />;
   if (path === "/admin/environments" && session.isPlatformAdmin) return <EnvironmentsPage />;
   if (path === "/admin/teardown" && session.isPlatformAdmin) return <TeardownPolicyPage />;
+  if (path === "/admin/provisioning" && session.isPlatformAdmin) return <ProvisioningPage />;
   if (path === "/admin/branding" && session.isPlatformAdmin) return <BrandingPage onBrandingChanged={onBrandingChanged} />;
   return (
     <main className="shell-main">

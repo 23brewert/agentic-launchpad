@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull } from "drizzle-orm";
+import { and, eq, gt, isNull, or, sql } from "drizzle-orm";
 import type { Database } from "./client.js";
 import { auditEvents, sessions, users } from "./schema.js";
 
@@ -15,6 +15,31 @@ export function createAuthRepository(db: Database) {
       name: string;
       groups: string[];
     }): Promise<User> {
+      // A user the IdP provisioned over SCIM is linked on first sign-in, by
+      // its externalId (usually the token's subject) or else its email.
+      const [linked] = await db.select({ id: users.id }).from(users).where(and(eq(users.issuer, input.issuer), eq(users.subject, input.subject)));
+      if (!linked) {
+        const [provisioned] = await db
+          .select()
+          .from(users)
+          .where(
+            and(
+              eq(users.scimManaged, true),
+              isNull(users.subject),
+              or(eq(users.externalId, input.subject), sql`lower(${users.email}) = lower(${input.email})`),
+            ),
+          )
+          .orderBy(sql`${users.externalId} = ${input.subject} desc`)
+          .limit(1);
+        if (provisioned) {
+          const [row] = await db
+            .update(users)
+            .set({ issuer: input.issuer, subject: input.subject, groups: input.groups, lastLoginAt: new Date() })
+            .where(eq(users.id, provisioned.id))
+            .returning();
+          return row!;
+        }
+      }
       const [row] = await db
         .insert(users)
         .values({ source: "oidc", ...input, lastLoginAt: new Date() })
