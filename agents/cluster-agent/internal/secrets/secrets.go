@@ -39,6 +39,11 @@ type Spec struct {
 	Name      string            `json:"name"`
 	Keys      []string          `json:"keys"`
 	Templates map[string]string `json:"templates,omitempty"`
+	// Type is the Secret type, for example kubernetes.io/basic-auth. Empty is Opaque.
+	Type string `json:"type,omitempty"`
+	// Labels are added to the Secret, for example cnpg.io/reload for
+	// CloudNativePG managed role passwords. The managed-by label always wins.
+	Labels map[string]string `json:"labels,omitempty"`
 }
 
 // Result says what one reconcile pass did.
@@ -118,9 +123,9 @@ func Reconcile(ctx context.Context, client kubernetes.Interface) Result {
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      spec.Name,
 					Namespace: cm.Namespace,
-					Labels:    map[string]string{ManagedByLabel: managedBy},
+					Labels:    secretLabels(spec),
 				},
-				Type: corev1.SecretTypeOpaque,
+				Type: secretType(spec),
 				Data: data,
 			}
 			_, err = client.CoreV1().Secrets(cm.Namespace).Create(ctx, secret, metav1.CreateOptions{})
@@ -135,4 +140,20 @@ func Reconcile(ctx context.Context, client kubernetes.Interface) Result {
 		}
 	}
 	return res
+}
+
+func secretLabels(spec Spec) map[string]string {
+	labels := make(map[string]string, len(spec.Labels)+1)
+	for k, v := range spec.Labels {
+		labels[k] = v
+	}
+	labels[ManagedByLabel] = managedBy
+	return labels
+}
+
+func secretType(spec Spec) corev1.SecretType {
+	if spec.Type == "" {
+		return corev1.SecretTypeOpaque
+	}
+	return corev1.SecretType(spec.Type)
 }

@@ -17,7 +17,7 @@ import {
   trimFit,
 } from "@launchpad/core";
 import type { Actor, AlertRow, CapacityRepository, ClusterRepository, RbacRepository, Repository, Resource, SettingsRepository } from "@launchpad/db";
-import { operatorStatus, parseSpec, renderEnvironment, type RenderContext } from "@launchpad/deploy";
+import { imageSlots, operatorStatus, parseSpec, renderEnvironment, type RenderContext } from "@launchpad/deploy";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { CHANNEL_KINDS, ChannelConfig, type ChannelKind, SECRET_KEY, type SecretKeyCheck, type Sender } from "./channels.js";
@@ -292,7 +292,7 @@ export function registerCapacityRoutes(app: FastifyInstance, deps: CapacityRoute
       const parsed = parseSpec(input.spec);
       if (!parsed.ok) return reply.code(422).send({ error: "invalid_spec", issues: parsed.issues });
       const target = input.cluster ? await clusters.getCluster(input.cluster) : undefined;
-      const images = Object.fromEntries(parsed.spec.services.map((s) => [s.name, `${s.image.split("@")[0]}@sha256:${"0".repeat(64)}`]));
+      const images = Object.fromEntries(imageSlots(parsed.spec).map((s) => [s.key, `${s.image.split("@")[0]}@sha256:${"0".repeat(64)}`]));
       const catalogImages = deps.catalogImages ? await deps.catalogImages() : undefined;
       try {
         const rendered = renderEnvironment(parsed.spec, {
@@ -303,6 +303,9 @@ export function registerCapacityRoutes(app: FastifyInstance, deps: CapacityRoute
           costCenter: project.costCenterId ?? "",
           images,
           baseDomain: target?.baseDomain ?? "example.internal",
+          // Sizing only: render every shape, whatever the cluster allows.
+          ingressClassName: "traefik",
+          loadBalancers: true,
           ...(catalogImages ? { catalogImages } : {}),
         } as RenderContext);
         need = reservationFromObjects(rendered.objects);

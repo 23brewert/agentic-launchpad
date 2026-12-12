@@ -22,6 +22,7 @@ export function NetworkPanel({ cluster }: { cluster: string }) {
   const [ingress, setIngress] = useState("");
   const [monitoring, setMonitoring] = useState("");
   const [ingressClass, setIngressClass] = useState("");
+  const [loadBalancers, setLoadBalancers] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ tone: "ok" | "error"; text: string } | undefined>();
 
@@ -30,6 +31,7 @@ export function NetworkPanel({ cluster }: { cluster: string }) {
     setIngress((load.data.ingressNamespaces ?? ["kube-system"]).join(", "));
     setMonitoring((load.data.monitoringNamespaces ?? []).join(", "));
     setIngressClass(load.data.ingressClassName ?? "");
+    setLoadBalancers(!!load.data.loadBalancers);
   }, [load]);
 
   if (load.state === "loading") return <Loading what="network settings" />;
@@ -52,6 +54,7 @@ export function NetworkPanel({ cluster }: { cluster: string }) {
         ingressNamespaces: ingressNamespaces.length ? ingressNamespaces : null,
         monitoringNamespaces: monitoringNamespaces.length ? monitoringNamespaces : null,
         ingressClassName: className || null,
+        loadBalancers,
       });
       setStatus({ tone: "ok", text: "Saved. Each environment on this cluster picks it up on its next deploy." });
       reload();
@@ -91,6 +94,16 @@ export function NetworkPanel({ cluster }: { cluster: string }) {
       >
         <input id="net-monitoring" className="mono" disabled={!admin} value={monitoring} onChange={(e) => setMonitoring(e.target.value)} />
       </Field>
+      <div>
+        <label className="check">
+          <input type="checkbox" disabled={!admin} checked={loadBalancers} onChange={(e) => setLoadBalancers(e.target.checked)} />
+          Allow load balancers for TCP and UDP ports
+        </label>
+        <p className="field-hint">
+          Apps can then mark extra ports public, and each such service gets a LoadBalancer Service with its own external address. Needs a load balancer
+          implementation on the cluster, such as MetalLB, kube-vip or the cloud&apos;s. When off, only HTTP through the ingress reaches environments.
+        </p>
+      </div>
       {admin && (
         <div className="row">
           <button type="submit" className="button button-primary" disabled={busy}>

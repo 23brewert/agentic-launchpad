@@ -375,6 +375,8 @@ export const clusters = pgTable("clusters", {
   ingressNamespaces: jsonb("ingress_namespaces").$type<string[]>(),
   /** Namespaces of Prometheus or other scrapers, let in to every pod for metrics. Null: none. */
   monitoringNamespaces: jsonb("monitoring_namespaces").$type<string[]>(),
+  /** Whether apps may expose TCP and UDP ports through LoadBalancer Services (services[].ports[].public). */
+  loadBalancers: boolean("load_balancers").notNull().default(false),
   /** HTTPS for environment ingresses on this cluster. Null: the install default (LAUNCHPAD_TLS_CLUSTER_ISSUER). */
   tls: jsonb("tls").$type<ClusterTlsSettings>(),
   createdBy: text("created_by").notNull(),

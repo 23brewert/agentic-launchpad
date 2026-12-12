@@ -22,6 +22,7 @@ value for every environment, or a map keyed by environment level, such as
 | `kind` | `App` | yes |  |  | Always App. |  |
 | `metadata` | object | yes |  |  | About the app. |  |
 | `services` | list of objects | yes |  | at least 1 | The containers the app runs, at least one. |  |
+| `jobs` | list of objects | no | `[]` |  | Containers that run on a schedule and exit (CronJobs). |  |
 | `dependencies` | list of objects | no | `[]` |  | Managed PostgreSQL, Redis and buckets from the service catalog. |  |
 | `egress` | list of objects | no | `[]` |  | External networks the app may call. All other outbound traffic is denied; DNS, catalog services and other services in the app are always allowed. |  |
 | `secrets` | list of objects | no | `[]` |  | Secrets synced from the org's secret stores. |  |
@@ -58,6 +59,9 @@ The containers the app runs, at least one.
 | `tmpSize` | string | no | `64Mi` | a Kubernetes quantity: a number with an optional suffix m, k, M, G, T, Ki, Mi, Gi or Ti, such as 250m, 1, 512Mi or 10Gi | Size of the writable /tmp. The root filesystem is read only. | `64Mi`, `512Mi` |
 | `trustCA` | boolean | no | `false` |  | Also trust the org's private CA: mounts it at /etc/launchpad/ca and sets NODE_EXTRA_CA_CERTS and SSL_CERT_DIR. |  |
 | `network` | object | no |  |  | Network rules for one service: who may call it and what else it may call. |  |
+| `ports` | list of objects | no | `[]` |  | More TCP or UDP ports beyond port, for gRPC, syslog, game servers and the like. |  |
+| `sidecars` | list of objects | no | `[]` |  | Containers that run beside the service in the same pod for its whole life, such as a proxy or log shipper. They start before the service and stop after it. |  |
+| `initContainers` | list of objects | no | `[]` |  | Containers that run to completion, in order, before the service starts, such as database migrations. A failure stops the rollout. |  |
 
 ### `services[].resources`
 
@@ -84,8 +88,9 @@ Expose the service over HTTP(S) on the cluster's ingress. HTTPS, certificates an
 
 | Field | Type | Required | Default | Allowed values | Meaning | Example |
 | --- | --- | --- | --- | --- | --- | --- |
-| `path` | string | no | `/` | a path starting with / | Path prefix this service serves. Passed to the app unchanged (no rewrite); the longest matching prefix wins. | `/`, `/api` |
+| `path` | string | no | `/` | a path starting with / | Path prefix this service serves. Passed to the app unchanged unless stripPath is true; the longest matching prefix wins. | `/`, `/api` |
 | `host` | string | no |  | 1 to 30 lowercase letters, digits and hyphens; starts with a letter, ends with a letter or digit | Host label. The public host is `<host>-<project>-<tier>.<base-domain>` (no tier in prod). Defaults to the service name, so services that should share one origin need the same host. | `app` |
+| `stripPath` | boolean | no | `false` |  | Remove path from the request before it reaches the app, so a request for /api/orders arrives as /orders. Works on Traefik and ingress-nginx clusters; deploys to other ingress classes are refused. |  |
 
 ### `services[].build`
 
@@ -115,6 +120,108 @@ External networks or hosts only this service may call, on top of the app-wide eg
 | `host` | string | no |  | a hostname, or *. followed by a domain | External hostname the app calls, or *.domain for its subdomains. Needs Cilium on the cluster (rendered as a CiliumNetworkPolicy); deploys to other clusters are refused. Give cidr or host, not both. | `api.stripe.com`, `*.s3.amazonaws.com` |
 | `ports` | list of whole numbers | yes |  | each: a whole number from 1 to 65535; at least 1 | TCP ports on that network or host. | `[443]` |
 
+### `services[].ports[]`
+
+More TCP or UDP ports beyond port, for gRPC, syslog, game servers and the like.
+
+| Field | Type | Required | Default | Allowed values | Meaning | Example |
+| --- | --- | --- | --- | --- | --- | --- |
+| `name` | string | yes |  | 1 to 30 lowercase letters, digits and hyphens; starts with a letter, ends with a letter or digit | Port name, unique in the service. http is taken by the main port. | `grpc`, `syslog` |
+| `port` | whole number | yes |  | a whole number from 1 to 65535 | Port the container listens on. Other services reach it at `<service>:<port>`. | `9000`, `5514` |
+| `protocol` | `TCP` or `UDP` | no | `TCP` | one of TCP, UDP | TCP or UDP. |  |
+| `public` | boolean | no | `false` |  | Reachable from outside the cluster through a LoadBalancer Service named `<service>-public`, on the same port. Only on clusters where an admin allows load balancers; other deploys are refused. HTTP belongs on ingress instead. |  |
+| `sourceRanges` | list of strings | no |  |  | With public: only these client networks may connect. Leave it out to allow any address. | `[203.0.113.0/24]` |
+
+### `services[].sidecars[]`
+
+Containers that run beside the service in the same pod for its whole life, such as a proxy or log shipper. They start before the service and stop after it.
+
+| Field | Type | Required | Default | Allowed values | Meaning | Example |
+| --- | --- | --- | --- | --- | --- | --- |
+| `name` | string | yes |  | 1 to 30 lowercase letters, digits and hyphens; starts with a letter, ends with a letter or digit | Container name, unique in the pod and different from the service name. | `proxy`, `migrate` |
+| `image` | string | yes |  |  | Image repository. Like a service image, it must pass the gates for the environment: register and promote it, and the platform pins the digest. | `ghcr.io/acme/shop-api` |
+| `command` | list of strings | no |  |  | Overrides the image's entrypoint. |  |
+| `args` | list of strings | no |  |  | Overrides the image's arguments. | `[migrate, up]` |
+| `env` | map of name to string | no | `{}` | names: letters, digits and underscores, not starting with a digit | Plain settings. The service's catalog connections and LAUNCHPAD_*_URL variables are set too. |  |
+| `secretEnv` | map of name to string | no | `{}` | names: letters, digits and underscores, not starting with a digit | Variables filled from secrets, as on a service. |  |
+| `resources` | object | no | each field's default |  | CPU and memory for each replica. Requests equal limits. |  |
+
+### `services[].sidecars[].resources`
+
+CPU and memory for each replica. Requests equal limits.
+
+| Field | Type | Required | Default | Allowed values | Meaning | Example |
+| --- | --- | --- | --- | --- | --- | --- |
+| `cpu` | string | no | `250m` | a Kubernetes quantity: a number with an optional suffix m, k, M, G, T, Ki, Mi, Gi or Ti, such as 250m, 1, 512Mi or 10Gi | CPU the container requests and is limited to, in cores (250m is a quarter core). | `250m`, `1` |
+| `memory` | string | no | `256Mi` | a Kubernetes quantity: a number with an optional suffix m, k, M, G, T, Ki, Mi, Gi or Ti, such as 250m, 1, 512Mi or 10Gi | Memory the container requests and is limited to. | `256Mi`, `1Gi` |
+
+### `services[].initContainers[]`
+
+Containers that run to completion, in order, before the service starts, such as database migrations. A failure stops the rollout.
+
+| Field | Type | Required | Default | Allowed values | Meaning | Example |
+| --- | --- | --- | --- | --- | --- | --- |
+| `name` | string | yes |  | 1 to 30 lowercase letters, digits and hyphens; starts with a letter, ends with a letter or digit | Container name, unique in the pod and different from the service name. | `proxy`, `migrate` |
+| `image` | string | yes |  |  | Image repository. Like a service image, it must pass the gates for the environment: register and promote it, and the platform pins the digest. | `ghcr.io/acme/shop-api` |
+| `command` | list of strings | no |  |  | Overrides the image's entrypoint. |  |
+| `args` | list of strings | no |  |  | Overrides the image's arguments. | `[migrate, up]` |
+| `env` | map of name to string | no | `{}` | names: letters, digits and underscores, not starting with a digit | Plain settings. The service's catalog connections and LAUNCHPAD_*_URL variables are set too. |  |
+| `secretEnv` | map of name to string | no | `{}` | names: letters, digits and underscores, not starting with a digit | Variables filled from secrets, as on a service. |  |
+| `resources` | object | no | each field's default |  | CPU and memory for each replica. Requests equal limits. |  |
+
+### `services[].initContainers[].resources`
+
+CPU and memory for each replica. Requests equal limits.
+
+| Field | Type | Required | Default | Allowed values | Meaning | Example |
+| --- | --- | --- | --- | --- | --- | --- |
+| `cpu` | string | no | `250m` | a Kubernetes quantity: a number with an optional suffix m, k, M, G, T, Ki, Mi, Gi or Ti, such as 250m, 1, 512Mi or 10Gi | CPU the container requests and is limited to, in cores (250m is a quarter core). | `250m`, `1` |
+| `memory` | string | no | `256Mi` | a Kubernetes quantity: a number with an optional suffix m, k, M, G, T, Ki, Mi, Gi or Ti, such as 250m, 1, 512Mi or 10Gi | Memory the container requests and is limited to. | `256Mi`, `1Gi` |
+
+### `jobs[]`
+
+Containers that run on a schedule and exit (CronJobs).
+
+| Field | Type | Required | Default | Allowed values | Meaning | Example |
+| --- | --- | --- | --- | --- | --- | --- |
+| `name` | string | yes |  | 1 to 30 lowercase letters, digits and hyphens; starts with a letter, ends with a letter or digit | Unique in the app, across services, jobs and dependencies. | `nightly-report` |
+| `image` | string | yes |  |  | Image repository. Must pass the gates for the environment, like a service image. | `ghcr.io/acme/shop-jobs` |
+| `schedule` | string | yes |  |  | Cron schedule, five fields, in timeZone. | `15 2 * * *`, `@hourly` |
+| `timeZone` | string | no |  |  | IANA time zone for the schedule. Defaults to UTC. | `Europe/Berlin` |
+| `command` | list of strings | no |  |  | Overrides the image's entrypoint. |  |
+| `args` | list of strings | no |  |  | Overrides the image's arguments. | `[report, --yesterday]` |
+| `env` | map of name to string | no | `{}` | names: letters, digits and underscores, not starting with a digit | Plain settings. |  |
+| `secretEnv` | map of name to string | no | `{}` | names: letters, digits and underscores, not starting with a digit | Variables filled from secrets, as on a service. |  |
+| `inputEnv` | map of name to string | no | `{}` | names: letters, digits and underscores, not starting with a digit; values: 1 to 30 lowercase letters, digits and hyphens; starts with a letter, ends with a letter or digit | Variables filled from inputs, as on a service. |  |
+| `uses` | list of strings | no | `[]` | each: 1 to 30 lowercase letters, digits and hyphens; starts with a letter, ends with a letter or digit | Dependencies the job connects to, by name. |  |
+| `resources` | object | no | each field's default |  | CPU and memory for each replica. Requests equal limits. |  |
+| `tmpSize` | string | no | `64Mi` | a Kubernetes quantity: a number with an optional suffix m, k, M, G, T, Ki, Mi, Gi or Ti, such as 250m, 1, 512Mi or 10Gi | Size of the writable /tmp. |  |
+| `trustCA` | boolean | no | `false` |  | Also trust the org's private CA, as on a service. |  |
+| `concurrency` | `Forbid` or `Replace` or `Allow` | no | `Forbid` | one of Forbid, Replace, Allow | When a run is still going at the next scheduled time: Forbid skips the new run, Replace stops the old one, Allow runs both. |  |
+| `timeoutSeconds` | whole number | no | `3600` | 30 to 86400 | Stop a run that takes longer than this. |  |
+| `retries` | whole number | no | `1` | 0 to 10 | Times a failed run is retried before it counts as failed. |  |
+| `suspend` | boolean, or one per level | no |  | per level, a map with any of dev, test, stage, prod as keys | Do not start new runs. Set per environment to run a job only in some. | `{ dev: true }` |
+| `egress` | list of objects | no | `[]` |  | External networks or hosts only this job may call, on top of the app-wide egress. |  |
+
+### `jobs[].resources`
+
+CPU and memory for each replica. Requests equal limits.
+
+| Field | Type | Required | Default | Allowed values | Meaning | Example |
+| --- | --- | --- | --- | --- | --- | --- |
+| `cpu` | string | no | `250m` | a Kubernetes quantity: a number with an optional suffix m, k, M, G, T, Ki, Mi, Gi or Ti, such as 250m, 1, 512Mi or 10Gi | CPU the container requests and is limited to, in cores (250m is a quarter core). | `250m`, `1` |
+| `memory` | string | no | `256Mi` | a Kubernetes quantity: a number with an optional suffix m, k, M, G, T, Ki, Mi, Gi or Ti, such as 250m, 1, 512Mi or 10Gi | Memory the container requests and is limited to. | `256Mi`, `1Gi` |
+
+### `jobs[].egress[]`
+
+External networks or hosts only this job may call, on top of the app-wide egress.
+
+| Field | Type | Required | Default | Allowed values | Meaning | Example |
+| --- | --- | --- | --- | --- | --- | --- |
+| `cidr` | string | no |  | IPv4 or IPv6 CIDR | External network the app calls. Give cidr or host, not both. | `203.0.113.0/24` |
+| `host` | string | no |  | a hostname, or *. followed by a domain | External hostname the app calls, or *.domain for its subdomains. Needs Cilium on the cluster (rendered as a CiliumNetworkPolicy); deploys to other clusters are refused. Give cidr or host, not both. | `api.stripe.com`, `*.s3.amazonaws.com` |
+| `ports` | list of whole numbers | yes |  | each: a whole number from 1 to 65535; at least 1 | TCP ports on that network or host. | `[443]` |
+
 ### `dependencies[]`
 
 Managed PostgreSQL, Redis and buckets from the service catalog.
@@ -126,6 +233,17 @@ Managed PostgreSQL, Redis and buckets from the service catalog.
 | `version` | string | no |  | digits and dots, such as "18" | Major version, quoted. The org's allowed catalog images decide the exact image. | `18` |
 | `storage` | string, or one per level | no |  | a Kubernetes quantity: a number with an optional suffix m, k, M, G, T, Ki, Mi, Gi or Ti, such as 250m, 1, 512Mi or 10Gi; or per level, a map with any of dev, test, stage, prod as keys | Volume size. | `1Gi`, `{ dev: 1Gi, prod: 50Gi }` |
 | `replicas` | whole number, or one per level | no |  | a whole number from 1 to 9; or per level, a map with any of dev, test, stage, prod as keys | Instances. Defaults to 1 in dev and test and a replicated set in stage and prod; org admins can change the defaults. |  |
+| `shareWith` | list of strings | no | `[]` | each: 1 to 30 lowercase letters, digits and hyphens; starts with a letter, ends with a letter or digit | Other projects (by name) whose environment of the same name may connect to this PostgreSQL. They declare it with from. Only postgres can be shared, and both environments must run on the same cluster. | `[billing]` |
+| `from` | object | no |  |  | Use another project's PostgreSQL instead of running one. The owner must list this project in shareWith. version, storage and replicas are the owner's; leave them out. | `{ project: orders, dependency: orders-db }` |
+
+### `dependencies[].from`
+
+Use another project's PostgreSQL instead of running one. The owner must list this project in shareWith. version, storage and replicas are the owner's; leave them out.
+
+| Field | Type | Required | Default | Allowed values | Meaning | Example |
+| --- | --- | --- | --- | --- | --- | --- |
+| `project` | string | yes |  | 1 to 30 lowercase letters, digits and hyphens; starts with a letter, ends with a letter or digit | Project that owns the database. |  |
+| `dependency` | string | yes |  | 1 to 30 lowercase letters, digits and hyphens; starts with a letter, ends with a letter or digit | The dependency's name in that project. |  |
 
 ### `egress[]`
 
@@ -192,11 +310,11 @@ Each environment is one namespace. Inside it:
 
 A service with `ingress` is served at `https://<host>-<project>-<tier>.<cluster base domain>` (`<host>-<project>.<base domain>` in prod). `host` defaults to the service name. HTTPS is set by the platform for each cluster (see below), so the URL may start with http:// on a cluster without a certificate issuer; get_environments and the deploy answer show the real URL.
 
-- `path` is a prefix match and is passed to the app unchanged: a service on `path: /api` must answer `/api/...` itself. There is no rewrite.
+- `path` is a prefix match and is passed to the app unchanged: a service on `path: /api` must answer `/api/...` itself. Set `stripPath: true` to remove the prefix instead, so `/api/orders` arrives as `/orders` (Traefik and ingress-nginx clusters only).
 - To put a front end and an API on one origin, give both the same `host` and different paths, such as `/` and `/api`. The longest matching path wins. The browser then calls `/api` relatively: no CORS and no per-tier URL in the bundle.
 - To give the API its own hostname instead, leave `host` out or set a different one, and pass the front end `LAUNCHPAD_API_PUBLIC_URL` at runtime; the API then needs CORS for the front end's origin.
 - Two services cannot claim the same host and path.
-- Only HTTP(S) on the ingress. LoadBalancer and NodePort services are not allowed.
+- Only HTTP(S) on the ingress. For other TCP or UDP ports, list them under `ports`: other services reach them at `<service>:<port>`, and `public: true` exposes them outside the cluster through a LoadBalancer Service `<service>-public`, on clusters where an admin allows load balancers (get_policy `routing.loadBalancers`). NodePort services are never allowed.
 - Long-lived connections (server-sent events, WebSockets) work through the cluster's ingress controller with its own timeouts; Launchpad does not change them. Traefik (the RKE2 default) streams unbuffered with no read timeout. ingress-nginx buffers and closes idle connections after 60 s: send an SSE comment line every 30 s with the header `X-Accel-Buffering: no`, and WebSocket pings more often than that.
 
 ## Common app shapes
@@ -206,7 +324,12 @@ A service with `ingress` is served at `https://<host>-<project>-<tier>.<cluster 
 - **Server-rendered front end calling a private API**: the front end has the ingress and calls `http://api` (or `LAUNCHPAD_API_URL`) from server code; the API has a `port` and no ingress.
 - **Static single-page app**: serve the build from an unprivileged web server listening on 8080 (the container runs as a non-root UID, so not port 80). Point API calls at a relative path on the same host.
 - **API plus background worker**: the worker has no `port` and `uses` the same queue or database.
-- **Not supported yet**: scheduled jobs (CronJobs), TCP or UDP services exposed outside the cluster, WebSocket-specific ingress settings, path rewriting, and sharing one dependency between apps.
+- **Scheduled work**: a `jobs` entry with a cron `schedule` runs a container to completion (a CronJob). It reads the same `uses`, `secretEnv` and `inputEnv` as a service. Use `suspend: { dev: true }` to skip it in some environments.
+- **Database migrations before start**: an `initContainers` entry on the service, usually the same image with `args: [migrate]`. It gets the service's dependency variables.
+- **A proxy or log shipper beside the app**: a `sidecars` entry. Sidecars start before init containers and the app, and share the pod's network (call them at `localhost`).
+- **Two projects on one PostgreSQL**: the owner lists the other project under its dependency's `shareWith`; the other declares `dependencies: [{ name: orders-db, kind: postgres, from: { project: orders, dependency: orders-db } }]`. Both environments must have the same name and run on the same cluster, and the owner deploys first. The consumer logs in as its own role, a member of the owner's `app` role.
+- Every image (sidecars, init containers and jobs too) must pass the gates for the environment.
+- **Not supported yet**: WebSocket-specific ingress settings, and sharing Redis or buckets between apps.
 
 ## Images, versions and test results
 

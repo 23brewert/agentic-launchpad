@@ -121,6 +121,8 @@ export interface RenderContext {
   registryCredentials?: ResolvedRegistryCredential[];
   /** Values people set for this environment's inputs, by input name. */
   inputs?: Record<string, string>;
+  /** Whether the cluster lets apps expose TCP and UDP ports through LoadBalancer Services. Default false. */
+  loadBalancers?: boolean;
 }
 
 export interface ResolvedSecretStore {

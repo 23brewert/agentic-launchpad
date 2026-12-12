@@ -1,7 +1,7 @@
 import { type Action, environmentNameOf, formatImageRef, parseImageRef, resolveEnvironment } from "@launchpad/core";
 import type { Actor, CapacityRepository, CostRepository, ClusterRepository, DeployRepository, DeploymentRunRepository, GuardrailsRepository, LifecycleRepository, RegistryCredentialRepository, Repository, Resource, SecretStoreRepository, SettingsRepository } from "@launchpad/db";
 import { estimateMonthlyCost } from "@launchpad/core";
-import { credentialEnvIssues, type EnvironmentStatus, type IngressTls, ingressClassProblem, inputsFor, missingApis, type ReportedIngressClass, RenderError, type RenderContext, parseSpec, renderEnvironment, renderFleet } from "@launchpad/deploy";
+import { credentialEnvIssues, type EnvironmentStatus, imageSlots, type IngressTls, ingressClassProblem, inputsFor, missingApis, type ReportedIngressClass, RenderError, type RenderContext, parseSpec, renderEnvironment, renderFleet } from "@launchpad/deploy";
 import { effectiveTls, renderTls } from "./tls.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -10,6 +10,7 @@ import { RegistryCredentialError, resolvedRegistryCredentialsFor, resolvedStores
 import { CapacityOverride, capacityGate } from "../capacity/gate.js";
 import { BudgetOverride, budgetGate, costRates } from "../costs/budget-gate.js";
 import { reservationFromObjects } from "../capacity/placement.js";
+import { sharedDatabaseProblems } from "./shared-db.js";
 import type { AgentPolicySource } from "../security/guardrails.js";
 import { fleetTargetFor, staleGitRepoPaths } from "./fleet-target.js";
 import { blocksInRequireMode, type RepoAccessChecker } from "../source/repo-access.js";
@@ -195,6 +196,15 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
       const spec = parsed.spec;
       const leaked = credentialEnvIssues(spec);
       if (leaked.length) return reply.code(400).send({ error: "invalid_spec", issues: leaked });
+      const sharing = await sharedDatabaseProblems({ repo, ...(runs ? { runs } : {}) }, spec, project.slug, envName, cluster.name);
+      if (sharing.length) {
+        return reply.code(409).send({
+          error: "dependency_not_shared",
+          message: sharing.map((p) => `${p.dependency}: ${p.message}`).join("; "),
+          problems: sharing,
+          fix: "The project that owns the database lists this project under the dependency's shareWith and deploys the same environment first, on the same cluster.",
+        });
+      }
 
       // Inputs a person must set for this environment before it can deploy.
       await step("inputs");
@@ -252,26 +262,27 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
       const images: Record<string, string> = {};
       const missing: string[] = [];
       const pinned = input.data.images ?? {};
-      for (const svc of spec.services) {
-        const key = repositoryKey(svc.image);
-        const wanted = pinned[svc.name] ? /@(sha256:[0-9a-f]{64})$/.exec(pinned[svc.name]!)?.[1] : undefined;
+      // Services, their sidecars and init containers, and jobs: every image must have passed the gates.
+      for (const slot of imageSlots(spec)) {
+        const key = repositoryKey(slot.image);
+        const wanted = pinned[slot.key] ? /@(sha256:[0-9a-f]{64})$/.exec(pinned[slot.key]!)?.[1] : undefined;
         const match = key
-          ? admitted.find((a) => repositoryKey(a.ref) === key && (!pinned[svc.name] || a.digest === wanted))
+          ? admitted.find((a) => repositoryKey(a.ref) === key && (!pinned[slot.key] || a.digest === wanted))
           : undefined;
         if (!match) {
-          missing.push(svc.name);
+          missing.push(slot.key);
           continue;
         }
         const ref = parseImageRef(match.ref);
         // Version tag and digest: the digest is what runs, the tag shows people which release it is.
-        images[svc.name] = formatImageRef({ registry: ref.registry, repository: ref.repository, ...(ref.tag ? { tag: ref.tag } : {}), digest: match.digest });
+        images[slot.key] = formatImageRef({ registry: ref.registry, repository: ref.repository, ...(ref.tag ? { tag: ref.tag } : {}), digest: match.digest });
       }
       if (missing.length) {
         return reply.code(409).send({
           error: "images_not_admitted",
           message: `no image admitted to ${envName} for: ${missing.join(", ")}`,
           services: missing,
-          fix: `Each service's image repository needs a digest that passed the gates for ${envName}: build and push it, register_image the digest, check get_gate_status, then promote it to ${envName}. Services that share one image repository need it only once.`,
+          fix: `Each image repository (services, sidecars, init containers and jobs) needs a digest that passed the gates for ${envName}: build and push it, register_image the digest, check get_gate_status, then promote it to ${envName}. Containers that share one image repository need it only once.`,
         });
       }
 
@@ -308,6 +319,7 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
         ...(cluster.ingressClassName ? { ingressClassName: cluster.ingressClassName } : {}),
         ...(cluster.ingressNamespaces?.length ? { ingressControllerNamespaces: cluster.ingressNamespaces } : {}),
         ...(cluster.monitoringNamespaces?.length ? { monitoringNamespaces: cluster.monitoringNamespaces } : {}),
+        ...(cluster.loadBalancers ? { loadBalancers: true } : {}),
         ...(deps.catalogImages ? { catalogImages: await deps.catalogImages() } : {}),
         ...(tls ? { tls } : {}),
         ...(spec.secrets.length && deps.secretStores
@@ -514,8 +526,11 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
         project: project.slug,
         tier: env.tier,
         environment: envName,
-        images: Object.fromEntries(parsed.spec.services.map((s) => [s.name, `${s.image.split("@")[0]}@${placeholder}`])),
+        images: Object.fromEntries(imageSlots(parsed.spec).map((s) => [s.key, `${s.image.split("@")[0]}@${placeholder}`])),
         baseDomain: "estimate.invalid",
+        // Placement settings do not change the price: render as if the cluster allowed every shape.
+        ingressClassName: "traefik",
+        loadBalancers: true,
         ...(deps.catalogImages ? { catalogImages: await deps.catalogImages() } : {}),
         // Inputs and secrets do not change the price; render without their values.
         inputs: Object.fromEntries(parsed.spec.inputs.map((i) => [i.name, ""])),

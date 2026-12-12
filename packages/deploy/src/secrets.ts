@@ -4,7 +4,7 @@ import { RenderError, type K8sObject, type RenderContext, type ResolvedRegistryC
 import { commonLabels } from "./labels.js";
 import { forTier, type LaunchpadSpec, type Service } from "./spec.js";
 
-const ESO_API = "external-secrets.io/v1";
+export const ESO_API = "external-secrets.io/v1";
 
 /** Kubernetes Secret an ExternalSecret writes, kept apart from catalog secret names. */
 export function externalSecretTarget(name: string): string {
@@ -19,7 +19,7 @@ export function secretStoreObjectName(ns: string, store: string): string {
 /** Data key inside the synced Secret for a single-value secret. */
 export const SINGLE_VALUE_KEY = "value";
 
-export function secretEnvVars(svc: Service, spec: LaunchpadSpec): EnvVar[] {
+export function secretEnvVars(svc: Pick<Service, "secretEnv">, spec: LaunchpadSpec): EnvVar[] {
   const declared = new Map(spec.secrets.map((s) => [s.name, s]));
   return Object.entries(svc.secretEnv).map(([name, use]) => {
     const [secret, property] = use.split(/\.(.*)/s, 2) as [string, string | undefined];

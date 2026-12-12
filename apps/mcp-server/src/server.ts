@@ -260,7 +260,7 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
       title: "Get org policy",
       description:
         "Returns the platform's build and runtime rules, how each cluster serves environments (routing: base domain, " +
-        "ingress class, whether it serves HTTPS and redirects HTTP), the org's allowed base images (with how they match), " +
+        "ingress class, whether it serves HTTPS and redirects HTTP, whether ingress.stripPath and public TCP/UDP ports work), the org's allowed base images (with how they match), " +
         "the signers images and attestations must be signed by (signing.trusted), and (with projectId) the quality, " +
         "security and reliability thresholds per environment. Read this before writing a Dockerfile or a CI pipeline.",
       inputSchema: { projectId: UUID.optional().describe("Project id, to include its gate thresholds") },

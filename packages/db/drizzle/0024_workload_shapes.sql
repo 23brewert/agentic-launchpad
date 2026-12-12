@@ -1,0 +1,1 @@
+ALTER TABLE "clusters" ADD COLUMN "load_balancers" boolean DEFAULT false NOT NULL;
