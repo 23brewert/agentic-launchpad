@@ -11,6 +11,7 @@ export const toolContext = new AsyncLocalStorage<string>();
 export interface ApiClient {
   get(path: string): Promise<ApiResult>;
   post(path: string, body: unknown): Promise<ApiResult>;
+  put(path: string, body: unknown): Promise<ApiResult>;
 }
 
 export interface ApiResult {
@@ -44,6 +45,7 @@ export function createApiClient(baseUrl: string, authorization: string, fetchImp
   return {
     get: (path) => call("GET", path),
     post: (path, body) => call("POST", path, body),
+    put: (path, body) => call("PUT", path, body),
   };
 }
 

@@ -153,6 +153,11 @@ export interface FitView {
   shortfalls: FitShortfall[];
   warnings: string[];
   free: Record<string, number>;
+  /** Estimated monthly cost on this cluster, at its own prices or the company's. */
+  monthlyCost?: number;
+  clusterRates?: boolean;
+  traits?: string[];
+  missingTraits?: string[];
 }
 
 export interface CapacityPolicy {
@@ -205,8 +210,18 @@ const enc = encodeURIComponent;
 export const capacityApi = {
   detail: (cluster: string) => call<ClusterCapacityDetail>(`/api/v1/clusters/${enc(cluster)}/capacity`),
   history: (cluster: string, days: number) => call<{ bucket: "hour" | "day"; series: HistorySeries[] }>(`/api/v1/clusters/${enc(cluster)}/capacity/history?days=${days}`),
-  checkPlacement: (input: { projectId: string; tier: string; cluster?: string; spec?: string }) =>
-    call<{ need: unknown; policy: CapacityPolicy; fit?: FitView; fits?: FitView[]; alternatives?: string[] }>("/api/v1/placement/check", json("POST", input)),
+  checkPlacement: (input: { projectId: string; tier: string; cluster?: string; spec?: string; requires?: string[] }) =>
+    call<{
+      need: unknown;
+      policy: CapacityPolicy;
+      fit?: FitView;
+      fits?: FitView[];
+      alternatives?: string[];
+      /** Without cluster: the cheapest cluster with room and the required traits. */
+      recommended?: string;
+      /** With cluster: a cluster with room that costs noticeably less. */
+      cheaper?: { cluster: string; monthlyCost: number };
+    }>("/api/v1/placement/check", json("POST", input)),
   alerts: (query: { state?: string; cluster?: string } = {}) => {
     const q = new URLSearchParams(query as Record<string, string>).toString();
     return call<{ items: AlertView[] }>(`/api/v1/alerts${q ? `?${q}` : ""}`);

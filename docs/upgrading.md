@@ -249,6 +249,28 @@ need nothing beyond this guide.
 
 ### Unreleased
 
+- **Project slugs.** New projects need a slug of 2 to 30 characters that starts
+  with a letter, the same rule as `metadata.name` in launchpad.yaml, which must
+  equal it. Existing projects keep their slugs. The MCP server now answers 429
+  or 503 (with `Retry-After`) when the API rate-limits or fails, instead of
+  401, and the portal keeps you signed in and retries.
+- **Placement by cost and traits.** Migration 0025 adds `clusters.cost_rates`
+  and `clusters.traits` (both nullable). Nothing changes until an admin sets
+  prices or traits under **Admin > Clusters > Prices and traits**. Placement
+  check answers gain `monthlyCost`, `traits`, `missingTraits`, `recommended`
+  and `cheaper`; launchpad.yaml gains `placement.requires`, and deploys to a
+  cluster without the required traits are refused with
+  `cluster_traits_missing`. New MCP tool `place_environment`. See
+  [capacity.md](capacity.md#placement-by-cost-and-traits).
+- **GitLab and Bitbucket source checks.** The source repository check now reads
+  repositories on GitLab (gitlab.com or `sourceCheck.gitlabUrl`) and Bitbucket
+  (bitbucket.org or a Data Center at `sourceCheck.bitbucketUrl`) as well as
+  GitHub. Projects on those hosts that were recorded as `unsupported_host` are
+  checked the next time someone presses **Check again** or changes the
+  repository. Without `secrets.sourceGitlabToken` or
+  `secrets.sourceBitbucketToken` the check is anonymous, so private
+  repositories show as `not_found`: in `require` mode, add the token before
+  upgrading. See [private-repositories.md](private-repositories.md#gitlab-and-bitbucket).
 - **Canary and blue-green releases.** New launchpad.yaml field
   `services[].rollout` renders an Argo Rollouts `Rollout` instead of a
   Deployment. Nothing changes for files without it. Install Argo Rollouts

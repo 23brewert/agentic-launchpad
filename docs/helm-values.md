@@ -64,6 +64,12 @@ what each workload cluster needs.
 | `secrets.sourceToken` |  | Token for the source repository check when no GitHub App is set: a fine-grained token with Metadata: read on the source repositories. Mounted as a file. |
 | `secrets.sourceToken.name` | `""` |  |
 | `secrets.sourceToken.key` | `token` |  |
+| `secrets.sourceGitlabToken` |  | GitLab token for the source repository check: read_api, Reporter or higher on the source projects (sourceCheck.gitlabUrl). Mounted as a file. |
+| `secrets.sourceGitlabToken.name` | `""` |  |
+| `secrets.sourceGitlabToken.key` | `token` |  |
+| `secrets.sourceBitbucketToken` |  | Bitbucket token for the source repository check: a Cloud access token or API token (with sourceCheck.bitbucketUsername), or a Data Center HTTP access token with repository read. Mounted as a file. |
+| `secrets.sourceBitbucketToken.name` | `""` |  |
+| `secrets.sourceBitbucketToken.key` | `token` |  |
 | `secrets.notifyWebhook` |  | Incoming webhook URL (Slack, Teams or similar) for auto-teardown warnings. Optional. |
 | `secrets.notifyWebhook.name` | `""` |  |
 | `secrets.notifyWebhook.key` | `url` |  |
@@ -131,6 +137,9 @@ what each workload cluster needs.
 | `sourceCheck.mode` | `warn` | off, warn (record the result, never refuse) or require (refuse projects and deploys whose repository Launchpad cannot read, or that was replaced). |
 | `sourceCheck.apiUrl` | `""` | GitHub Enterprise Server API base. Empty uses gitops.apiUrl, then github.com. |
 | `sourceCheck.githubAppInstallationId` | `""` | Installation of the GitOps GitHub App (gitops.githubApp) on the account that owns the source repositories. Empty uses the GitOps installation. Without an App, secrets.sourceToken is used; without either, only public repositories can be read. |
+| `sourceCheck.gitlabUrl` | `""` | GitLab to check: gitlab.com, or a self-managed URL with its relative path. |
+| `sourceCheck.bitbucketUrl` | `""` | Bitbucket to check: bitbucket.org (Cloud), or a Data Center base URL. |
+| `sourceCheck.bitbucketUsername` | `""` | Bitbucket Cloud only: the account an API token or app password belongs to. Leave empty for access tokens and for Data Center. |
 
 ## `tls`
 

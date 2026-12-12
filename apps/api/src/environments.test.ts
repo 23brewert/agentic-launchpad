@@ -216,10 +216,11 @@ describe("company environments", () => {
     const other = (await createProject("app-qa", ["dev"])).body;
     const added = await call(admin, "POST", `/api/v1/projects/${other.id}/environments`, { name: "x" });
     expect(added.status).toBe(409);
-    // 60 characters plus -prod is 65, over the Kubernetes limit of 63.
+    // Slugs stop at 30 characters, the app name limit, so <slug>-<environment> stays under 63.
     const long = await createProject("a".repeat(60), ["prod"]);
     expect(long.status).toBe(400);
-    expect(long.body.message).toContain("Kubernetes allows 63");
+    expect(JSON.stringify(long.body)).toContain("at most 30 characters");
+    expect((await createProject("1app", ["prod"])).status).toBe(400);
   });
 
   it("adds and removes a project's environments", async () => {

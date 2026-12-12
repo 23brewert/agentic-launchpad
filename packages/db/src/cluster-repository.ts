@@ -1,9 +1,9 @@
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { Database } from "./client.js";
 import { type Actor, DomainError } from "./repository.js";
-import { type ClusterTlsSettings, auditEvents, clusters, environmentStatus, environments } from "./schema.js";
+import { type ClusterCostRates, type ClusterTlsSettings, auditEvents, clusters, environmentStatus, environments } from "./schema.js";
 
-export type { ClusterTlsSettings };
+export type { ClusterCostRates, ClusterTlsSettings };
 
 export type ClusterRow = typeof clusters.$inferSelect;
 /** A cluster as shown to people: never includes the token hash. */
@@ -140,6 +140,16 @@ export function createClusterRepository(db: Database) {
         const [row] = await tx.update(clusters).set({ tls }).where(eq(clusters.name, name)).returning();
         if (!row) throw new DomainError("not_found", `cluster ${name} not found`);
         await audit(tx as unknown as Database, actor, "cluster.tls.update", name, { tls });
+        return publicView(row);
+      });
+    },
+
+    /** Prices and traits for cost-aware placement. Null rates use the company's estimate rates. */
+    async setPlacement(actor: Actor, name: string, placement: { costRates: ClusterCostRates | null; traits: string[] | null }): Promise<Cluster> {
+      return db.transaction(async (tx) => {
+        const [row] = await tx.update(clusters).set({ costRates: placement.costRates, traits: placement.traits }).where(eq(clusters.name, name)).returning();
+        if (!row) throw new DomainError("not_found", `cluster ${name} not found`);
+        await audit(tx as unknown as Database, actor, "cluster.placement.update", name, { ...placement });
         return publicView(row);
       });
     },

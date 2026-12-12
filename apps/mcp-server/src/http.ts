@@ -89,6 +89,20 @@ export function createHttpHandler(options: HttpOptions) {
       );
       return;
     }
+    // Only 401 means the token is bad. A rate limit or an API hiccup is temporary:
+    // say so, so clients wait and retry instead of signing in again.
+    if (me.status === 429) {
+      res.writeHead(429, { "content-type": "application/json", "retry-after": "30" }).end(
+        JSON.stringify({ jsonrpc: "2.0", error: { code: -32003, message: "Launchpad is rate limiting this user. Wait 30 seconds and try again; the token is still valid." }, id: null }),
+      );
+      return;
+    }
+    if (me.status >= 500) {
+      res.writeHead(503, { "content-type": "application/json", "retry-after": "10" }).end(
+        JSON.stringify({ jsonrpc: "2.0", error: { code: -32002, message: `The Launchpad API answered ${me.status}. Try again shortly; the token is still valid.` }, id: null }),
+      );
+      return;
+    }
     if (me.status !== 200) {
       unauthorized(res, "The access token is invalid, expired or revoked. Sign in again.", true);
       return;

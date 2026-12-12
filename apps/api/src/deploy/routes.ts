@@ -196,6 +196,17 @@ export function registerDeployRoutes(app: FastifyInstance, deps: DeployRouteDeps
       const spec = parsed.spec;
       const leaked = credentialEnvIssues(spec);
       if (leaked.length) return reply.code(400).send({ error: "invalid_spec", issues: leaked });
+      const missingTraits = (spec.placement?.requires ?? []).filter((t) => !(cluster.traits ?? []).includes(t));
+      if (missingTraits.length) {
+        return reply.code(409).send({
+          error: "cluster_traits_missing",
+          message: `${cluster.name} lacks ${missingTraits.join(", ")}, which launchpad.yaml placement.requires asks for`,
+          cluster: cluster.name,
+          missingTraits,
+          traits: cluster.traits ?? [],
+          fix: "Run check_placement to find a cluster with these traits, and ask a person to move the environment there, or a platform admin to add the traits if the cluster really has them.",
+        });
+      }
       const sharing = await sharedDatabaseProblems({ repo, ...(runs ? { runs } : {}) }, spec, project.slug, envName, cluster.name);
       if (sharing.length) {
         return reply.code(409).send({

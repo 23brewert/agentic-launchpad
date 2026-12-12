@@ -27,6 +27,7 @@ value for every environment, or a map keyed by environment level, such as
 | `egress` | list of objects | no | `[]` |  | External networks the app may call. All other outbound traffic is denied; DNS, catalog services and other services in the app are always allowed. |  |
 | `secrets` | list of objects | no | `[]` |  | Secrets synced from the org's secret stores. |  |
 | `inputs` | list of objects | no | `[]` |  | Plain settings a person provides per environment before it deploys. |  |
+| `placement` | object | no |  |  | Placement rules for every environment of the app. Among the clusters that qualify, check_placement recommends the cheapest one with room. |  |
 
 ### `metadata`
 
@@ -299,6 +300,14 @@ Plain settings a person provides per environment before it deploys.
 | `tiers` | list of `dev` or `test` or `stage` or `prod` | no |  | each: one of dev, test, stage, prod; at least 1 | Environment levels that need it. All when left out. |  |
 | `example` | string | no |  |  | Example value shown to the person filling it in. |  |
 
+### `placement`
+
+Placement rules for every environment of the app. Among the clusters that qualify, check_placement recommends the cheapest one with room.
+
+| Field | Type | Required | Default | Allowed values | Meaning | Example |
+| --- | --- | --- | --- | --- | --- | --- |
+| `requires` | list of strings | yes |  | 1 to 10 entries | Traits every cluster running this app must have, such as region-eu, gpu or pci. Admins set traits per cluster; check_placement lists them. A deploy to a cluster without them is refused with cluster_traits_missing. | `[region-eu]`, `[pci]` |
+
 ## Set by the platform, not in this file
 
 These are deliberately not fields. validate_config rejects them as unknown keys: that means "the platform decides", not "unsupported". Do not try to add them.
@@ -350,6 +359,7 @@ A service with `ingress` is served at `https://<host>-<project>-<tier>.<cluster 
 - **Database migrations before start**: an `initContainers` entry on the service, usually the same image with `args: [migrate]`. It gets the service's dependency variables.
 - **A proxy or log shipper beside the app**: a `sidecars` entry. Sidecars start before init containers and the app, and share the pod's network (call them at `localhost`).
 - **Two projects on one PostgreSQL**: the owner lists the other project under its dependency's `shareWith`; the other declares `dependencies: [{ name: orders-db, kind: postgres, from: { project: orders, dependency: orders-db } }]`. Both environments must have the same name and run on the same cluster, and the owner deploys first. The consumer logs in as its own role, a member of the owner's `app` role.
+- **Region, hardware or compliance rules**: `placement: { requires: [region-eu] }` keeps every environment on clusters that admins marked with those traits. check_placement recommends the cheapest such cluster with room; place_environment puts an environment there.
 - **Gradual releases**: `rollout: { strategy: canary }` on a service sends 20% of traffic to the new version, waits for a person to promote it, then 50% for 5 minutes, then all of it. `strategy: blueGreen` starts the new version beside the old one and switches all traffic when promoted; `preview: true` serves it first at a `-preview` host. Both need Argo Rollouts on the cluster (deploys say `operators_missing` otherwise). get_environments shows `rollout` per service; control_rollout promotes or aborts. Use `tiers: [stage, prod]` to keep rolling updates in dev.
 - Every image (sidecars, init containers and jobs too) must pass the gates for the environment.
 - **Not supported yet**: WebSocket-specific ingress settings, and sharing Redis or buckets between apps.

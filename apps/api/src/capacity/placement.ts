@@ -11,6 +11,9 @@ import {
   ALERT_METRICS,
   thresholdFor,
   type AlertThresholdLayer,
+  type CostRates,
+  CostRates as CostRatesSchema,
+  HOURS_PER_MONTH,
 } from "@launchpad/core";
 import type { CapacityRepository, Cluster, ClusterRepository, SettingsRepository } from "@launchpad/db";
 import { DEFAULT_QUOTAS, type K8sObject, parseQuantity } from "@launchpad/deploy";
@@ -107,6 +110,54 @@ export function reservationFromQuota(tier: EnvironmentTier): Reservation {
     resources: { cpu: Math.round(quantity(q.cpu) * 1000), memory: quantity(q.memory), pods: q.pods },
     storage: {},
   };
+}
+
+const GIB = 1024 ** 3;
+
+/** What a reservation costs a month at these prices: requested CPU and memory around the clock, plus storage. */
+export function reservationMonthlyCost(need: Reservation, rates: CostRates): number {
+  const cpu = ((need.resources.cpu ?? 0) / 1000) * rates.cpuCoreHour * HOURS_PER_MONTH;
+  const memory = ((need.resources.memory ?? 0) / GIB) * rates.memoryGiBHour * HOURS_PER_MONTH;
+  const storage = (Object.values(need.storage).reduce((a, b) => a + b, 0) / GIB) * rates.storageGiBMonth;
+  return Math.round((cpu + memory + storage) * 100) / 100;
+}
+
+/** A cluster's fit with its price and whether it has the traits asked for. */
+export interface PricedFit extends FitResult {
+  /** Estimated monthly cost on this cluster, at its own prices or the company's. */
+  monthlyCost: number;
+  /** Whether monthlyCost uses the cluster's own prices. */
+  clusterRates: boolean;
+  traits: string[];
+  /** Required traits this cluster lacks; it is never recommended while any are missing. */
+  missingTraits: string[];
+}
+
+/**
+ * Prices each fit and orders them for choosing: clusters with room and every
+ * required trait first, cheapest first, then warnings, then the rest. The
+ * first entry that does not refuse and lacks no trait is the recommendation.
+ */
+export function rankByCost(fits: FitResult[], clusters: Cluster[], need: Reservation, companyRates: CostRates, requires: string[] = []): { ranked: PricedFit[]; recommended?: string } {
+  const byName = new Map(clusters.map((c) => [c.name, c]));
+  const rank = { fits: 0, warn: 1, refuse: 2 };
+  const ranked = fits
+    .map((f) => {
+      const c = byName.get(f.cluster);
+      const parsed = c?.costRates ? CostRatesSchema.safeParse(c.costRates) : undefined;
+      const rates = parsed?.success ? parsed.data : companyRates;
+      const traits = c?.traits ?? [];
+      return { ...f, monthlyCost: reservationMonthlyCost(need, rates), clusterRates: !!parsed?.success, traits, missingTraits: requires.filter((t) => !traits.includes(t)) };
+    })
+    .sort(
+      (a, b) =>
+        Number(a.missingTraits.length > 0) - Number(b.missingTraits.length > 0) ||
+        rank[a.result] - rank[b.result] ||
+        a.monthlyCost - b.monthlyCost ||
+        a.cluster.localeCompare(b.cluster),
+    );
+  const best = ranked.find((f) => f.result !== "refuse" && f.missingTraits.length === 0);
+  return { ranked, ...(best ? { recommended: best.cluster } : {}) };
 }
 
 export async function capacityPolicy(settings: SettingsRepository): Promise<CapacityPolicy> {

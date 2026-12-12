@@ -1,6 +1,6 @@
 import { roleAllows, type Role } from "@launchpad/core";
 import { type FormEvent, useState } from "react";
-import { ApiError, api, type Cluster, type RolloutAction, type ServiceStatus, type EnvironmentDefinition, type EnvironmentRuntime, type EnvironmentView, type ProjectDetail } from "../api.js";
+import { ApiError, api, costRatesApi, type Cluster, type RolloutAction, type ServiceStatus, type EnvironmentDefinition, type EnvironmentRuntime, type EnvironmentView, type ProjectDetail } from "../api.js";
 import { formatDateTime } from "../lib/model.js";
 import { Link } from "../lib/router.js";
 import { Badge, describeError, Field, FormDialog, type Tone, useLoad } from "../lib/ui.js";
@@ -9,6 +9,7 @@ import { DeployDialog } from "./DeployDialog.js";
 import { type FitView, capacityApi } from "../capacity/capacity.js";
 import { useSession } from "../lib/session.js";
 import { rolloutSummary } from "./rollout.js";
+import { formatMoney } from "../spend/spend.js";
 import { coverageText, ruleLabel, runtimeBadge, trafficSummary } from "./runtime.js";
 
 /** Badge for an environment: phase from the cluster agent, or why there is none. */
@@ -43,6 +44,16 @@ function Placement(props: { project: ProjectDetail; env: EnvironmentView; cluste
   const [warning, setWarning] = useState<string | undefined>();
   const [reason, setReason] = useState("");
   const id = `place-${props.env.name ?? props.env.tier}`;
+  // Each cluster's monthly price for this environment, and the cheapest one with room.
+  const [pricing] = useLoad(async () => {
+    const [check, rates] = await Promise.all([
+      capacityApi.checkPlacement({ projectId: props.project.id, tier: props.env.name ?? props.env.tier }),
+      costRatesApi.get().catch(() => undefined),
+    ]);
+    return { fits: check.fits ?? [], recommended: check.recommended, currency: rates?.currency ?? "USD" };
+  }, [props.project.id, props.env.name, props.env.tier, props.clusters.length]);
+  const priced = pricing.state === "ready" ? pricing.data : undefined;
+  const costOf = (cluster: string) => priced?.fits.find((f) => f.cluster === cluster)?.monthlyCost;
 
   async function place(cluster: string | null, overrideReason?: string) {
     setBusy(true);
@@ -73,12 +84,22 @@ function Placement(props: { project: ProjectDetail; env: EnvironmentView; cluste
       <label htmlFor={id}>Cluster</label>
       <select id={id} value={props.env.cluster?.name ?? ""} disabled={busy} onChange={(e) => void place(e.target.value || null)}>
         <option value="">Not placed</option>
-        {props.clusters.map((c) => (
-          <option key={c.name} value={c.name}>
-            {c.name}
-          </option>
-        ))}
+        {props.clusters.map((c) => {
+          const cost = costOf(c.name);
+          return (
+            <option key={c.name} value={c.name}>
+              {c.name}
+              {cost !== undefined && priced ? `, about ${formatMoney(cost, priced.currency)} a month` : ""}
+            </option>
+          );
+        })}
       </select>
+      {priced?.recommended && priced.recommended !== props.env.cluster?.name && (
+        <span className="field-hint">
+          Cheapest with room: <span className="mono">{priced.recommended}</span>
+          {costOf(priced.recommended) !== undefined && `, about ${formatMoney(costOf(priced.recommended)!, priced.currency)} a month for the ${props.env.tier} quota`}
+        </span>
+      )}
       {warning && <span className="field-hint">Placed with a warning: {warning}</span>}
       {refused && (
         <div className="field-hint error-text" role="alert">

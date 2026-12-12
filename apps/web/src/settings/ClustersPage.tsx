@@ -10,6 +10,7 @@ import { Badge, EmptyState, Field, FormDialog, LoadError, Loading, PageHeader, t
 
 import { CommandBlock } from "./ClusterWizard.js";
 import { rotateCommands } from "./clusterInstall.js";
+import { parseTraits, priceText } from "./placement.js";
 
 const STALE_AFTER_MS = 5 * 60 * 1000;
 
@@ -38,7 +39,60 @@ function TokenNotice({ cluster, token, onClose }: { cluster: string; token: stri
 type Dialog =
   | { kind: "token"; cluster: string; token: string }
   | { kind: "rotate"; cluster: string }
-  | { kind: "opencost"; cluster: string; url: string };
+  | { kind: "opencost"; cluster: string; url: string }
+  | { kind: "placement"; cluster: Cluster };
+
+/** This cluster's prices and traits, for cost-aware placement and placement.requires. */
+function PlacementDialog(props: { cluster: Cluster; onClose: () => void; onDone: () => void }) {
+  const rates = props.cluster.costRates;
+  const [own, setOwn] = useState(!!rates);
+  const [cpu, setCpu] = useState(priceText(rates?.cpuCoreHour));
+  const [memory, setMemory] = useState(priceText(rates?.memoryGiBHour));
+  const [storage, setStorage] = useState(priceText(rates?.storageGiBMonth));
+  const [traitText, setTraitText] = useState((props.cluster.traits ?? []).join(", "));
+  const { traits, invalid } = parseTraits(traitText);
+  const prices = [cpu, memory, storage].map((v) => Number(v));
+  const pricesValid = !own || prices.every((n, i) => [cpu, memory, storage][i]!.trim() !== "" && Number.isFinite(n) && n >= 0);
+  return (
+    <FormDialog
+      title={`Prices and traits for ${props.cluster.name}`}
+      description="Placement checks price every cluster and recommend the cheapest one with room. Apps that set placement.requires in launchpad.yaml only deploy to clusters with all of those traits."
+      submitLabel="Save"
+      onClose={props.onClose}
+      onSubmit={async () => {
+        if (invalid.length) throw new Error(`Traits use lower-case letters, digits and dashes: ${invalid.join(", ")}`);
+        if (!pricesValid) throw new Error("Enter all three prices as numbers, or use the company's estimate rates.");
+        await costApi.setClusterPlacement(props.cluster.name, {
+          costRates: own ? { cpuCoreHour: prices[0]!, memoryGiBHour: prices[1]!, storageGiBMonth: prices[2]! } : null,
+          traits: traits.length ? traits : null,
+        });
+        props.onDone();
+      }}
+    >
+      <Field label="Traits" htmlFor="cluster-traits" hint="Comma separated, for example region-eu, gpu, pci. Lower case.">
+        <input id="cluster-traits" className="mono" value={traitText} onChange={(e) => setTraitText(e.target.value)} aria-invalid={invalid.length > 0} />
+      </Field>
+      {invalid.length > 0 && <p className="hint error-text">Not valid: {invalid.join(", ")}</p>}
+      <label className="check">
+        <input type="checkbox" checked={own} onChange={(e) => setOwn(e.target.checked)} /> This cluster has its own prices
+      </label>
+      {!own && <p className="hint">Uses the company's estimate rates (Spend &gt; Estimate rates).</p>}
+      {own && (
+        <div className="row">
+          <Field label="CPU core per hour" htmlFor="rate-cpu">
+            <input id="rate-cpu" inputMode="decimal" className="mono" value={cpu} onChange={(e) => setCpu(e.target.value)} />
+          </Field>
+          <Field label="Memory GiB per hour" htmlFor="rate-memory">
+            <input id="rate-memory" inputMode="decimal" className="mono" value={memory} onChange={(e) => setMemory(e.target.value)} />
+          </Field>
+          <Field label="Storage GiB per month" htmlFor="rate-storage">
+            <input id="rate-storage" inputMode="decimal" className="mono" value={storage} onChange={(e) => setStorage(e.target.value)} />
+          </Field>
+        </div>
+      )}
+    </FormDialog>
+  );
+}
 
 /** Where the API reads this cluster's costs. Empty clears it. */
 function OpencostDialog(props: { cluster: string; url: string; onClose: () => void; onDone: () => void }) {
@@ -215,7 +269,19 @@ export function ClustersPage() {
                             <span className="muted">None</span>
                           )}
                         </td>
-                        <td className="muted">{c.opencostUrl ? <span className="mono">{c.opencostUrl}</span> : "Not collected"}</td>
+                        <td className="muted">
+                          {c.opencostUrl ? <span className="mono">{c.opencostUrl}</span> : "Not collected"}
+                          <div className="hint">{c.costRates ? "Own prices" : "Company prices"}</div>
+                          {(c.traits ?? []).length > 0 && (
+                            <div className="row">
+                              {(c.traits ?? []).map((t) => (
+                                <Badge key={t} tone="neutral">
+                                  {t}
+                                </Badge>
+                              ))}
+                            </div>
+                          )}
+                        </td>
                         <td className="actions">
                           {admin && (
                           <>
@@ -225,6 +291,9 @@ export function ClustersPage() {
                             onClick={() => setDialog({ kind: "opencost", cluster: c.name, url: c.opencostUrl ?? "" })}
                           >
                             OpenCost
+                          </button>{" "}
+                          <button type="button" className="button button-small" onClick={() => setDialog({ kind: "placement", cluster: c })}>
+                            Prices and traits
                           </button>{" "}
                           <button type="button" className="button button-small" onClick={() => setDialog({ kind: "rotate", cluster: c.name })}>
                             Rotate token
@@ -261,6 +330,16 @@ export function ClustersPage() {
         <OpencostDialog
           cluster={dialog.cluster}
           url={dialog.url}
+          onClose={() => setDialog(undefined)}
+          onDone={() => {
+            setDialog(undefined);
+            reload();
+          }}
+        />
+      )}
+      {dialog?.kind === "placement" && (
+        <PlacementDialog
+          cluster={dialog.cluster}
           onClose={() => setDialog(undefined)}
           onDone={() => {
             setDialog(undefined);
