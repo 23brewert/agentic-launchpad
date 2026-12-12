@@ -24,7 +24,7 @@ spec:
 # Dumps Launchpad's own PostgreSQL database on a schedule (pg_dump custom
 # format), keeps retentionDays of dumps on the volume and, when s3 is set,
 # copies each dump to an S3-compatible bucket. Restore with
-# deploy/scripts/restore-launchpad-db.sh (docs/backup-restore.md).
+# deploy/helm/restore-launchpad-db.sh (docs/backup-restore.md).
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -47,7 +47,30 @@ spec:
         metadata:
           {{- include "launchpad.podMetadata" $c | nindent 10 }}
         spec:
-          {{- include "launchpad.podSpec" $c | nindent 10 }}
+          # Not launchpad.podSpec: this pod needs its own securityContext (the
+          # postgres UID) and no topology spread.
+          serviceAccountName: {{ include "launchpad.serviceAccountName" . }}
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.priorityClassName }}
+          priorityClassName: {{ . }}
+          {{- end }}
+          {{- with .Values.nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.affinity }}
+          affinity:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           restartPolicy: Never
           securityContext:
             runAsNonRoot: true

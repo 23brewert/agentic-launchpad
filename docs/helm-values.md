@@ -257,7 +257,7 @@ what each workload cluster needs.
 
 | Value | Default | Meaning |
 | --- | --- | --- |
-| `backup` |  | Scheduled backups of Launchpad's own PostgreSQL database (pg_dump), kept on a volume and optionally copied to an S3-compatible bucket. Restore with deploy/scripts/restore-launchpad-db.sh. See docs/backup-restore.md. If the database runs on CloudNativePG, its own backups (Barman to object storage) give point-in-time recovery; use those instead or as well. |
+| `backup` |  | Scheduled backups of Launchpad's own PostgreSQL database (pg_dump), kept on a volume and optionally copied to an S3-compatible bucket. Restore with deploy/helm/restore-launchpad-db.sh. See docs/backup-restore.md. If the database runs on CloudNativePG, its own backups (Barman to object storage) give point-in-time recovery; use those instead or as well. |
 | `backup.enabled` | `false` |  |
 | `backup.schedule` | `"15 2 * * *"` | Cron schedule, in timeZone (empty: the cluster's, usually UTC). |
 | `backup.timeZone` | `""` |  |
