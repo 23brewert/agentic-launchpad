@@ -38,7 +38,7 @@ import { DeploymentsPage } from "./deployments/DeploymentsPage.js";
 import { AuditPage } from "./audit/AuditPage.js";
 import { canManageAgents, canReadAudit } from "./lib/model.js";
 
-type Session = { kind: "loading" } | { kind: "signed-out" } | { kind: "unreachable" } | { kind: "signed-in"; session: PortalSession };
+type Session = { kind: "loading" } | { kind: "signed-out" } | { kind: "unreachable" } | { kind: "busy"; status: number } | { kind: "signed-in"; session: PortalSession };
 
 type Theme = "light" | "dark";
 
@@ -241,11 +241,18 @@ export function App() {
       (error: unknown) => {
         if (error instanceof ApiError && error.status === 401) setSession({ kind: "signed-out" });
         else if (error instanceof ApiUnreachableError) setSession({ kind: "unreachable" });
+        // A rate limit or a server error says nothing about the session: keep it and try again.
+        else if (error instanceof ApiError && (error.status === 429 || error.status >= 500)) setSession({ kind: "busy", status: error.status });
         else setSession({ kind: "signed-out" });
       },
     );
   }, []);
   useEffect(refresh, [refresh]);
+  useEffect(() => {
+    if (session.kind !== "busy") return;
+    const timer = setTimeout(refresh, 10_000);
+    return () => clearTimeout(timer);
+  }, [session, refresh]);
 
   function signOut() {
     void api.logout().finally(() => setSession({ kind: "signed-out" }));
@@ -284,6 +291,9 @@ export function App() {
               )}
               <div className="shell-actions">
                 <AlertBell />
+                <a className="button button-small" href={branding.supportUrl ?? "https://23brewert.github.io/agentic-launchpad/"} target="_blank" rel="noreferrer">
+                  Help
+                </a>
                 {themeButton}
                 <button type="button" className="button button-small" onClick={signOut}>
                   Sign out
@@ -307,6 +317,17 @@ export function App() {
         <div className="shell-actions">{themeButton}</div>
       </header>
       {session.kind === "signed-out" && <SignIn productName={branding.productName} onSignedIn={refresh} />}
+      {session.kind === "busy" && (
+        <main className="shell-main">
+          <ErrorMessage title={session.status === 429 ? "Launchpad is busy." : "Launchpad had a problem loading your session."}>
+            {session.status === 429 ? "Too many requests in the last minute. " : `The server answered ${session.status}. `}
+            You are still signed in. This page tries again in 10 seconds.{" "}
+            <button type="button" className="button button-small" onClick={refresh}>
+              Try now
+            </button>
+          </ErrorMessage>
+        </main>
+      )}
       {session.kind === "unreachable" && (
         <main className="shell-main">
           <ErrorMessage title="Cannot reach the Launchpad API.">

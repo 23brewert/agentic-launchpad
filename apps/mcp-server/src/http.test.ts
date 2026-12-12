@@ -77,6 +77,20 @@ describe("MCP HTTP edge", () => {
     expect((await post(base, { authorization: `Bearer ${TOKEN}` })).status).toBe(401);
   });
 
+  it("reports a rate limit or API failure as temporary, not as a bad token", async () => {
+    const limited = await start(async () => new Response('{"error":"rate_limited"}', { status: 429 }));
+    const res = await post(limited, { authorization: `Bearer ${TOKEN}` });
+    expect(res.status).toBe(429);
+    expect(res.headers.get("retry-after")).toBe("30");
+    expect(res.headers.get("www-authenticate")).toBeNull();
+    expect(((await res.json()) as { error: { message: string } }).error.message).toContain("still valid");
+    server?.close();
+    const failing = await start(async () => new Response("oops", { status: 502 }));
+    const down = await post(failing, { authorization: `Bearer ${TOKEN}` });
+    expect(down.status).toBe(503);
+    expect(down.headers.get("www-authenticate")).toBeNull();
+  });
+
   it("serves MCP once the API accepts the token, forwarding it unchanged", async () => {
     const seen: string[] = [];
     const base = await start(async (url, init) => {

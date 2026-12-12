@@ -375,7 +375,7 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
         "Launchpad checks it can read the repository and returns the result as repoAccess; where the company requires it, " +
         "a repository it cannot read is refused with repo_not_accessible.",
       inputSchema: {
-        slug: CreateProjectInput.shape.slug.describe("Lowercase letters, digits and hyphens, for example orders-api"),
+        slug: CreateProjectInput.shape.slug.describe("2 to 30 lowercase letters, digits and hyphens, starting with a letter, for example orders-api. It is also metadata.name in launchpad.yaml"),
         name: CreateProjectInput.shape.name.describe("Human-readable name"),
         teamId: UUID.describe("Id of an org unit of kind team, from list_org_units"),
         costCenter: CreateProjectInput.shape.costCenter.describe("Cost center code from list_cost_centers"),

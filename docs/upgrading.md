@@ -249,6 +249,11 @@ need nothing beyond this guide.
 
 ### Unreleased
 
+- **Project slugs.** New projects need a slug of 2 to 30 characters that starts
+  with a letter, the same rule as `metadata.name` in launchpad.yaml, which must
+  equal it. Existing projects keep their slugs. The MCP server now answers 429
+  or 503 (with `Retry-After`) when the API rate-limits or fails, instead of
+  401, and the portal keeps you signed in and retries.
 - **Placement by cost and traits.** Migration 0025 adds `clusters.cost_rates`
   and `clusters.traits` (both nullable). Nothing changes until an admin sets
   prices or traits under **Admin > Clusters > Prices and traits**. Placement
