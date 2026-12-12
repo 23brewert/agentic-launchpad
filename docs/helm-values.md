@@ -61,6 +61,9 @@ what each workload cluster needs.
 | `secrets.gitopsApp` |  | Or a GitHub App's private key (see gitops.githubApp). Mounted as a file. |
 | `secrets.gitopsApp.name` | `""` |  |
 | `secrets.gitopsApp.key` | `private-key.pem` |  |
+| `secrets.sourceToken` |  | Token for the source repository check when no GitHub App is set: a fine-grained token with Metadata: read on the source repositories. Mounted as a file. |
+| `secrets.sourceToken.name` | `""` |  |
+| `secrets.sourceToken.key` | `token` |  |
 | `secrets.notifyWebhook` |  | Incoming webhook URL (Slack, Teams or similar) for auto-teardown warnings. Optional. |
 | `secrets.notifyWebhook.name` | `""` |  |
 | `secrets.notifyWebhook.key` | `url` |  |
@@ -118,6 +121,15 @@ what each workload cluster needs.
 | `gitops.githubApp` |  | A GitHub App instead of a token: Launchpad mints short-lived installation tokens narrowed to the repository. Needs secrets.gitopsApp. See docs/install.md. |
 | `gitops.githubApp.appId` | `""` |  |
 | `gitops.githubApp.installationId` | `""` |  |
+
+## `sourceCheck`
+
+| Value | Default | Meaning |
+| --- | --- | --- |
+| `sourceCheck` |  | Checks that Launchpad can read each project's source repository (metadata only, never code) when a project is created or its repository changes, and records the repository id and visibility. GitHub and GitHub Enterprise Server. |
+| `sourceCheck.mode` | `warn` | off, warn (record the result, never refuse) or require (refuse projects and deploys whose repository Launchpad cannot read, or that was replaced). |
+| `sourceCheck.apiUrl` | `""` | GitHub Enterprise Server API base. Empty uses gitops.apiUrl, then github.com. |
+| `sourceCheck.githubAppInstallationId` | `""` | Installation of the GitOps GitHub App (gitops.githubApp) on the account that owns the source repositories. Empty uses the GitOps installation. Without an App, secrets.sourceToken is used; without either, only public repositories can be read. |
 
 ## `tls`
 
@@ -233,6 +245,8 @@ what each workload cluster needs.
 | `worker.agentSigner` |  | Cluster agent upgrades from the Clusters page install only images this signer signed (empty: Launchpad's own release workflows). |
 | `worker.agentSigner.identityRegexp` | `""` |  |
 | `worker.agentSigner.issuer` | `""` |  |
+| `worker.registryAuth` |  | Read images from private registries (for example ghcr.io packages that are not public). Name a kubernetes.io/dockerconfigjson Secret in the release namespace; the worker's verify and scan tools log in with it. Use a read-only token (for ghcr.io: read:packages). Hosted apps pull with registry credentials set under Admin, Secret stores, not with this. |
+| `worker.registryAuth.secretName` | `""` |  |
 | `worker.cacheSizeLimit` | `4Gi` | Scanner databases and cosign's cache. Lost on restart unless you mount a volume. |
 | `worker.resources` |  | Requests and limits for each worker pod. Scans need the memory. |
 | `worker.resources.requests` | `{ cpu: 250m, memory: 1Gi }` |  |

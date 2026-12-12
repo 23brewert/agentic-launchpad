@@ -9,6 +9,9 @@ import type {
   SecretStoreInput,
   SecretStoreInputRaw,
   SecretStoreSummary,
+  RegistryCredentialInput,
+  RegistryCredentialInputRaw,
+  RegistryCredentialSummary,
   BrandingOverrides,
   CreateRegistryMirrorInput,
   EnvironmentTier,
@@ -119,7 +122,19 @@ export interface Project {
   teamId: string;
   costCenterId: string;
   repoUrl: string;
+  /** The last source repository check; null before the first or when checks are off. */
+  repoAccess?: RepoAccess | null;
   createdAt: string;
+}
+
+export interface RepoAccess {
+  status: "accessible" | "not_found" | "changed" | "unsupported_host" | "error";
+  checkedAt: string;
+  message: string;
+  repoId?: string;
+  fullName?: string;
+  visibility?: "public" | "private" | "internal";
+  via?: "app" | "token" | "anonymous";
 }
 
 export type ProjectDetail = Project & { environments: Environment[] };
@@ -567,6 +582,11 @@ export const api = {
     request<CostCenter>("/api/v1/cost-centers", { method: "POST", body: JSON.stringify(input) }),
   projects: () => request<{ items: Project[] }>("/api/v1/projects"),
   project: (id: string) => request<ProjectDetail>(`/api/v1/projects/${id}`),
+  sourceCheck: () => request<{ mode: "off" | "warn" | "require" }>("/api/v1/source-check"),
+  recheckRepository: (id: string) =>
+    request<{ repoUrl: string; repoAccess: RepoAccess; mode: string }>(`/api/v1/projects/${id}/repo-check`, { method: "POST", body: "{}" }),
+  changeRepository: (id: string, repoUrl: string) =>
+    request<{ repoUrl: string; repoAccess: RepoAccess | null }>(`/api/v1/projects/${id}/repository`, { method: "PUT", body: JSON.stringify({ repoUrl }) }),
   projectAccess: (id: string) => request<{ items: RoleBinding[] }>(`/api/v1/projects/${id}/role-bindings`),
   environmentCatalog: () => request<EnvironmentCatalogView>("/api/v1/environments"),
   saveEnvironmentCatalog: (catalog: { environments: EnvironmentDefinition[] }) =>
@@ -886,8 +906,18 @@ export interface SecretStoreView extends SecretStoreInput {
   credentialsCommand: string | null;
 }
 
+export interface RegistryCredentialView extends RegistryCredentialInput {
+  id: string;
+  createdBy: string;
+  updatedBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface ProjectSecretStores {
   stores: SecretStoreSummary[];
+  /** Private registries this project pulls from; older servers leave it out. */
+  registryCredentials?: RegistryCredentialSummary[];
   example: string;
   howTo: string;
 }
@@ -901,6 +931,12 @@ export const secretsApi = {
     request<SecretStoreView>(`/api/v1/secret-stores/${id}`, { method: "PUT", body: JSON.stringify(input) }),
   remove: (id: string) => request<void>(`/api/v1/secret-stores/${id}`, { method: "DELETE" }),
   forProject: (projectId: string) => request<ProjectSecretStores>(`/api/v1/projects/${projectId}/secret-stores`),
+  registries: () => request<{ credentials: RegistryCredentialView[] }>("/api/v1/registry-credentials"),
+  createRegistry: (input: RegistryCredentialInputRaw) =>
+    request<RegistryCredentialView>("/api/v1/registry-credentials", { method: "POST", body: JSON.stringify(input) }),
+  updateRegistry: (id: string, input: RegistryCredentialInputRaw) =>
+    request<RegistryCredentialView>(`/api/v1/registry-credentials/${id}`, { method: "PUT", body: JSON.stringify(input) }),
+  removeRegistry: (id: string) => request<void>(`/api/v1/registry-credentials/${id}`, { method: "DELETE" }),
 };
 
 // ---------------------------------------------------------------- company context

@@ -1,8 +1,9 @@
 import { ENVIRONMENT_TIERS, type SecretProviderSpec } from "@launchpad/core";
 import { useState } from "react";
-import { api, type OrgUnit, type Project, secretsApi, type SecretStoreView } from "../api.js";
+import { api, ApiError, type OrgUnit, type Project, type RegistryCredentialView, secretsApi, type SecretStoreView } from "../api.js";
 import { CommandBlock } from "../settings/ClusterWizard.js";
 import { Badge, EmptyState, Field, FormDialog, LoadError, Loading, PageHeader, useLoad } from "../lib/ui.js";
+import { RegistryCredentialsPanel } from "./RegistryCredentials.js";
 import { draftFrom, draftToInput, emptyDraft, preview, type StoreDraft, switchProvider } from "./secretStores.js";
 
 interface PageData {
@@ -10,6 +11,8 @@ interface PageData {
   namespace: string;
   chartVersion: string;
   stores: SecretStoreView[];
+  /** Undefined when the server has no registry credentials. */
+  registries?: RegistryCredentialView[];
   units: OrgUnit[];
   projects: Project[];
 }
@@ -249,8 +252,17 @@ function StoreDialog(props: { data: PageData; store?: SecretStoreView; onClose: 
 
 export function SecretStoresPage() {
   const [load, reload] = useLoad<PageData>(async () => {
-    const [providers, stores, units, projects] = await Promise.all([secretsApi.providers(), secretsApi.stores(), api.orgUnits(), api.projects()]);
-    return { ...providers, stores: stores.stores, units: units.items, projects: projects.items };
+    const [providers, stores, units, projects, registries] = await Promise.all([
+      secretsApi.providers(),
+      secretsApi.stores(),
+      api.orgUnits(),
+      api.projects(),
+      secretsApi.registries().catch((error: unknown) => {
+        if (error instanceof ApiError && error.status === 404) return undefined;
+        throw error;
+      }),
+    ]);
+    return { ...providers, stores: stores.stores, units: units.items, projects: projects.items, ...(registries ? { registries: registries.credentials } : {}) };
   });
   const [editing, setEditing] = useState<{ store?: SecretStoreView } | undefined>();
   const [removing, setRemoving] = useState<SecretStoreView | undefined>();
@@ -347,6 +359,7 @@ export function SecretStoresPage() {
               </div>
             )}
           </section>
+          {load.data.registries && <RegistryCredentialsPanel ctx={load.data} credentials={load.data.registries} onChanged={reload} />}
           <section className="panel">
             <h2>Before the first store</h2>
             <p className="hint">

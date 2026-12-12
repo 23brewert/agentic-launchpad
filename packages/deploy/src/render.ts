@@ -11,7 +11,7 @@ import {
 } from "./context.js";
 import { LABELS, commonLabels, envPrefix, namespaceName } from "./labels.js";
 import { forTier, type LaunchpadSpec, type Service } from "./spec.js";
-import { secretEnvVars, secretObjects } from "./secrets.js";
+import { credentialsFor, registryPullSecretName, secretEnvVars, secretObjects } from "./secrets.js";
 
 /**
  * The private CA bundle hosted apps can opt into with trustCA. A trust-manager
@@ -311,12 +311,15 @@ function serviceObjects(
   const liveness =
     probe && svc.healthCheck?.livenessPath && probePort !== undefined ? { httpGet: { path: svc.healthCheck.livenessPath, port: probePort } } : probe;
 
+  // Private registries: the service account pulls with every credential that covers this image.
+  const pullSecrets = credentialsFor([resolveImage(svc, ctx)], ctx).map((c) => registryPullSecretName(c.name));
   const objects: K8sObject[] = [
     {
       apiVersion: "v1",
       kind: "ServiceAccount",
       metadata: { name: svc.name, namespace: ns, labels },
       automountServiceAccountToken: false,
+      ...(pullSecrets.length ? { imagePullSecrets: pullSecrets.map((name) => ({ name })) } : {}),
     },
     {
       apiVersion: "apps/v1",
@@ -489,7 +492,7 @@ export function renderEnvironment(spec: LaunchpadSpec, ctx: RenderContext): Rend
     });
   }
   objects.push(...catalog.objects);
-  objects.push(...secretObjects(spec, ctx, ns));
+  objects.push(...secretObjects(spec, ctx, ns, spec.services.map((svc) => resolveImage(svc, ctx))));
 
   const tls = ingressTls(ctx);
   if (tls?.redirect && redirectStyle(ctx.ingressClassName) === "traefik" && spec.services.some((svc) => svc.ingress)) {

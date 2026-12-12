@@ -1,5 +1,6 @@
 import type { EnvVar } from "./catalog.js";
-import { RenderError, type K8sObject, type RenderContext } from "./context.js";
+import { registryCovers, registryHost } from "@launchpad/core";
+import { RenderError, type K8sObject, type RenderContext, type ResolvedRegistryCredential, type ResolvedSecretStore } from "./context.js";
 import { commonLabels } from "./labels.js";
 import { forTier, type LaunchpadSpec, type Service } from "./spec.js";
 
@@ -33,12 +34,59 @@ export function secretEnvVars(svc: Service, spec: LaunchpadSpec): EnvVar[] {
  * key sits under the store's prefix for the project and tier, so one project
  * cannot read another's secrets through a shared store.
  */
-export function secretObjects(spec: LaunchpadSpec, ctx: RenderContext, ns: string): K8sObject[] {
-  if (spec.secrets.length === 0) return [];
+/** Secret an environment pulls a private registry's images with. */
+export function registryPullSecretName(credential: string): string {
+  return `registry-${credential}`;
+}
+
+/** Credentials that cover any of these images, in name order. */
+export function credentialsFor(images: string[], ctx: RenderContext): ResolvedRegistryCredential[] {
+  return (ctx.registryCredentials ?? [])
+    .filter((c) => images.some((image) => registryCovers(c.registry, image)))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * A dockerconfigjson Secret synced from the store. The username and token
+ * never pass through Launchpad: External Secrets reads them on the cluster.
+ */
+function registryPullSecret(credential: ResolvedRegistryCredential, ns: string, labels: Record<string, string>): K8sObject {
+  const host = registryHost(credential.registry);
+  const config = `{"auths":{${JSON.stringify(host)}:{"username":"{{ .username }}","password":"{{ .password }}","auth":"{{ printf "%s:%s" .username .password | b64enc }}"}}}`;
+  return {
+    apiVersion: ESO_API,
+    kind: "ExternalSecret",
+    metadata: { name: registryPullSecretName(credential.name), namespace: ns, labels },
+    spec: {
+      refreshInterval: credential.store.refreshInterval,
+      secretStoreRef: { kind: "ClusterSecretStore", name: secretStoreObjectName(ns, credential.storeName) },
+      target: {
+        name: registryPullSecretName(credential.name),
+        creationPolicy: "Owner",
+        deletionPolicy: "Retain",
+        template: { type: "kubernetes.io/dockerconfigjson", engineVersion: "v2", data: { ".dockerconfigjson": config } },
+      },
+      data: [
+        { secretKey: "username", remoteRef: { key: credential.key, property: credential.usernameProperty } },
+        { secretKey: "password", remoteRef: { key: credential.key, property: credential.passwordProperty } },
+      ],
+    },
+  };
+}
+
+export function secretObjects(spec: LaunchpadSpec, ctx: RenderContext, ns: string, images: string[] = []): K8sObject[] {
+  const pulls = credentialsFor(images, ctx);
+  if (spec.secrets.length === 0 && pulls.length === 0) return [];
   const labels = commonLabels(ctx);
-  const stores = ctx.secretStores ?? {};
+  const stores: Record<string, ResolvedSecretStore> = { ...(ctx.secretStores ?? {}) };
   const objects: K8sObject[] = [];
   const used = new Set<string>();
+
+  for (const credential of pulls) {
+    stores[credential.storeName] ??= credential.store;
+    used.add(credential.storeName);
+    objects.push(registryPullSecret(credential, ns, labels));
+  }
 
   for (const secret of spec.secrets) {
     const store = stores[secret.store];

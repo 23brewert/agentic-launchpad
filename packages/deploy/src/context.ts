@@ -113,6 +113,12 @@ export interface RenderContext {
    * admins connected; launchpad.yaml can only name them.
    */
   secretStores?: Record<string, ResolvedSecretStore>;
+  /**
+   * Credentials for private registries this project may use in this tier,
+   * with their secret store already resolved for the environment. Services
+   * whose image a credential covers pull with it.
+   */
+  registryCredentials?: ResolvedRegistryCredential[];
   /** Values people set for this environment's inputs, by input name. */
   inputs?: Record<string, string>;
 }
@@ -123,6 +129,19 @@ export interface ResolvedSecretStore {
   /** Prefix every key is read under, for example shop/dev/. */
   keyPrefix: string;
   refreshInterval: string;
+}
+
+export interface ResolvedRegistryCredential {
+  name: string;
+  /** Registry host with an optional path prefix, such as ghcr.io/example-org. */
+  registry: string;
+  /** The secret store's name and its provider resolved for this environment. */
+  storeName: string;
+  store: ResolvedSecretStore;
+  /** Full key in the store; not under the project's prefix. */
+  key: string;
+  usernameProperty: string;
+  passwordProperty: string;
 }
 
 export class RenderError extends Error {

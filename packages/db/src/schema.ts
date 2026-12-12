@@ -62,6 +62,19 @@ export const costCenters = pgTable("cost_centers", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/** What Launchpad found when it checked it can reach a project's source repository. */
+export interface RepoAccessRecord {
+  status: "accessible" | "not_found" | "changed" | "unsupported_host" | "error";
+  checkedAt: string;
+  message: string;
+  /** The forge's id for the repository, so a rename or a new repository under the old name is noticed. */
+  repoId?: string;
+  fullName?: string;
+  visibility?: "public" | "private" | "internal";
+  /** How Launchpad looked: its GitHub App or token, or anonymously (public repositories only). */
+  via?: "app" | "token" | "anonymous";
+}
+
 export const projects = pgTable(
   "projects",
   {
@@ -75,6 +88,8 @@ export const projects = pgTable(
       .notNull()
       .references(() => costCenters.id, { onDelete: "restrict" }),
     repoUrl: text("repo_url").notNull(),
+    /** The last source repository access check (see RepoAccess); null until checked. */
+    repoAccess: jsonb("repo_access").$type<RepoAccessRecord>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("projects_team_idx").on(t.teamId)],
@@ -1057,4 +1072,40 @@ export const contextDocumentVersions = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex("context_document_versions_doc_idx").on(t.documentId, t.version)],
+);
+
+// ---------------------------------------------------------- registry credentials
+
+/**
+ * Where the username and token for a private registry live in a secret store.
+ * Environments sync them into a dockerconfigjson Secret used to pull images.
+ */
+export const registryCredentials = pgTable(
+  "registry_credentials",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull().unique(),
+    description: text("description").notNull().default(""),
+    registry: text("registry").notNull(),
+    store: text("store").notNull(),
+    key: text("key").notNull(),
+    usernameProperty: text("username_property").notNull().default("username"),
+    passwordProperty: text("password_property").notNull().default("password"),
+    tiers: jsonb("tiers").$type<string[]>().notNull(),
+    scopeType: scopeType("scope_type").notNull(),
+    orgUnitId: uuid("org_unit_id").references(() => orgUnits.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
+    createdBy: text("created_by").notNull(),
+    updatedBy: text("updated_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check(
+      "registry_credentials_scope_check",
+      sql`(${t.scopeType} = 'global' and ${t.orgUnitId} is null and ${t.projectId} is null)
+        or (${t.scopeType} = 'org_unit' and ${t.orgUnitId} is not null and ${t.projectId} is null)
+        or (${t.scopeType} = 'project' and ${t.projectId} is not null and ${t.orgUnitId} is null)`,
+    ),
+  ],
 );

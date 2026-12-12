@@ -27,6 +27,8 @@ secret manager  <-- ESO on the cluster (credentials in its own namespace)
 | Bitwarden Secrets Manager | Machine account token | none (scope with the project) |
 | Kubernetes Secrets | ServiceAccount, bearer token | `{project}-{tier}-` |
 
+Private registry tokens use the same stores: see [Private registries and source repositories](private-repositories.md).
+
 Prefer the identity-based methods (Kubernetes auth, workload identity, IRSA, OIDC). They need no long-lived credential on the cluster. Provider settings are in `SECRET_PROVIDERS` in `packages/core/src/secrets.ts`.
 
 ## Setting up a store

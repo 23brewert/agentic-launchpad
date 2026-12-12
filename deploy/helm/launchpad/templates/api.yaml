@@ -63,6 +63,10 @@ spec:
             - name: LAUNCHPAD_GITOPS_TOKEN_FILE
               value: /var/run/secrets/launchpad/gitops/token
             {{- end }}
+            {{- if .Values.secrets.sourceToken.name }}
+            - name: LAUNCHPAD_SOURCE_GITHUB_TOKEN_FILE
+              value: /var/run/secrets/launchpad/source/token
+            {{- end }}
             {{- include "launchpad.caEnv" . | nindent 12 }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
@@ -94,6 +98,11 @@ spec:
               mountPath: /var/run/secrets/launchpad/gitops-app
               readOnly: true
             {{- end }}
+            {{- if .Values.secrets.sourceToken.name }}
+            - name: source-token
+              mountPath: /var/run/secrets/launchpad/source
+              readOnly: true
+            {{- end }}
             {{- if .Values.secrets.channels.name }}
             - name: channel-secrets
               mountPath: /etc/launchpad/channels
@@ -119,6 +128,14 @@ spec:
             items:
               - key: {{ $.Values.secrets.gitopsApp.key }}
                 path: private-key.pem
+        {{- end }}
+        {{- with .Values.secrets.sourceToken.name }}
+        - name: source-token
+          secret:
+            secretName: {{ . }}
+            items:
+              - key: {{ $.Values.secrets.sourceToken.key }}
+                path: token
         {{- end }}
         {{- with .Values.secrets.channels.name }}
         - name: channel-secrets

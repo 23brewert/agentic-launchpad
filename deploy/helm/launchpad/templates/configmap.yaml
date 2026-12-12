@@ -66,6 +66,13 @@ data:
   LAUNCHPAD_GITOPS_FLEET_WORKSPACE: {{ . | quote }}
   {{- end }}
   {{- end }}
+  LAUNCHPAD_SOURCE_CHECK: {{ .Values.sourceCheck.mode | default "warn" | quote }}
+  {{- with .Values.sourceCheck.apiUrl }}
+  LAUNCHPAD_SOURCE_GITHUB_API_URL: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.sourceCheck.githubAppInstallationId }}
+  LAUNCHPAD_SOURCE_GITHUB_APP_INSTALLATION_ID: {{ if kindIs "string" . }}{{ . | quote }}{{ else }}{{ . | int64 | toString | quote }}{{ end }}
+  {{- end }}
   {{- with .Values.tls.clusterIssuer }}
   LAUNCHPAD_TLS_CLUSTER_ISSUER: {{ . | quote }}
   LAUNCHPAD_TLS_ISSUER_KIND: {{ $.Values.tls.issuerKind | default "ClusterIssuer" | quote }}

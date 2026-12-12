@@ -249,6 +249,29 @@ need nothing beyond this guide.
 
 ### Unreleased
 
+- **Private registry credentials.** Migration 0022 adds the
+  `registry_credentials` table and the `projects.repo_access` column. Admins
+  add credentials under **Admin > Secret stores > Private registries**; deploys
+  render a pull secret (ExternalSecret `registry-<name>`) and
+  `imagePullSecrets` for services whose image a credential covers. A deploy is
+  refused with `registry_credential_unavailable` when the credential's store is
+  not available to the project in that environment. Nothing changes until you
+  add a credential. New chart value `worker.registryAuth.secretName` lets the
+  gate worker read private images; if you patched the worker Deployment by hand
+  to mount registry credentials, move to this value, since `helm upgrade`
+  removes the patch. See [private-repositories.md](private-repositories.md).
+- **Source repository check.** New chart values `sourceCheck.mode` (default
+  `warn`), `sourceCheck.apiUrl`, `sourceCheck.githubAppInstallationId` and
+  `secrets.sourceToken` (env `LAUNCHPAD_SOURCE_CHECK`,
+  `LAUNCHPAD_SOURCE_GITHUB_API_URL`, `LAUNCHPAD_SOURCE_GITHUB_APP_INSTALLATION_ID`,
+  `LAUNCHPAD_SOURCE_GITHUB_TOKEN(_FILE)`). In `warn` mode the API calls the
+  GitHub API on project create, so it needs egress to it; set `off` on
+  air-gapped installs. Existing projects show **Not checked** until someone
+  uses **Check again**. New action `project.repository` (platform admins, org
+  unit admins, project maintainers; people only) guards
+  `PUT /api/v1/projects/:id/repository`. New MCP tool `check_repo_access`;
+  agents already connected must reconnect to see it.
+
 - **Company context for agents.** Migration 0021 adds the `context_documents`
   and `context_document_versions` tables. Admins write design guidelines,
   security rules and style guides under **Govern > Company context**, at the

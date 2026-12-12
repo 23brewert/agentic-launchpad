@@ -369,7 +369,9 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
       description:
         "Creates a project for an app in a team, charged to a cost center, with the company's default environments " +
         "(see list_company_environments) or the ones named in environments, any number and several on one level if wanted. " +
-        "Works for any language or runtime. Confirm the name, team and cost center with the user first.",
+        "Works for any language or runtime. Confirm the name, team and cost center with the user first. " +
+        "Launchpad checks it can read the repository and returns the result as repoAccess; where the company requires it, " +
+        "a repository it cannot read is refused with repo_not_accessible.",
       inputSchema: {
         slug: CreateProjectInput.shape.slug.describe("Lowercase letters, digits and hyphens, for example orders-api"),
         name: CreateProjectInput.shape.name.describe("Human-readable name"),
@@ -383,6 +385,22 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     },
     async (input) => fromApi(await api.post("/api/v1/projects", input)),
+  );
+
+  server.registerTool(
+    "check_repo_access",
+    {
+      title: "Check source repository access",
+      description:
+        "Checks again that Launchpad can read the project's source repository (metadata only, never code) and returns the " +
+        "result: accessible, not_found, changed (a different repository now sits at the URL), unsupported_host or error, with " +
+        "its visibility. get_project shows the last result as repoAccess. When it is not_found for a private repository, ask an " +
+        "admin to install Launchpad's GitHub App on it or grant its source check token access, then check again. Only a person " +
+        "can change the repository URL, in the portal.",
+      inputSchema: { projectId: UUID.describe("Project id from list_projects") },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    async ({ projectId }) => fromApi(await api.post(`/api/v1/projects/${projectId}/repo-check`, {})),
   );
 
   server.registerTool(
@@ -846,7 +864,10 @@ export function createMcpServer(skills: Skill[], api?: ApiClient): McpServer {
       description:
         "The org's secret managers (Vault, Akeyless, Infisical, Azure Key Vault, AWS, GCP and others) this project may use, " +
         "with the tiers each serves and the key prefix per tier, plus a launchpad.yaml example. Declare secrets by store and " +
-        "key and read them with secretEnv; values are synced into the cluster and never pass through you or Launchpad.",
+        "key and read them with secretEnv; values are synced into the cluster and never pass through you or Launchpad. " +
+        "registryCredentials lists the private registries this project can pull from: an image under one of them pulls with " +
+        "its credential automatically, so nothing goes in launchpad.yaml. For a private registry not listed, ask an admin to add " +
+        "a registry credential instead of making the package public.",
       inputSchema: { projectId: PROJECT },
       annotations: { readOnlyHint: true },
     },
